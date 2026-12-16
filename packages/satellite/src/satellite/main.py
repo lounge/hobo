@@ -11,7 +11,8 @@ from .config import load_config
 from .wakeword import WakeWord
 
 
-async def _run(args: argparse.Namespace) -> None:
+async def _run(args: argparse.Namespace) -> str | None:
+    """Runs the satellite; returns what went wrong if a recording's turn failed."""
     cfg = load_config()
     if args.brain:
         cfg.brain_url = args.brain
@@ -26,12 +27,26 @@ async def _run(args: argparse.Namespace) -> None:
     task = asyncio.create_task(satellite.run())
     try:
         if args.wav_in:  # file mode: one turn, then stop
-            await asyncio.wait_for(satellite.turn_done.wait(), args.timeout)
-        else:
-            await task
+            return await one_turn(satellite, args.timeout)
+        await task
     finally:
         task.cancel()
         audio.close()
+    return None
+
+
+async def one_turn(satellite: Satellite, timeout: float) -> str | None:
+    """Wait for a running satellite's first turn; returns what went wrong, if anything."""
+    try:
+        await asyncio.wait_for(satellite.turn_done.wait(), timeout)
+    except TimeoutError:
+        if not satellite.ready.is_set():
+            why = f" ({satellite.last_error})" if satellite.last_error else ""
+            return f"timed out: no brain took the satellite at {satellite.cfg.brain_url}{why}"
+        if not satellite.woke:
+            return "timed out: the wake word in the recording was not heard"
+        return "timed out: the brain did not finish the turn"
+    return satellite.trouble and f"the turn failed: {satellite.trouble}"
 
 
 def main() -> None:
@@ -44,8 +59,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
                         datefmt="%H:%M:%S")
     try:
-        asyncio.run(_run(args))
+        problem = asyncio.run(_run(args))
     except KeyboardInterrupt:
         sys.exit(0)
-    except TimeoutError:
-        sys.exit("timed out: no complete turn (was the wake word in the recording heard?)")
+    if problem:
+        sys.exit(problem)

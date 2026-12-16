@@ -1,180 +1,224 @@
 """The satellite state machine, with a scripted brain and no audio hardware."""
 
 import asyncio
-from contextlib import asynccontextmanager
 
-from protocol import Msg, decode, encode
-from satellite.client import Satellite, State
-from satellite.config import SatelliteConfig
-
-WAKE, SPEECH, QUIET = b"wake", b"speech", b"quiet"
+import pytest
+from protocol import Msg, encode
+from satellite.client import State
+from satellite_rig import GONE, QUIET, SPEECH, WAKE, Rig, command, greet, is_audio, is_wake, reply
 
 
-class FakeAudio:
-    def __init__(self, script):
-        self.script, self.played, self.drained = script, [], 0
-
-    async def frames(self):
-        for frame in self.script:
-            yield frame
-            await asyncio.sleep(0.001)
-        await asyncio.Event().wait()  # microphone stays open
-
-    def play(self, pcm, rate):
-        self.played.append((pcm, rate))
-
-    async def drain(self):
-        self.drained += 1
-
-    def close(self): ...
-
-
-class FakeWake:
-    resets = 0
-
-    def detect(self, frame):
-        return frame == WAKE
-
-    def reset(self):
-        self.resets += 1
-
-
-class FakeBrain:
-    """Answers the first audio frame after a wake with a spoken reply."""
-
-    def __init__(self):
-        self.received, self.outbox = [], asyncio.Queue()
-        self.answered = False
-
-    async def send(self, message):
-        self.received.append(message)
-        if isinstance(message, str) and decode(message)[0] is Msg.HELLO:
-            self.outbox.put_nowait(encode(Msg.READY))
-        elif isinstance(message, bytes) and not self.answered:
-            self.answered = True
-            for m in (encode(Msg.LISTENING_END), encode(Msg.TRANSCRIPT, text="hi"),
-                      encode(Msg.SPEAK_START, rate=24000), b"reply", encode(Msg.SPEAK_END)):
-                self.outbox.put_nowait(m)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        return await self.outbox.get()
+async def answer_once(link):
+    await greet(link)
+    await command(link)
+    link.say(*reply())
 
 
 async def test_one_turn():
-    brain, wake = FakeBrain(), FakeWake()
-    audio = FakeAudio([QUIET] * 20 + [WAKE, SPEECH, SPEECH, QUIET])
-
-    @asynccontextmanager
-    async def connect():
-        yield brain
-
-    satellite = Satellite(SatelliteConfig(token="t"), audio, wake, connect=connect)
-    task = asyncio.create_task(satellite.run())
-    await asyncio.wait_for(satellite.turn_done.wait(), 2)
-    task.cancel()
-
-    kinds = [decode(m)[0] if isinstance(m, str) else m for m in brain.received]
-    # Nothing is sent before the wake word; then the command audio, and no more
-    # once the brain says it has heard enough.
-    assert kinds[:3] == [Msg.HELLO, Msg.WAKE, SPEECH]
-    assert QUIET not in kinds and WAKE not in kinds
-    assert audio.played == [(b"reply", 24000)] and audio.drained == 1
-    assert satellite.state is State.IDLE and wake.resets == 2  # on ready and after the turn
+    rig = Rig([QUIET] * 5 + [WAKE, SPEECH, SPEECH], [answer_once])
+    await rig.turn()
+    received = rig.links[0].received
+    # Nothing is sent before the wake word, nor the wake word itself; then the command.
+    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t"}), (Msg.WAKE, {}), SPEECH]
+    assert WAKE not in received
+    # The reply is played out before the wake word is listened for again.
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.echoes == 0
+    assert rig.satellite.state is State.IDLE and rig.satellite.trouble is None
+    assert rig.wake.resets == 2  # on ready and after the turn
+    await rig.stop()
 
 
-async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
-    audio, wake = FakeAudio([]), FakeWake()
-    satellite = Satellite(SatelliteConfig(), audio, wake)
-    await satellite._on_message(encode(Msg.SPEAK_START, rate=16000))
-    await satellite._on_message(b"half a reply")
-    await satellite._on_message(encode(Msg.ERROR, message="Something went wrong."))
-    await satellite._on_message(encode(Msg.IDLE))
-    assert audio.played == [(b"half a reply", 16000)] and audio.drained == 1
-    assert satellite.state is State.IDLE
+async def test_no_audio_is_sent_once_the_brain_has_heard_enough():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END))
+        await asyncio.sleep(0.05)  # transcribing, while the microphone goes on hearing
+        link.say(*reply()[1:])
 
-    await satellite._on_message(encode(Msg.IDLE))  # nothing was said this time
-    assert audio.drained == 1
+    rig = Rig([WAKE] + [SPEECH] * 50, [brain])
+    await rig.turn()
+    events = rig.links[0].events
+    after = events[events.index(("delivered", encode(Msg.LISTENING_END))):]
+    assert not [item for what, item in after if what == "sent" and is_audio(item)]
+    assert rig.satellite.trouble is None
+    await rig.stop()
 
 
 async def test_a_question_is_answered_without_the_wake_word(monkeypatch):
-    monkeypatch.setattr("satellite.client.SETTLE_SECONDS", 0)
+    monkeypatch.setattr("satellite.client.SETTLE_SECONDS", 0.01)
 
-    class AskingBrain(FakeBrain):
-        """Asks something back, then is content with the answer."""
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Which room?", listen=True))
+        assert await command(link) == {"follow_up": True}
+        link.say(*reply("Done.", heard="the kitchen"))
 
-        async def send(self, message):
-            self.received.append(message)
-            if isinstance(message, str) and decode(message)[0] is Msg.HELLO:
-                self.outbox.put_nowait(encode(Msg.READY))
-            elif isinstance(message, bytes) and message in (SPEECH, b"answer"):
-                asking = message == SPEECH
-                for m in (encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000),
-                          b"which room?" if asking else b"done",
-                          encode(Msg.SPEAK_END, listen=asking)):
-                    self.outbox.put_nowait(m)
-
-    brain, wake = AskingBrain(), FakeWake()
-    audio = FakeAudio([QUIET] * 20 + [WAKE, SPEECH] + [QUIET] * 20 + [b"answer"] + [QUIET] * 20)
-
-    @asynccontextmanager
-    async def connect():
-        yield brain
-
-    satellite = Satellite(SatelliteConfig(), audio, wake, connect=connect)
-    task = asyncio.create_task(satellite.run())
-    await asyncio.wait_for(satellite.turn_done.wait(), 2)
-    task.cancel()
-
-    wakes = [decode(m)[1] for m in brain.received if isinstance(m, str)
-             and decode(m)[0] is Msg.WAKE]
-    assert wakes == [{}, {"follow_up": True}]
-    assert b"answer" in brain.received and WAKE not in brain.received
-    assert [pcm for pcm, _ in audio.played] == [b"which room?", b"done"]
-    assert audio.drained == 2 and satellite.state is State.IDLE
+    rig = Rig([WAKE, SPEECH], [brain])
+    await rig.turn()
+    assert rig.links[0].wakes() == [{}, {"follow_up": True}]
+    assert [pcm for pcm, _ in rig.audio.played] == [b"Which room?", b"Done."]
+    # The answer is listened for only once the question has been played out.
+    assert rig.audio.echoes == 0 and rig.audio.drains == 2
+    assert rig.satellite.state is State.IDLE and rig.satellite.trouble is None
+    await rig.stop()
 
 
-class SilentBrain(FakeBrain):
-    """Says it is ready and then never answers."""
+async def test_listening_on_after_a_reply_ends_when_nothing_more_is_said(monkeypatch):
+    monkeypatch.setattr("satellite.client.SETTLE_SECONDS", 0.01)
 
-    async def send(self, message):
-        self.received.append(message)
-        if isinstance(message, str) and decode(message)[0] is Msg.HELLO:
-            self.outbox.put_nowait(encode(Msg.READY))
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply(listen=True))  # as with keep_listening, after every reply
+        await command(link)
+        link.say(encode(Msg.IDLE))  # nothing more was said
+        await command(link)
+        link.say(*reply("Hello again."))
+
+    rig = Rig([WAKE, SPEECH], [brain])
+    await rig.turn()
+    assert rig.satellite.states[-3:] == [State.SPEAKING, State.LISTENING, State.IDLE]
+    assert rig.satellite.trouble is None  # it did reply
+    # The wake word is listened for again.
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.links[0].wakes() == [{}, {"follow_up": True}, {}]
+    assert rig.audio.played[-1] == (b"Hello again.", 24000) and rig.audio.echoes == 0
+    await rig.stop()
 
 
-async def test_a_brain_that_goes_quiet_does_not_leave_the_satellite_stuck(monkeypatch):
-    monkeypatch.setattr("satellite.client.STUCK_SECONDS", 0.02)
-    brain = SilentBrain()
-    audio = FakeAudio([QUIET] * 20 + [WAKE] + [SPEECH] * 60)
+async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=16000),
+                 b"half a reply", encode(Msg.ERROR, message="Something went wrong."),
+                 encode(Msg.IDLE))
 
-    @asynccontextmanager
-    async def connect():
-        yield brain
-
-    satellite = Satellite(SatelliteConfig(), audio, FakeWake(), connect=connect)
-    task = asyncio.create_task(satellite.run())
-    await asyncio.wait_for(satellite.turn_done.wait(), 2)
-    task.cancel()
-    assert satellite.state is State.IDLE and SPEECH in brain.received
+    rig = Rig([WAKE, SPEECH], [brain])
+    await rig.turn()
+    assert rig.audio.played == [(b"half a reply", 16000)] and rig.audio.echoes == 0
+    assert rig.satellite.state is State.IDLE
+    assert rig.satellite.trouble == "the brain failed: Something went wrong."
+    await rig.stop()
 
 
-async def test_reconnects_when_the_brain_was_not_there(monkeypatch):
+@pytest.mark.parametrize("then", [(), (encode(Msg.LISTENING_END),)], ids=["listening", "waiting"])
+async def test_a_brain_that_goes_quiet_does_not_leave_the_satellite_stuck(monkeypatch, then):
+    monkeypatch.setattr("satellite.client.STUCK_SECONDS", 0.05)
+
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*then)
+
+    rig = Rig([WAKE, SPEECH], [brain])
+    await rig.turn()
+    assert rig.satellite.state is State.IDLE
+    assert rig.satellite.trouble == "the brain did not answer"
+    assert (State.WAITING in rig.satellite.states) == bool(then)
+    await rig.stop()
+
+
+async def test_a_reply_that_stops_coming_is_played_out_and_given_up_on(monkeypatch):
+    monkeypatch.setattr("satellite.client.STUCK_SECONDS", 0.05)
+
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        # The first sentence is spoken, and then a tool hangs.
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000),
+                 b"Let me check.")
+
+    rig = Rig([WAKE, SPEECH], [brain], chunk_seconds=0.2)  # still playing when given up on
+    await rig.turn()
+    assert rig.satellite.state is State.IDLE
+    assert rig.satellite.trouble == "the brain stopped half-way through its reply"
+    assert rig.audio.played == [(b"Let me check.", 24000)] and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_a_long_reply_that_keeps_coming_is_not_given_up_on(monkeypatch):
+    monkeypatch.setattr("satellite.client.STUCK_SECONDS", 0.1)
+    sentences = [f"Sentence {i}.".encode() for i in range(8)]
+
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000))
+        for sentence in sentences:  # 0.16 s of them, longer than STUCK_SECONDS
+            link.say(sentence)
+            await asyncio.sleep(0.02)
+        link.say(encode(Msg.SPEAK_END))
+
+    # Playing it all takes longer still, and waiting for that is no silence of the brain's.
+    rig = Rig([WAKE, SPEECH], [brain], chunk_seconds=0.05)
+    await rig.turn()
+    assert [pcm for pcm, _ in rig.audio.played] == sentences
+    assert rig.satellite.trouble is None and rig.audio.echoes == 0
+    await rig.stop()
+
+
+@pytest.mark.parametrize("stale", [
+    (encode(Msg.SPEAK_START, rate=24000), b"old reply"),
+    (encode(Msg.SPEAK_START, rate=24000), b"old reply", encode(Msg.SPEAK_END, listen=True)),
+], ids=["cut-off", "whole"])
+async def test_the_rest_of_an_abandoned_reply_does_not_strand_a_new_command(stale):
+    async def brain(link):
+        await greet(link)
+        await link.until(is_wake)
+        # What the brain had sent for an earlier command, given up on by the satellite,
+        # before it heard of this one and stopped answering that.
+        link.say(*stale)
+        for _ in range(5):
+            await link.until(is_audio)  # the new command keeps coming
+        link.say(*reply("New reply."))
+
+    rig = Rig([WAKE] + [SPEECH] * 10, [brain])
+    await rig.turn()
+    assert rig.audio.played == [(b"New reply.", 24000)]
+    assert rig.satellite.trouble is None and rig.links[0].wakes() == [{}]
+    await rig.stop()
+
+
+@pytest.mark.parametrize("said", [
+    (),
+    (encode(Msg.LISTENING_END),),
+    (encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000), b"half a reply"),
+], ids=["listening", "waiting", "speaking"])
+async def test_a_turn_cut_off_by_the_connection_ends_and_the_next_one_works(monkeypatch, said):
     monkeypatch.setattr("satellite.client.RECONNECT_SECONDS", 0.01)
-    brain, attempts = FakeBrain(), []
-    audio = FakeAudio([QUIET] * 40 + [WAKE, SPEECH, SPEECH])
 
-    @asynccontextmanager
-    async def connect():
-        attempts.append(1)
-        if len(attempts) < 3:
-            raise ConnectionRefusedError
-        yield brain
+    async def first(link):
+        await greet(link)
+        await command(link)
+        link.say(*said, GONE)
 
-    satellite = Satellite(SatelliteConfig(), audio, FakeWake(), connect=connect)
-    task = asyncio.create_task(satellite.run())
-    await asyncio.wait_for(satellite.turn_done.wait(), 2)
-    task.cancel()
-    assert len(attempts) == 3 and audio.played == [(b"reply", 24000)]
+    async def second(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Back again."))
+
+    rig = Rig([WAKE, SPEECH], [first, second], chunk_seconds=0.1)
+    await rig.turn()
+    assert rig.satellite.trouble == "the connection to the brain was lost"
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.satellite.trouble is None and rig.audio.played[-1] == (b"Back again.", 24000)
+    # What was playing when the connection went was played out before the wake word was
+    # listened for again.
+    assert rig.audio.echoes == 0
+    assert len(rig.links) == 2 and rig.links[1].wakes() == [{}]
+    await rig.stop()
+
+
+async def test_a_recording_is_not_used_up_before_the_brain_is_there(monkeypatch):
+    monkeypatch.setattr("satellite.client.RECONNECT_SECONDS", 0.02)
+    # The wake word comes first in it, while the brain is still starting.
+    rig = Rig([WAKE, SPEECH], [None, None, answer_once])
+    await rig.turn()
+    assert rig.attempts == 3 and rig.satellite.trouble is None
+    assert rig.audio.played == [(b"Done.", 24000)]
+    await rig.stop()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import queue
 import threading
 import wave
@@ -11,8 +12,14 @@ from typing import Protocol
 
 from protocol import MIC_FRAME_SAMPLES, MIC_RATE
 
+log = logging.getLogger("satellite")
+
 FRAME_BYTES = MIC_FRAME_SAMPLES * 2
 FRAME_SECONDS = MIC_FRAME_SAMPLES / MIC_RATE
+# drain() waits at most this much longer than the queued audio lasts, so a speaker that
+# hangs cannot keep the satellite from listening again.
+DRAIN_SPARE_SECONDS = 2.0
+CLOSE_SECONDS = 1.0  # close() lets the player finish the chunk it is writing, no longer
 
 
 class Audio(Protocol):
@@ -23,15 +30,35 @@ class Audio(Protocol):
         """Queue audio for the speaker; returns at once."""
 
     async def drain(self) -> None:
-        """Wait until everything queued has been played."""
+        """Wait until everything queued has been played, or has been given up on."""
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Stop at once, leaving whatever is still queued unplayed."""
+
+
+class _Drained:
+    """Put in the playback queue by drain(): the player reaching it wakes that drain()."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.future = self.loop.create_future()
+
+    def release(self) -> None:
+        try:
+            self.loop.call_soon_threadsafe(self._resolve)
+        except RuntimeError:  # the event loop has closed, so nobody is waiting any more
+            pass
+
+    def _resolve(self) -> None:
+        if not self.future.done():  # a drain() that gave up has cancelled it
+            self.future.set_result(None)
 
 
 class SoundDeviceAudio:
     def __init__(self, input_device=None, output_device=None) -> None:
         self._in, self._out = input_device, output_device
         self._playback: queue.Queue = queue.Queue()
+        self._queued_seconds = 0.0  # audio put in since the last drain()
         self._player = threading.Thread(target=self._play_loop, daemon=True)
         self._player.start()
 
@@ -54,37 +81,86 @@ class SoundDeviceAudio:
                 yield await frames.get()
 
     def play(self, pcm: bytes, rate: int) -> None:
+        self._queued_seconds += len(pcm) / 2 / rate
         self._playback.put((pcm, rate))
 
     async def drain(self) -> None:
-        done = threading.Event()
-        self._playback.put(done)
-        await asyncio.to_thread(done.wait)
+        drained = _Drained()
+        self._playback.put(drained)
+        limit = self._queued_seconds + DRAIN_SPARE_SECONDS
+        self._queued_seconds = 0.0
+        # The player wakes a future, not a waiting thread, so that Ctrl-C ends the wait
+        # at once instead of after the reply.
+        try:
+            await asyncio.wait_for(drained.future, limit)
+        except TimeoutError:
+            log.warning("the speaker did not finish playing in time; going on without it")
+            self._discard()
 
     def close(self) -> None:
+        self._discard()
         self._playback.put(None)
+        self._player.join(CLOSE_SECONDS)
+
+    def _discard(self) -> None:
+        """Drop all queued audio, waking any drain() waiting behind it."""
+        while True:
+            try:
+                item = self._playback.get_nowait()
+            except queue.Empty:
+                return
+            if isinstance(item, _Drained):
+                item.release()
 
     def _play_loop(self) -> None:
-        import sounddevice as sd
-
-        stream, stream_rate = None, None
+        stream, stream_rate, broken = None, None, False
         while (item := self._playback.get()) is not None:
-            if isinstance(item, threading.Event):
-                if stream:  # let the device finish what it has buffered
-                    stream.stop()
-                    stream.close()
-                    stream = None
-                item.set()
+            if isinstance(item, _Drained):
+                # Stopping returns once the device has played what it holds, so the
+                # reply is really over when drain() wakes.
+                _shut(stream, play_out=True)
+                stream, broken = None, False  # the next reply tries the speaker again
+                item.release()
                 continue
+            if broken:
+                continue  # the rest of a reply the speaker has already failed on
             pcm, rate = item
-            if stream is None or rate != stream_rate:
-                if stream:
-                    stream.close()
-                stream = sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16",
-                                            device=self._out)
-                stream.start()
-                stream_rate = rate
-            stream.write(pcm)
+            try:
+                if stream is None or rate != stream_rate:
+                    _shut(stream, play_out=True)
+                    stream = None  # in case opening the next one fails
+                    stream, stream_rate = _open(rate, self._out), rate
+                stream.write(pcm)
+            except Exception as e:  # noqa: BLE001 - a broken speaker loses a reply, nothing more
+                log.error("cannot play the reply: %s", e)
+                _shut(stream, play_out=False)
+                stream, broken = None, True
+        _shut(stream, play_out=False)
+
+
+def _open(rate: int, device):
+    # Imported here so that a missing PortAudio library fails a reply, not the player.
+    import sounddevice as sd
+
+    stream = sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16", device=device)
+    try:
+        stream.start()
+    except BaseException:
+        stream.close()
+        raise
+    return stream
+
+
+def _shut(stream, play_out: bool) -> None:
+    """Stop and close an output stream, if there is one."""
+    if stream is None:
+        return
+    try:
+        if play_out:
+            stream.stop()  # returns once the device has played what it was given
+        stream.close()  # a stream still running drops what it holds
+    except Exception as e:  # noqa: BLE001 - the speaker is given up on either way
+        log.error("cannot close the speaker: %s", e)
 
 
 class WavAudio:

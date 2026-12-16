@@ -19,16 +19,20 @@ class SatelliteConfig:
     output_device: str | int | None = None
 
 
+def _read(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
 def load_config() -> SatelliteConfig:
     d = Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
-    values: dict = {}
-    for name in ("config.toml", "secrets.toml"):
-        path = d / name
-        if path.exists():
-            with path.open("rb") as f:
-                data = tomllib.load(f)
-            values.update(data.get("satellite", {}))
-            # The token is shared with the brain when both read the same secrets file.
-            if token := data.get("server", {}).get("token"):
-                values.setdefault("token", token)
+    settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
+    values = {**settings.get("satellite", {}), **secrets.get("satellite", {})}
+    # Without a token of its own, the satellite uses the brain's when both read the same
+    # files, taken as the brain takes it: secrets.toml over config.toml.
+    server = {**settings.get("server", {}), **secrets.get("server", {})}
+    if token := server.get("token"):
+        values.setdefault("token", token)
     return SatelliteConfig(**values)
