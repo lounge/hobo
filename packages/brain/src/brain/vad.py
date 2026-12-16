@@ -1,0 +1,64 @@
+"""Decides when the person has finished speaking."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from protocol import MIC_RATE
+
+from .config import VADConfig
+
+SPEECH_START_MS = 96  # this much continuous speech counts as the command starting
+LEAD_IN_MS = 300  # audio kept from before the speech started
+
+
+class Endpointer:
+    """Feed it microphone audio; it reports when the command has ended.
+
+    `speech_prob` scores fixed-size chunks (0..1). It is Silero VAD in
+    production and a stub in tests.
+    """
+
+    def __init__(self, cfg: VADConfig, speech_prob: Callable[[bytes], float],
+                 chunk_bytes: int) -> None:
+        self.cfg = cfg
+        self._prob = speech_prob
+        self._chunk = chunk_bytes
+        self._chunk_ms = chunk_bytes / 2 / MIC_RATE * 1000
+        self._pending = b""
+        self.audio = bytearray()
+        self._elapsed_ms = 0.0
+        self._speech_ms = 0.0
+        self._silence_ms = 0.0
+        self._started = False
+
+    def feed(self, pcm: bytes) -> str | None:
+        """Returns "end" when the command is complete, "timeout" if nothing was said."""
+        self._pending += pcm
+        while len(self._pending) >= self._chunk:
+            chunk, self._pending = self._pending[: self._chunk], self._pending[self._chunk:]
+            self.audio += chunk
+            self._elapsed_ms += self._chunk_ms
+            speaking = self._prob(chunk) >= self.cfg.threshold
+            if not self._started:
+                self._speech_ms = self._speech_ms + self._chunk_ms if speaking else 0.0
+                if self._speech_ms >= SPEECH_START_MS:
+                    self._started = True
+                    keep = int((self._speech_ms + LEAD_IN_MS) / 1000 * MIC_RATE) * 2
+                    del self.audio[: max(0, len(self.audio) - keep)]
+                elif self._elapsed_ms >= self.cfg.no_speech_timeout_s * 1000:
+                    return "timeout"
+            else:
+                self._silence_ms = 0.0 if speaking else self._silence_ms + self._chunk_ms
+                if self._silence_ms >= self.cfg.end_silence_ms:
+                    return "end"
+                if self._elapsed_ms >= self.cfg.max_seconds * 1000:
+                    return "end"
+        return None
+
+
+def silero_endpointer(cfg: VADConfig) -> Endpointer:
+    from pysilero_vad import SileroVoiceActivityDetector
+
+    vad = SileroVoiceActivityDetector()
+    return Endpointer(cfg, vad, vad.chunk_bytes())
