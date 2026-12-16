@@ -1,0 +1,37 @@
+# Settings for the brain. Keys and tokens go in secrets.toml (not in git).
+
+[hue]
+host = "192.168.0.6"
+bridge_id = "0000000000000000"   # used to find the bridge by mDNS if its address changes
+
+[llm]
+# Any OpenAI-compatible server: LM Studio (1234), Ollama (11434/v1), llama.cpp.
+base_url = "http://localhost:1234/v1"
+model = "qwen/qwen3-8b"
+temperature = 0.0
+extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
+
+[stt]
+model = "distil-large-v3"
+device = "mps"          # Mac GPU. On the PC use "cuda"; "cpu" works anywhere but is slow.
+
+[tts]
+voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
+
+[vad]
+end_silence_ms = 400    # quiet time that ends a command
+
+[server]
+host = "127.0.0.1"      # use "0.0.0.0" to accept satellites on the LAN (needs a token)
+port = 8765
+
+[satellite]
+id = "mac"
+brain_url = "ws://127.0.0.1:8765"
+wake_word = "hey_jarvis"
+wake_threshold = 0.5
+
+[music]
+# Names you can ask for, and what they play. Use the link from Spotify's
+# "Share > Copy link to playlist" (albums work too). Played through Sonos.
+musik = "https://open.spotify.com/playlist/7gFoPkcQERYrWLQE7UIQLK"
