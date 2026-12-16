@@ -7,7 +7,7 @@ dependencies = [
     "ha-protocol",
     "numpy>=1.26",
     "openwakeword>=0.6",
-    "onnxruntime>=1.17",
+    "onnxruntime>=1.17",  # runs the wake word models; openwakeword is told to use ONNX
     "sounddevice>=0.5",
     "websockets>=13",
 ]

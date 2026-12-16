@@ -1,4 +1,4 @@
-"""Model files that are not fetched by their own libraries."""
+"""The Kokoro speech model files, which its library does not fetch by itself."""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ def models_dir() -> Path:
     return Path(os.environ.get("HA_MODELS_DIR", Path.cwd() / "models"))
 
 
-def fetch(name: str, base_url: str = KOKORO) -> Path:
+def fetch(name: str) -> Path:
     """Return the local path of a model file, downloading it the first time."""
     path = models_dir() / name
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         log.warning("Downloading %s (first run only)...", name)
         tmp = path.with_suffix(path.suffix + ".part")
-        urllib.request.urlretrieve(base_url + name, tmp)
+        urllib.request.urlretrieve(KOKORO + name, tmp)
         tmp.rename(path)
     return path

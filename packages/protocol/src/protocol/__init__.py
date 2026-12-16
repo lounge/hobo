@@ -33,8 +33,8 @@ class Msg(StrEnum):
     ERROR = "error"  # message
 
 
-def encode(type: Msg, **fields) -> str:
-    return json.dumps({"type": type.value, **fields})
+def encode(kind: Msg, **fields) -> str:
+    return json.dumps({"type": kind.value, **fields})
 
 
 def decode(text: str) -> tuple[Msg, dict]:
