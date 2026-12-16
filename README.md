@@ -3,8 +3,9 @@
 Local voice assistant: a satellite (mic, wake word, speaker) talks to a brain
 (speech, LLM, home control). Plan and phases: [docs/plan.md](docs/plan.md).
 
-Phases 1 and 2 exist: Hue and Sonos control by text, and the voice loop
-(wake word, speech to text, spoken reply) with satellite and brain on one machine.
+Phases 1 and 2 exist: control of Hue and Plejd lights and of Sonos (playing
+Spotify) by text, and the voice loop (wake word, speech to text, spoken reply)
+with satellite and brain on one machine.
 
 ## Setup
 
@@ -12,11 +13,17 @@ Phases 1 and 2 exist: Hue and Sonos control by text, and the voice loop
 uv sync
 uv run brain-hue-pair                 # once: press the bridge button when asked
 uv run brain-spotify-link             # once: lets the brain play your Spotify music on Sonos
+uv run brain-plejd-login              # once, if you have Plejd lights: fetches the mesh key
 ```
+
+Plejd lights are controlled over Bluetooth, so the brain's machine must be within
+Bluetooth range of at least one Plejd device. Run `brain-plejd-login` again after
+adding or renaming devices in the Plejd app.
 
 An OpenAI-compatible LLM server must be running (LM Studio or Ollama); set its
 address and model under `[llm]` in `config/config.toml`. Speech models download
-themselves on first run into `models/` and the Hugging Face cache.
+themselves on first run: the voice into `models/`, Whisper into the Hugging Face
+cache, and the wake word into the installed `openwakeword` package.
 
 ## Voice
 

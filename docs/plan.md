@@ -2,7 +2,7 @@
 
 ## Context
 
-A private, fully local voice assistant. A **satellite** (Mac now, Raspberry Pi later) hears a wake word, streams speech to a **brain** (PC with RTX 4080 16 GB, 64 GB RAM), which transcribes it, decides what to do, acts on the home, and streams a spoken reply back. First proof of concept: control Hue lights and Sonos by voice, in English. Later: a door camera that recognizes you coming home and greets you. The project folder is empty, so this is a greenfield build.
+A private, fully local voice assistant. A **satellite** (Mac now, Raspberry Pi later) hears a wake word, streams speech to a **brain** (PC with RTX 4080 16 GB, 64 GB RAM), which transcribes it, decides what to do, acts on the home, and streams a spoken reply back. First proof of concept: control Hue lights and Sonos by voice, in English; Plejd lights were added along the way. Later: a door camera that recognizes you coming home and greets you.
 
 Main goal besides function: it must feel fast. Target is under ~1.5 s from end of speech to the start of the spoken reply, with the light or speaker reacting before the reply is spoken.
 
@@ -19,52 +19,75 @@ Main goal besides function: it must feel fast. Target is under ~1.5 s from end o
 |---|---|---|---|
 | Wake word | satellite | openWakeWord (ONNX, runs on a Pi) | always on |
 | End-of-speech detection | brain | Silero VAD, ~400 ms of silence | 400 ms |
-| Speech to text | brain | faster-whisper (`distil-large-v3` / `large-v3-turbo`, CUDA on the PC, CPU on the Mac) | ~150 ms |
-| Intent + reply | brain | Local LLM with tool calling behind an OpenAI-compatible API (Ollama), ~8B-class model kept loaded | ~300 ms to tool call |
-| Home control | brain | `aiohue` (Hue local API v2), `soco` (Sonos) | ~100 ms |
+| Speech to text | brain | faster-whisper (`distil-large-v3` / `large-v3-turbo`, CUDA on the PC, Metal (`mps`) on the Mac) | ~150 ms |
+| Intent + reply | brain | Local LLM with tool calling behind an OpenAI-compatible API (LM Studio or Ollama), ~8B-class model kept loaded | ~300 ms to tool call |
+| Home control | brain | `aiohue` (Hue local API v2), `pyplejd` (Plejd over Bluetooth), `soco` (Sonos, and Spotify through it) | ~100-350 ms |
 | Text to speech | brain | Kokoro, synthesized and streamed sentence by sentence | ~150 ms to first audio |
 
-The exact LLM is picked by measurement in phase 1 (a few candidates, scored on tool-call accuracy over ~30 sample commands and on time to first tool call). STT, LLM and TTS each sit behind a small interface so a model can be swapped without touching the pipeline.
+The exact LLM is picked by measurement in phase 1 (a few candidates, scored on tool-call accuracy over ~50 sample commands and on time to first tool call). STT, LLM and TTS each sit behind a small interface so a model can be swapped without touching the pipeline.
 
 Speed rules built in from the start:
 - Everything streams; nothing waits for a full result when a partial one is usable.
 - The tool call executes as soon as it is parsed, before the reply is generated or spoken.
 - Models stay loaded in VRAM; the system prompt (with the room and device list) is kept short and stable so it stays cached.
-- Every turn logs a per-stage timing line (wake, end of speech, transcript, tool call, first audio), so tuning is based on numbers.
+- Every turn logs a timing line (speech to text, first tool call, first audio, total, counted from the end of speech), so tuning is based on numbers.
 
 ## Hue connection
 
 The bridge is a BSB002 (square, second generation) at `192.168.0.6`, which supports the current local API (v2). Everything stays on the LAN; no Philips cloud account is involved.
 
-1. **Pair once.** A `brain-hue-pair` command asks you to press the round button on the bridge, then within 30 s sends `POST https://192.168.0.6/api` with `{"devicetype": "home_assistant#brain", "generateclientkey": true}`. The bridge returns an app key, which is stored in `config/` (git-ignored). It does not expire.
+1. **Pair once.** A `brain-hue-pair` command asks you to press the round button on the bridge, then, retrying for up to 60 s, sends `POST https://192.168.0.6/api` with `{"devicetype": "home_assistant#brain", "generateclientkey": true}`. The bridge returns an app key, which is stored in `config/` (git-ignored). It does not expire.
 2. **Talk to it.** All calls go to `https://192.168.0.6/clip/v2/resource/...` with the header `hue-application-key: <key>`: `light`, `grouped_light` (a whole room or zone in one call), `room`, `zone`, `scene`. The `aiohue` library wraps this.
 3. **Stay in sync.** The bridge pushes state changes over a server-sent event stream (`/eventstream/clip/v2`), so the brain always knows current light state without polling, including changes made from the Hue app or wall switches.
-4. **Find it.** The bridge uses DHCP, so the brain stores the bridge ID (`0000000000000000`) and locates it by mDNS (`_hue._tcp`) at startup, with `192.168.0.6` as the configured fallback. A DHCP reservation in the router is still worth setting.
-5. **TLS.** The bridge serves a certificate signed by Signify's private root, not a public one; `aiohue` handles this, and the bridge ID is checked against the certificate.
+4. **Find it.** The bridge uses DHCP. The brain connects to the configured address (`192.168.0.6`); only if that fails does it look the bridge up by mDNS (`_hue._tcp`) using the stored bridge ID (`0000000000000000`). A DHCP reservation in the router is still worth setting.
+5. **TLS.** The bridge serves a certificate signed by Signify's private root, not a public one. `aiohue` connects without verifying it, and nothing checks the bridge ID against it, so the connection is encrypted but the bridge is not authenticated. Accepted on the home LAN; pinning the certificate is possible later.
 
 At startup the brain reads rooms, zones, lights and scenes from the bridge and puts their names into the LLM prompt, so "living room" or a scene name resolves to the right resource.
+
+## Plejd connection
+
+Plejd has no local API: its lights talk over an encrypted Bluetooth mesh, and the mesh key lives in the Plejd account.
+
+1. **Fetch the key once.** `brain-plejd-login` asks for the account's email and password, downloads the site (mesh key, devices, rooms) to `config/plejd_site.json` (git-ignored) and forgets the password. Run it again after adding or renaming devices.
+2. **Control over Bluetooth.** The brain connects to the Plejd device with the strongest signal, which relays to the others, so its machine must be in Bluetooth range of one of them. No cloud after the login.
+3. **Confirm every change.** A write that does not get through is not reported, so after each command the lights are asked for their state, and the reply says so if they did not change.
+4. **Combine with Hue.** Both systems sit behind the same light tools. A room or light with the same name in both acts as one, and "all" reaches both.
+
+## Sonos and Spotify
+
+Music is started through Sonos itself (`soco`), using the Spotify account linked to the Sonos system (`brain-spotify-link`), as the Sonos app does. Two findings shaped it:
+
+- Queueing a long playlist takes a speaker tens of seconds, so one track is queued and started first and the next 50 are added in the background.
+- The queue is never cleared before new music. A speaker whose queue was just cleared plays its previous song under the new title. New music is queued after the old, jumped to, and the old tracks are removed afterwards.
 
 ## Layout
 
 ```
-home_assistant/
-  pyproject.toml            uv workspace
-  packages/
-    protocol/               message types shared by both sides
-    brain/
-      server.py             WebSocket server, one session per satellite
-      pipeline.py           VAD -> STT -> LLM -> tools -> TTS, with timings
-      stt.py  llm.py  tts.py
-      tools/hue.py          list lights/rooms, on/off, brightness, color, scenes
-      tools/sonos.py        play/pause/next, volume, favorites, grouping
-      devices.py            discovery + room/device registry fed to the prompt
-      cli.py                text-in, text-out harness (no audio)
-    satellite/
-      main.py               state machine: idle -> listening -> speaking
-      audio.py              capture + playback (sounddevice)
-      wakeword.py
-      client.py             WebSocket client, reconnect
-  config/                   brain URL, token, Hue app key, model names
+pyproject.toml              uv workspace
+config/                     config.toml (settings); secrets and keys, git-ignored
+packages/
+  protocol/src/protocol/    message types shared by both sides
+  brain/src/brain/
+    server.py               WebSocket server, one session per satellite
+    pipeline.py             VAD -> STT -> LLM -> tools -> TTS, with timings
+    vad.py  stt.py  tts.py  speech models; models.py downloads the voice
+    llm.py                  the tool-calling loop
+    devices.py              connects the home, gathers tools and the prompt's device list
+    tools/base.py           Tool, ToolError, matching of spoken names
+    tools/lights.py         the light tools, over any light system
+    tools/hue.py            Hue bridge
+    tools/plejd.py          Plejd mesh
+    tools/sonos.py          play/pause/next, volume, grouping, starting music
+    tools/spotify.py        Spotify as linked to Sonos: playlists, search
+    fakes.py                a pretend home for tests, --dry-run and the evaluation
+    evaluate.py             scores a model on sample commands
+    cli.py                  text harness, and the one-time pairing commands
+    config.py
+  satellite/src/satellite/
+    client.py               state machine: idle -> listening -> waiting -> speaking
+    audio.py                capture + playback (sounddevice)
+    wakeword.py
+    main.py  config.py
 ```
 
 ## Phases
@@ -77,10 +100,10 @@ home_assistant/
 
 ## Verification
 
-- Phase 1: `uv run brain-cli "turn the living room lights to 30 percent"` and `"play something in the kitchen"` change the real devices; a script runs the ~30 sample commands and prints accuracy and latency per model.
+- Phase 1: `uv run brain-cli "turn the living room lights to 30 percent"` and `"play something in the kitchen"` change the real devices; `brain-eval` runs the ~50 sample commands against a pretend home and prints accuracy and latency per model.
 - Phase 2: say the wake word plus a command at the Mac; the device reacts and a reply is spoken; the timing line shows each stage.
 - Phase 3: same test with the brain on the PC; end of speech to first audio under 1.5 s across 20 commands.
-- Unit tests for protocol encoding and for the tools against fake Hue/Sonos clients (`uv run pytest`).
+- Unit tests for the protocol, the tool loop, the pipeline, the server handshake and the tools against a pretend home (`uv run pytest`).
 
 ## Open points
 
