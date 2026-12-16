@@ -1,10 +1,10 @@
 [project]
-name = "ha-satellite"
+name = "hobo-satellite"
 version = "0.1.0"
 description = "The satellite: microphone, wake word, speaker"
 requires-python = ">=3.12"
 dependencies = [
-    "ha-protocol",
+    "hobo-protocol",
     "numpy>=1.26",
     "openwakeword>=0.6",
     "onnxruntime>=1.17",  # runs the wake word models; openwakeword is told to use ONNX
@@ -16,7 +16,7 @@ dependencies = [
 satellite = "satellite.main:main"
 
 [tool.uv.sources]
-ha-protocol = { workspace = true }
+hobo-protocol = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

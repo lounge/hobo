@@ -1,5 +1,5 @@
 [project]
-name = "ha-protocol"
+name = "hobo-protocol"
 version = "0.1.0"
 description = "Messages exchanged between satellite and brain"
 requires-python = ">=3.12"

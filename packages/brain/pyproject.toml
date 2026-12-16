@@ -1,5 +1,5 @@
 [project]
-name = "ha-brain"
+name = "hobo-brain"
 version = "0.1.0"
 description = "The brain: speech, LLM and home control"
 requires-python = ">=3.12"
@@ -8,7 +8,7 @@ dependencies = [
     "soco>=0.30",
     "openai>=1.50",
     "zeroconf>=0.130",
-    "ha-protocol",
+    "hobo-protocol",
     "faster-whisper>=1.1",
     "kokoro-onnx>=0.4",
     "numpy>=1.26",
@@ -29,7 +29,7 @@ brain-eval = "brain.evaluate:main"
 brain = "brain.server:main"
 
 [tool.uv.sources]
-ha-protocol = { workspace = true }
+hobo-protocol = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

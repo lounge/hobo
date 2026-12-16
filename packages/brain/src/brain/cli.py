@@ -87,7 +87,7 @@ async def _pair() -> int:
     print(f"Press the round button on the Hue bridge ({host}) now. Waiting up to 60 s...")
     for _ in range(30):
         try:
-            key = await create_app_key(host, "home_assistant#brain")
+            key = await create_app_key(host, "hobo#brain")
         except LinkButtonNotPressed:
             await asyncio.sleep(2)
             continue

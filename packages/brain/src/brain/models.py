@@ -13,7 +13,7 @@ KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-fi
 
 
 def models_dir() -> Path:
-    return Path(os.environ.get("HA_MODELS_DIR", Path.cwd() / "models"))
+    return Path(os.environ.get("HOBO_MODELS_DIR", Path.cwd() / "models"))
 
 
 def fetch(name: str) -> Path:

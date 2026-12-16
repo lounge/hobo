@@ -1,17 +1,17 @@
 [project]
-name = "home-assistant-workspace"
+name = "hobo"
 version = "0.1.0"
 description = "Local voice assistant: satellite + brain"
 requires-python = ">=3.12"
-dependencies = ["ha-brain", "ha-satellite", "ha-protocol"]
+dependencies = ["hobo-brain", "hobo-satellite", "hobo-protocol"]
 
 [tool.uv.workspace]
 members = ["packages/*"]
 
 [tool.uv.sources]
-ha-brain = { workspace = true }
-ha-satellite = { workspace = true }
-ha-protocol = { workspace = true }
+hobo-brain = { workspace = true }
+hobo-satellite = { workspace = true }
+hobo-protocol = { workspace = true }
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]

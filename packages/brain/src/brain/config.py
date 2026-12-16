@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 def config_dir() -> Path:
-    return Path(os.environ.get("HA_CONFIG_DIR", Path.cwd() / "config"))
+    return Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
 
 
 @dataclass

@@ -1,4 +1,4 @@
-# Personal home assistant: satellite + brain
+# Hobo: satellite + brain
 
 ## Context
 
@@ -36,7 +36,7 @@ Speed rules built in from the start:
 
 The bridge is a BSB002 (square, second generation) at `192.168.0.6`, which supports the current local API (v2). Everything stays on the LAN; no Philips cloud account is involved.
 
-1. **Pair once.** A `brain-hue-pair` command asks you to press the round button on the bridge, then, retrying for up to 60 s, sends `POST https://192.168.0.6/api` with `{"devicetype": "home_assistant#brain", "generateclientkey": true}`. The bridge returns an app key, which is stored in `config/` (git-ignored). It does not expire.
+1. **Pair once.** A `brain-hue-pair` command asks you to press the round button on the bridge, then, retrying for up to 60 s, sends `POST https://192.168.0.6/api` with `{"devicetype": "hobo#brain", "generateclientkey": true}`. The bridge returns an app key, which is stored in `config/` (git-ignored). It does not expire.
 2. **Talk to it.** All calls go to `https://192.168.0.6/clip/v2/resource/...` with the header `hue-application-key: <key>`: `light`, `grouped_light` (a whole room or zone in one call), `room`, `zone`, `scene`. The `aiohue` library wraps this.
 3. **Stay in sync.** The bridge pushes state changes over a server-sent event stream (`/eventstream/clip/v2`), so the brain always knows current light state without polling, including changes made from the Hue app or wall switches.
 4. **Find it.** The bridge uses DHCP. The brain connects to the configured address (`192.168.0.6`); only if that fails does it look the bridge up by mDNS (`_hue._tcp`) using the stored bridge ID (`0000000000000000`). A DHCP reservation in the router is still worth setting.

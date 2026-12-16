@@ -20,7 +20,7 @@ class SatelliteConfig:
 
 
 def load_config() -> SatelliteConfig:
-    d = Path(os.environ.get("HA_CONFIG_DIR", Path.cwd() / "config"))
+    d = Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
     values: dict = {}
     for name in ("config.toml", "secrets.toml"):
         path = d / name

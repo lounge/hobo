@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 Fetch = Callable[[str, dict | None], Awaitable[bytes]]
 
-USER_AGENT = "home-assistant-brain/0.1"
+USER_AGENT = "hobo-brain/0.1"
 TIMEOUT_S = 5
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"

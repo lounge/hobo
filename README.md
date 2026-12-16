@@ -1,4 +1,4 @@
-# Home assistant
+# Hobo
 
 Local voice assistant: a satellite (mic, wake word, speaker) talks to a brain
 (speech, LLM, home control). Plan and phases: [docs/plan.md](docs/plan.md).

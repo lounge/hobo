@@ -9,10 +9,10 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "ha-brain",
-    "ha-protocol",
-    "ha-satellite",
-    "home-assistant-workspace",
+    "hobo",
+    "hobo-brain",
+    "hobo-protocol",
+    "hobo-satellite",
 ]
 excludes = ["tflite-runtime"]
 
@@ -920,73 +920,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ha-brain"
-version = "0.1.0"
-source = { editable = "packages/brain" }
-dependencies = [
-    { name = "aiohue" },
-    { name = "bleak" },
-    { name = "cryptography" },
-    { name = "faster-whisper" },
-    { name = "ha-protocol" },
-    { name = "kokoro-onnx" },
-    { name = "numpy" },
-    { name = "openai" },
-    { name = "pyplejd" },
-    { name = "pysilero-vad" },
-    { name = "requests" },
-    { name = "soco" },
-    { name = "websockets" },
-    { name = "zeroconf" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiohue", specifier = ">=4.7" },
-    { name = "bleak", specifier = ">=1.0" },
-    { name = "cryptography", specifier = ">=42" },
-    { name = "faster-whisper", specifier = ">=1.1" },
-    { name = "ha-protocol", editable = "packages/protocol" },
-    { name = "kokoro-onnx", specifier = ">=0.4" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "openai", specifier = ">=1.50" },
-    { name = "pyplejd", specifier = ">=0.22" },
-    { name = "pysilero-vad", specifier = ">=2.0" },
-    { name = "requests", specifier = ">=2.31" },
-    { name = "soco", specifier = ">=0.30" },
-    { name = "websockets", specifier = ">=13" },
-    { name = "zeroconf", specifier = ">=0.130" },
-]
-
-[[package]]
-name = "ha-protocol"
-version = "0.1.0"
-source = { editable = "packages/protocol" }
-
-[[package]]
-name = "ha-satellite"
-version = "0.1.0"
-source = { editable = "packages/satellite" }
-dependencies = [
-    { name = "ha-protocol" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
-    { name = "openwakeword" },
-    { name = "sounddevice" },
-    { name = "websockets" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "ha-protocol", editable = "packages/protocol" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "onnxruntime", specifier = ">=1.17" },
-    { name = "openwakeword", specifier = ">=0.6" },
-    { name = "sounddevice", specifier = ">=0.5" },
-    { name = "websockets", specifier = ">=13" },
-]
-
-[[package]]
 name = "hf-xet"
 version = "1.8.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1011,13 +944,13 @@ wheels = [
 ]
 
 [[package]]
-name = "home-assistant-workspace"
+name = "hobo"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "ha-brain" },
-    { name = "ha-protocol" },
-    { name = "ha-satellite" },
+    { name = "hobo-brain" },
+    { name = "hobo-protocol" },
+    { name = "hobo-satellite" },
 ]
 
 [package.dev-dependencies]
@@ -1029,9 +962,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ha-brain", editable = "packages/brain" },
-    { name = "ha-protocol", editable = "packages/protocol" },
-    { name = "ha-satellite", editable = "packages/satellite" },
+    { name = "hobo-brain", editable = "packages/brain" },
+    { name = "hobo-protocol", editable = "packages/protocol" },
+    { name = "hobo-satellite", editable = "packages/satellite" },
 ]
 
 [package.metadata.requires-dev]
@@ -1039,6 +972,73 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.8" },
+]
+
+[[package]]
+name = "hobo-brain"
+version = "0.1.0"
+source = { editable = "packages/brain" }
+dependencies = [
+    { name = "aiohue" },
+    { name = "bleak" },
+    { name = "cryptography" },
+    { name = "faster-whisper" },
+    { name = "hobo-protocol" },
+    { name = "kokoro-onnx" },
+    { name = "numpy" },
+    { name = "openai" },
+    { name = "pyplejd" },
+    { name = "pysilero-vad" },
+    { name = "requests" },
+    { name = "soco" },
+    { name = "websockets" },
+    { name = "zeroconf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohue", specifier = ">=4.7" },
+    { name = "bleak", specifier = ">=1.0" },
+    { name = "cryptography", specifier = ">=42" },
+    { name = "faster-whisper", specifier = ">=1.1" },
+    { name = "hobo-protocol", editable = "packages/protocol" },
+    { name = "kokoro-onnx", specifier = ">=0.4" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "openai", specifier = ">=1.50" },
+    { name = "pyplejd", specifier = ">=0.22" },
+    { name = "pysilero-vad", specifier = ">=2.0" },
+    { name = "requests", specifier = ">=2.31" },
+    { name = "soco", specifier = ">=0.30" },
+    { name = "websockets", specifier = ">=13" },
+    { name = "zeroconf", specifier = ">=0.130" },
+]
+
+[[package]]
+name = "hobo-protocol"
+version = "0.1.0"
+source = { editable = "packages/protocol" }
+
+[[package]]
+name = "hobo-satellite"
+version = "0.1.0"
+source = { editable = "packages/satellite" }
+dependencies = [
+    { name = "hobo-protocol" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "openwakeword" },
+    { name = "sounddevice" },
+    { name = "websockets" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hobo-protocol", editable = "packages/protocol" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "onnxruntime", specifier = ">=1.17" },
+    { name = "openwakeword", specifier = ">=0.6" },
+    { name = "sounddevice", specifier = ">=0.5" },
+    { name = "websockets", specifier = ">=13" },
 ]
 
 [[package]]
