@@ -1,8 +1,6 @@
 # Roadmap
 
-Features to add, tracked as a checklist. The build phases (brain on the PC,
-Raspberry Pi satellite, door camera) are described in [plan.md](plan.md); this
-file tracks what the assistant can do.
+What the assistant can do and what is still to come, tracked as a checklist.
 
 Every tool added to the prompt costs the LLM some speed and accuracy, so run
 `uv run brain-eval` when adding one.
@@ -65,7 +63,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] A turn number in the protocol, so a message left over from an abandoned turn cannot end the next one
 
-- [ ] Brain on the PC (plan phase 3)
-- [ ] Raspberry Pi satellite (plan phase 4)
+- [ ] Brain on the PC
+- [ ] Raspberry Pi satellite
 - [ ] The Pi wakes the PC from sleep
-- [ ] Door camera greeting (plan phase 5)
+- [ ] Door camera greeting

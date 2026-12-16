@@ -3,10 +3,10 @@
 # Hobo
 
 Local voice assistant: a satellite (mic, wake word, speaker) talks to a brain
-(speech, LLM, home control). Plan and phases: [docs/plan.md](docs/plan.md).
-Feature checklist: [docs/roadmap.md](docs/roadmap.md).
+(speech, LLM, home control). What it can do and what is still to come:
+[roadmap.md](roadmap.md).
 
-Phases 1 and 2 exist, with satellite and brain on one machine:
+So far, with satellite and brain on one machine:
 
 - Hue and Plejd lights, and Sonos playing Spotify, by voice or text.
 - Weather, news headlines, Wikipedia and sums.
