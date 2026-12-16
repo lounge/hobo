@@ -35,6 +35,9 @@ class Item:
         return f"the {'song' if self.kind == 'track' else self.kind} {self.title}{by}"
 
 
+TOKENS_FILE = "sonos_tokens.json"  # written by `brain-spotify-link`
+
+
 def spotify_service(speaker):
     """The Spotify service as linked to this Sonos system.
 
@@ -44,7 +47,7 @@ def spotify_service(speaker):
     from soco.music_services import MusicService
     from soco.music_services.token_store import JsonFileTokenStore
 
-    store = JsonFileTokenStore(str(config_dir() / "sonos_tokens.json"))
+    store = JsonFileTokenStore(str(config_dir() / TOKENS_FILE))
     return MusicService("Spotify", token_store=store, device=speaker)
 
 
@@ -58,7 +61,7 @@ class SpotifyLibrary:
     @classmethod
     def connect(cls, speaker) -> SpotifyLibrary | None:
         """None when the brain has not been linked to Spotify yet."""
-        if not (config_dir() / "sonos_tokens.json").exists():
+        if not (config_dir() / TOKENS_FILE).exists():
             return None
         try:
             library = cls(spotify_service(speaker))

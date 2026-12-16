@@ -6,11 +6,13 @@ be compared without touching the real home.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import ClassVar
 
 from .tools.base import match_name
-from .tools.hue import LightState, Scene, Target
+from .tools.lights import LightState, Scene, Target
+from .tools.sonos import Sonos
 from .tools.spotify import Item
 
 ROOMS = {
@@ -32,7 +34,7 @@ class FakeHue:
         out = [Target("all", "home", "g-home")]
         for room, lights in ROOMS.items():
             out.append(Target(room, "room", f"g-{room}"))
-            out += [Target(name, "light", f"l-{name}") for name in lights]
+            out += [Target(name, "light", f"l-{name}", room) for name in lights]
         out.append(Target("Downstairs", "zone", "g-Downstairs"))
         return out
 
@@ -40,7 +42,12 @@ class FakeHue:
         return [Scene(n, room, f"s-{room}-{n}") for room, names in SCENES.items() for n in names]
 
     def states(self, target: Target) -> list[LightState]:
-        names = [target.name] if target.kind == "light" else ROOMS.get(target.name, [])
+        if target.kind == "light":
+            names = [target.name]
+        elif target.kind == "room":
+            names = ROOMS[target.name]
+        else:  # the home, and the one zone, which here is every room
+            names = [name for lights in ROOMS.values() for name in lights]
         return [LightState(n, True, 60) for n in names]
 
     async def set_state(self, target: Target, **state) -> None:
@@ -62,8 +69,13 @@ class FakeSpeaker:
         self._volume, self.state = 20, state
         self.can_resume, self.can_pause, self.track_uri = True, True, "x-file:song"
         self.rejected_uris: set[str] = set()
-        self.queue_size, self.play_mode = 0, "NORMAL"
+        self.queue_size, self.play_mode = 3, "NORMAL"  # speakers usually hold an old queue
         self.refuse = 0  # how many coming play_from_queue calls fail to start
+        self.position = 0  # queue index last played from
+        self.is_visible = True
+        self.favorites: list = []  # what the Sonos app would list
+        self.music_library = SimpleNamespace(get_sonos_favorites=lambda: self.favorites)
+        self.avTransport = SimpleNamespace(RemoveTrackRangeFromQueue=self._drop)
         self.group = SimpleNamespace(coordinator=self, members=[self])
 
     @property
@@ -91,8 +103,14 @@ class FakeSpeaker:
         self.log.append(("clear_queue", self.player_name))
         self.queue_size = 0
 
+    def _drop(self, args: list) -> None:
+        first, count = dict(args)["StartingIndex"], dict(args)["NumberOfTracks"]
+        self.log.append(("drop", self.player_name, first, count))
+        self.queue_size -= count
+
     def play_from_queue(self, index: int) -> None:
         self.log.append(("play_from_queue", self.player_name))
+        self.position = index
         if self.refuse > 0:  # as when a speaker reports "not encoded correctly"
             self.refuse -= 1
             self.state = "STOPPED"
@@ -140,6 +158,21 @@ def fake_favorite(title: str, uri: str = ""):
 def fake_speakers(log: list) -> list[FakeSpeaker]:
     return [FakeSpeaker("Bedroom", log), FakeSpeaker("Kitchen", log, "PLAYING"),
             FakeSpeaker("TV Room", log)]
+
+
+def fake_sonos(log: list, favorites: Sequence[str] = (), **kwargs) -> Sonos:
+    """The Sonos tools over pretend speakers, with everything they do recorded in `log`."""
+    saved = [fake_favorite(title) for title in favorites]
+    speakers = fake_speakers(log)
+    for speaker in speakers:
+        speaker.favorites = saved
+
+    def add_tracks(speaker, ids: list[str]) -> None:
+        log.append(("queue", speaker.player_name, ids[0], len(ids)))
+        speaker.queue_size += len(ids)
+
+    kwargs.setdefault("add_tracks", add_tracks)
+    return Sonos(speakers, saved, background=False, **kwargs)
 
 
 FAVORITES = ["Radio Swiss Jazz", "Morning Coffee", "Discover Weekly"]

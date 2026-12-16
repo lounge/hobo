@@ -41,7 +41,16 @@ def discover(timeout: float = 3.0) -> list:
     import soco
 
     found = soco.discover(timeout=timeout) or set()
-    return sorted((s for s in found if s.is_visible), key=lambda s: s.player_name)
+    return sorted(found, key=lambda s: s.player_name)  # visible speakers only, by default
+
+
+def _rooms(group) -> list:
+    """One speaker per room: surround speakers and the second of a stereo pair follow theirs."""
+    return sorted((m for m in group.members if m.is_visible), key=lambda m: m.player_name)
+
+
+def _where(group) -> str:
+    return " and ".join(m.player_name for m in _rooms(group))
 
 
 def _add_share_link(speaker, link: str) -> None:
@@ -55,6 +64,14 @@ def _add_share_link(speaker, link: str) -> None:
     # A playlist of thousands of tracks takes the speaker longer to queue than
     # the library's default 20 s request timeout.
     ShareLinkPlugin(speaker).add_share_link_to_queue(link, timeout=LOAD_TIMEOUT_SECONDS)
+
+
+def _drop_from_queue(speaker, first: int, count: int) -> None:
+    """Remove `count` tracks from the queue, from position `first` (1 is the top)."""
+    if count > 0:
+        speaker.avTransport.RemoveTrackRangeFromQueue([
+            ("InstanceID", 0), ("UpdateID", 0), ("StartingIndex", first), ("NumberOfTracks", count),
+        ])
 
 
 def _add_spotify_tracks(speaker, track_ids: list[str], service_type: int) -> None:
@@ -160,7 +177,7 @@ class Sonos:
         def run() -> str:
             speaker = self._speaker(room)
             coordinator = speaker.group.coordinator
-            where = " and ".join(sorted(m.player_name for m in speaker.group.members))
+            where = _where(speaker.group)
             if action == "pause":
                 self._pause(coordinator)
                 return f"OK: music paused in {where}"
@@ -210,7 +227,7 @@ class Sonos:
         def run() -> str:
             speaker = self._speaker(room)
             # No room named: apply to every speaker playing together.
-            members = [speaker] if room else list(speaker.group.members)
+            members = [speaker] if room else _rooms(speaker.group)
             for s in members:
                 new = level if level is not None else s.volume + change
                 s.volume = max(0, min(100, int(new)))
@@ -241,7 +258,7 @@ class Sonos:
 
         def run() -> str:
             speaker = self._speaker(room).group.coordinator
-            where = " and ".join(sorted(m.player_name for m in speaker.group.members))
+            where = _where(speaker.group)
             found = self._find(name, kind)
             if found is None:
                 known = ", ".join(self._saved_names()[:25]) or "none"
@@ -255,22 +272,36 @@ class Sonos:
             if isinstance(found, str):
                 return self._play_link(speaker, found, where)
             ref = found.reference
-            if type(ref).__name__ == "DidlAudioBroadcast":
-                self._play_station(speaker, ref.get_uri(), found)
-            else:  # album or playlist: replaces the queue
-                speaker.clear_queue()
-                speaker.avTransport.AddURIToQueue([
-                    ("InstanceID", 0),
-                    ("EnqueuedURI", ref.get_uri()),
-                    ("EnqueuedURIMetaData", found.resource_meta_data),
-                    ("DesiredFirstTrackNumberEnqueued", 0),
-                    ("EnqueueAsNext", 1),
-                ])
-                speaker.play_from_queue(0)
-            self._confirm_playing(speaker, where)
+            with self._take_over(speaker):
+                if type(ref).__name__ == "DidlAudioBroadcast":
+                    self._play_station(speaker, ref.get_uri(), found)
+                    self._confirm_playing(speaker, where)
+                else:  # album or playlist: replaces the queue, as in _play_item
+                    earlier = speaker.queue_size
+                    speaker.avTransport.AddURIToQueue([
+                        ("InstanceID", 0),
+                        ("EnqueuedURI", ref.get_uri()),
+                        ("EnqueuedURIMetaData", found.resource_meta_data),
+                        ("DesiredFirstTrackNumberEnqueued", 0),
+                        ("EnqueueAsNext", 0),
+                    ])
+                    speaker.play_from_queue(earlier)
+                    self._confirm_playing(speaker, where)
+                    _drop_from_queue(speaker, 1, earlier)
             return f"OK: playing {found.title} in {where}"
 
         return await self._call(run)
+
+    def _take_over(self, speaker) -> threading.Lock:
+        """Claim the speaker's queue for new music; hold the returned lock while changing it.
+
+        An earlier request may still be filling the queue in the background. It
+        gives up at its next step, and the lock waits out a batch already on
+        its way to the speaker, which would otherwise land in the new queue.
+        """
+        self._generation[speaker.uid] = self._generation.get(speaker.uid, 0) + 1
+        self._queued.pop(speaker.uid, None)  # the queue is no longer what a link left there
+        return self._locks.setdefault(speaker.uid, threading.Lock())
 
     def _find(self, name: str, kind: str | None):
         """What `name` refers to: the user's own music first, then all of Spotify.
@@ -290,10 +321,11 @@ class Sonos:
                 spotify_id = re.search(r"spotify.*[:/](playlist|album)[:/](\w+)",
                                        self.links[link_name])
                 if self.spotify and spotify_id:
-                    return Item(spotify_id[1], link_name, f"spotify:{spotify_id[1]}:{spotify_id[2]}")
+                    item_kind, item_id = spotify_id.groups()
+                    return Item(item_kind, link_name, f"spotify:{item_kind}:{item_id}")
                 return link_name
             fav = match_name(name, self.favorites(), lambda f: f.title)
-            if not fav and self.speakers and hasattr(self.speakers[0], "music_library"):
+            if not fav:
                 # It may have been added in the Sonos app since the brain started.
                 fav = match_name(name, self.favorites(refresh=True), lambda f: f.title)
             if fav:
@@ -309,8 +341,8 @@ class Sonos:
         if artists and match_name(name, artists[:1], lambda a: a.title):
             return artists[0]
         for other in ("track", "album", "playlist"):
-            if results := self.spotify.search(other, name):
-                return results[0]
+            if other != kind and (results := self.spotify.search(other, name)):
+                return results[0]  # `kind` itself was searched above, and found nothing
         return None
 
     def _play_item(self, speaker, item: Item, where: str) -> str:
@@ -324,30 +356,33 @@ class Sonos:
         if not ids:
             raise ToolError(f"{item.title} has nothing that can be played.", final=True)
         looked_up = time.monotonic()
-        lock = self._locks.setdefault(speaker.uid, threading.Lock())
-        # Raised before taking the lock, so an earlier request still filling its
-        # queue gives up at its next step.
-        generation = self._generation[speaker.uid] = self._generation.get(speaker.uid, 0) + 1
+        lock = self._take_over(speaker)
+        generation = self._generation[speaker.uid]
         refused: list[str] = []
-        # Holding the lock waits out a batch that is already on its way to the
-        # speaker; otherwise it would land in the new queue and play first.
         with lock:
+            earlier = speaker.queue_size
             for first in ids[:START_ATTEMPTS]:
-                speaker.clear_queue()
+                # The track is queued after what is there and jumped to, and the
+                # earlier tracks are removed afterwards. The queue is never cleared
+                # first: a speaker whose queue was cleared plays the song it had
+                # before under the new song's name, and then refuses the next one
+                # (measured with test tones and a microphone).
+                position = speaker.queue_size
                 self._add_tracks(speaker, [first])
-                speaker.play_from_queue(0)
+                speaker.play_from_queue(position)
                 if self._started(speaker):
                     break
-                # Speakers sometimes refuse a track ("not encoded correctly"),
-                # because it is unavailable or the stream did not arrive in time.
                 log.warning("%s refused to play %s", where, first)
                 refused.append(first)
             else:
+                # Leave the queue as it was.
+                _drop_from_queue(speaker, earlier + 1, speaker.queue_size - earlier)
                 raise ToolError(
                     f"Music did NOT start in {where}: the speaker refused {len(refused)} "
-                    "tracks in a row, which usually means it has a poor network connection.",
+                    "tracks in a row.",
                     final=True,
                 )
+            _drop_from_queue(speaker, 1, position)
             try:  # the order queued is the order wanted
                 speaker.play_mode = "NORMAL"
             except Exception:  # noqa: BLE001 - cosmetic; some sources refuse a play mode
@@ -394,6 +429,8 @@ class Sonos:
 
         def start() -> None:
             shuffle = "/playlist/" in link or ":playlist:" in link
+            if not speaker.queue_size:
+                raise ToolError(f"{name} has nothing that can be played.", final=True)
             first = random.randrange(speaker.queue_size) if shuffle else 0
             speaker.play_from_queue(first)
             # Only after playback has switched to the queue: a speaker that was
@@ -401,7 +438,11 @@ class Sonos:
             speaker.play_mode = "SHUFFLE_NOREPEAT" if shuffle else "NORMAL"
 
         # Sonos keeps the queue, so asking for the same music again needs no reload.
-        if self._queued.get(speaker.uid) == (link, speaker.queue_size) and speaker.queue_size:
+        size = speaker.queue_size
+        still_queued = bool(size) and self._queued.get(speaker.uid) == (link, size)
+        lock = self._take_over(speaker)
+        if still_queued:
+            self._queued[speaker.uid] = (link, size)
             start()
             self._confirm_playing(speaker, where)
             return f"OK: playing {name} in {where}"
@@ -409,16 +450,17 @@ class Sonos:
         def load() -> None:
             began = time.monotonic()
             try:
-                speaker.clear_queue()
-                try:
-                    self._add_link(speaker, link)
-                except requests.exceptions.Timeout:
-                    # We stopped waiting, but the speaker keeps queueing.
-                    deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
-                    while speaker.queue_size == 0:
-                        if time.monotonic() > deadline:
-                            raise
-                        time.sleep(1)
+                with lock:
+                    speaker.clear_queue()
+                    try:
+                        self._add_link(speaker, link)
+                    except requests.exceptions.Timeout:
+                        # We stopped waiting, but the speaker keeps queueing.
+                        deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
+                        while speaker.queue_size == 0:
+                            if time.monotonic() > deadline:
+                                raise
+                            time.sleep(1)
                 self._queued[speaker.uid] = (link, speaker.queue_size)
                 start()
                 took = time.monotonic() - began
@@ -517,7 +559,8 @@ class Sonos:
         return "\n".join(lines)
 
     def tools(self) -> list[Tool]:
-        room = {"type": "string", "description": "Only if the user named a room. Omit to use whatever is playing."}
+        room = {"type": "string",
+                "description": "Only if the user named a room. Omit to use whatever is playing."}
         return [
             Tool(
                 "sonos_control",

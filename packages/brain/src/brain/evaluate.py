@@ -6,6 +6,8 @@ import argparse
 import asyncio
 import statistics
 
+from openai import AsyncOpenAI
+
 from .config import load_config
 from .devices import fake_home
 from .llm import Assistant
@@ -16,13 +18,13 @@ from .llm import Assistant
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
     """What starting a Spotify item records: one track, play, then the rest."""
     first = item if tracks == 1 else f"{item}#1"
-    out = [("clear_queue", room), ("queue", room, first, 1), ("play_from_queue", room)]
+    out = [("queue", room, first, 1), ("play_from_queue", room), ("drop", room, None, None)]
     if tracks > 1:
         out.append(("queue", room, f"{item}#2", tracks - 1))
     return out
 
 
-def MUSIK(room: str) -> list[tuple]:
+def plays_musik(room: str) -> list[tuple]:
     return plays(room, "spotify:playlist:musik")
 
 
@@ -61,11 +63,11 @@ CASES: list[tuple[str, list[tuple]]] = [
     ("turn the volume down in the kitchen", [("volume", "Kitchen", None)]),
     ("play radio swiss jazz in the bedroom", [("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz")]),
     ("play morning coffee in the kitchen", [("play_uri", "Kitchen", "x-radio:Morning Coffee")]),
-    ("Start the playlist music.", MUSIK("Kitchen")),
-    ("Start to play list music in bedroom.", MUSIK("Bedroom")),
-    ("Start a playlist music in bedroom.", MUSIK("Bedroom")),
-    ("play my playlist musik in the tv room", MUSIK("TV Room")),
-    ("put on the music playlist", MUSIK("Kitchen")),
+    ("Start the playlist music.", plays_musik("Kitchen")),
+    ("Start to play list music in bedroom.", plays_musik("Bedroom")),
+    ("Start a playlist music in bedroom.", plays_musik("Bedroom")),
+    ("play my playlist musik in the tv room", plays_musik("TV Room")),
+    ("put on the music playlist", plays_musik("Kitchen")),
     ("start my playlist workout", []),
     ("play my playlist jobb in the kitchen", plays("Kitchen", "spotify:playlist:Jobb")),
     ("put on bluegrass", plays("Kitchen", "spotify:playlist:Bluegrass")),
@@ -101,11 +103,10 @@ async def run(model: str | None, verbose: bool) -> None:
     if model:
         cfg.llm.model = model
     passed, tool_times, totals = 0, [], []
+    client = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)
     for i, (text, expected) in enumerate(CASES):
         home, actions = fake_home()
-        assistant = Assistant(cfg.llm, home.tools, home.description)
-        turn = await assistant.ask(text)
-        await assistant.client.close()
+        turn = await Assistant(cfg.llm, home.tools, home.description, client=client).ask(text)
         ok = len(actions) == len(expected) and all(
             any(_matches(e, a) for a in actions) for e in expected
         )
@@ -117,6 +118,7 @@ async def run(model: str | None, verbose: bool) -> None:
         if verbose or not ok:
             print(f"{'ok  ' if ok else 'FAIL'} {text!r}\n       got {actions}\n"
                   f"       reply {turn.reply!r}  [{turn.timing()}]")
+    await client.close()
     ms = lambda xs: f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
     print(f"\n{cfg.llm.model}: {passed}/{len(CASES)} correct, "
           f"median time to tool call {ms(tool_times)}, median full turn {ms(totals)}")

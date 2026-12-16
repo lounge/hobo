@@ -1,19 +1,19 @@
 import pytest
-from brain.fakes import FAVORITES, FakeHue, fake_favorite, fake_speakers
+from brain.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
 from brain.tools.base import ToolError, match_name, utterance
-from brain.tools.hue import Hue
+from brain.tools.lights import Lights
 from brain.tools.sonos import Sonos
 
 
 @pytest.fixture
 def hue():
-    return Hue(FakeHue())
+    return Lights(FakeHue())
 
 
 @pytest.fixture
 def sonos():
     log: list = []
-    s = Sonos(fake_speakers(log), [fake_favorite(t) for t in FAVORITES])
+    s = fake_sonos(log, FAVORITES)
     s.log = log
     return s
 
@@ -22,6 +22,13 @@ def sonos():
                                   "living rom"])
 def test_match_name_tolerates_wording(said):
     assert match_name(said, ["Kitchen", "Living Room", "Bedroom"], str) == "Living Room"
+
+
+@pytest.mark.parametrize(("said", "meant"), [("tvroom", "TV Room"), ("bed room", "Bedroom"),
+                                             ("desklamp", "Desk Lamp")])
+def test_match_name_ignores_how_the_words_are_spaced(said, meant):
+    # "Bed" is there too: "bed room" must not lose its "room" and end up on it.
+    assert match_name(said, ["Bed", "TV Room", "Bedroom", "Desk Lamp"], str) == meant
 
 
 def test_match_name_rejects_unrelated():
@@ -51,6 +58,12 @@ async def test_all_and_single_light(hue):
     assert [entry[1] for entry in hue.client.log] == ["all", "Desk Lamp"]
 
 
+async def test_a_light_named_with_its_room_is_found_in_that_room(hue):
+    await hue.set_lights("Kitchen Ceiling", on=False)
+    await hue.set_lights("the living room sofa light", on=True)
+    assert [entry[1] for entry in hue.client.log] == ["Ceiling", "Sofa Light"]
+
+
 async def test_unknown_target_lists_names(hue):
     with pytest.raises(ToolError, match="Living Room"):
         await hue.set_lights("garage", on=True)
@@ -69,6 +82,29 @@ async def test_undo_restores_most_recent_change_first(hue):
     assert hue.client.log[2:] == [("restore", "Living Room"), ("restore", "Kitchen")]
     with pytest.raises(ToolError, match="no earlier"):
         await hue.undo_lights()
+
+
+async def test_a_change_that_failed_is_not_what_undo_puts_back(hue):
+    await hue.set_lights("kitchen", on=False)
+
+    async def out_of_order(target, **state):
+        raise ToolError("the bridge did not answer")
+
+    working, hue.client.set_state = hue.client.set_state, out_of_order
+    with pytest.raises(ToolError):
+        await hue.set_lights("bedroom", on=True)
+    hue.client.set_state = working
+    assert "Kitchen restored" in await hue.undo_lights()
+
+
+async def test_a_scene_is_not_looked_for_in_another_room(hue):
+    with pytest.raises(ToolError, match="'office' has no scenes"):
+        await hue.activate_scene("relax", room="office")
+    assert hue.client.log == []
+
+
+async def test_get_lights_for_the_whole_home(hue):
+    assert (await hue.get_lights("all")).count(": on 60%") == 8
 
 
 async def test_get_lights(hue):
@@ -123,6 +159,18 @@ async def test_volume_level_and_change(sonos):
     assert sonos.log == [("volume", "Kitchen", 35), ("volume", "Kitchen", 25)]
 
 
+async def test_surround_speakers_are_not_named_or_set_as_rooms_of_their_own(sonos):
+    tv = sonos.speakers[2]
+    surround = type(tv)("TV Room", sonos.log)
+    surround.is_visible = False
+    tv.group.members = [tv, surround]
+    assert await sonos.sonos_control("pause", "tv room") == "OK: music paused in TV Room"
+    tv.state = "PLAYING"
+    sonos.speakers[1].state = "STOPPED"
+    await sonos.sonos_volume(level=30)
+    assert sonos.log.count(("volume", "TV Room", 30)) == 1
+
+
 async def test_volume_is_clamped(sonos):
     await sonos.sonos_volume(room="bedroom", change=500)
     assert sonos.log == [("volume", "Bedroom", 100)]
@@ -134,18 +182,18 @@ async def test_play_saved(sonos):
     assert sonos.log == [("play_uri", "TV Room", "x-radio:Radio Swiss Jazz")]
 
 
-def _link_sonos(delay=0.0):
-    import time
-
+def _link_sonos(gate=None):
+    """`gate`: a threading.Event the speaker waits for before it has queued the link."""
     log: list = []
 
     def add_link(speaker, link):
-        time.sleep(delay)
+        if gate:
+            gate.wait(5)
         speaker.queue_size = 40
         log.append(("add_link", speaker.player_name, link))
 
-    s = Sonos(fake_speakers(log), [], add_link=add_link,
-              links={"musik": "https://open.spotify.com/playlist/abc"})
+    s = fake_sonos(log, add_link=add_link,
+                   links={"musik": "https://open.spotify.com/playlist/abc"})
     return s, log
 
 
@@ -191,7 +239,7 @@ async def test_playlist_still_starts_when_the_queue_request_times_out():
         speaker.queue_size = 4162  # the speaker finished; only our request gave up
         raise requests.exceptions.ReadTimeout("timed out")
 
-    s = Sonos(fake_speakers(log), [], links={"musik": "spotify:playlist:x"}, add_link=add_link)
+    s = fake_sonos(log, links={"musik": "spotify:playlist:x"}, add_link=add_link)
     assert await s.sonos_play_music("musik", room="bedroom") == "OK: playing musik in Bedroom"
     assert log[-1] == ("play_from_queue", "Bedroom")
 
@@ -207,22 +255,23 @@ async def test_same_link_again_does_not_reload_the_queue():
 
 async def test_long_playlist_answers_before_it_has_loaded(monkeypatch):
     import asyncio
+    import threading
 
     monkeypatch.setattr("brain.tools.sonos.LOAD_WAIT_SECONDS", 0.01)
-    s, log = _link_sonos(delay=0.1)
+    queued = threading.Event()
+    s, log = _link_sonos(gate=queued)
     result = await s.sonos_play_music("musik", room="bedroom")
     assert "is loading in Bedroom" in result and ("play_from_queue", "Bedroom") not in log
-    await asyncio.sleep(0.2)
-    assert log[-1] == ("play_from_queue", "Bedroom")  # it starts by itself
+    queued.set()
+    async with asyncio.timeout(2):
+        while not log or log[-1] != ("play_from_queue", "Bedroom"):  # it starts by itself
+            await asyncio.sleep(0.005)
 
 
 def _spotify_sonos():
-    from brain.fakes import FakeSpotify
-
     log: list = []
-    s = Sonos(fake_speakers(log), [fake_favorite("Radio Swiss Jazz")], spotify=FakeSpotify(),
-              add_tracks=lambda sp, ids: log.append(("queue", sp.player_name, ids[0], len(ids))),
-              background=False, links={"party": "https://open.spotify.com/playlist/abc?si=x"})
+    s = fake_sonos(log, ["Radio Swiss Jazz"], spotify=FakeSpotify(),
+                   links={"party": "https://open.spotify.com/playlist/abc?si=x"})
     return s, log
 
 
@@ -230,8 +279,9 @@ async def test_own_playlist_starts_on_one_track_then_fills_the_queue():
     s, log = _spotify_sonos()
     result = await s.sonos_play_music("music", kind="playlist", room="bedroom")
     assert result == "OK: playing the playlist musik in Bedroom"
-    assert log == [("clear_queue", "Bedroom"), ("queue", "Bedroom", "spotify:playlist:musik#1", 1),
+    assert log == [("queue", "Bedroom", "spotify:playlist:musik#1", 1),
                    ("play_from_queue", "Bedroom"),
+                   ("drop", "Bedroom", 1, 3),  # the queue from before
                    ("queue", "Bedroom", "spotify:playlist:musik#2", 4)]
 
 
@@ -261,7 +311,18 @@ async def test_configured_spotify_link_uses_the_fast_start():
     s, log = _spotify_sonos()
     assert await s.sonos_play_music("party", room="tv room") == (
         "OK: playing the playlist party in TV Room")
-    assert log[1] == ("queue", "TV Room", "spotify:playlist:abc#1", 1)
+    assert log[0] == ("queue", "TV Room", "spotify:playlist:abc#1", 1)
+
+
+async def test_new_music_is_jumped_to_and_the_earlier_queue_removed_afterwards():
+    # Clearing the queue first leaves a real speaker playing the old song.
+    s, log = _spotify_sonos()
+    bedroom = s.speakers[0]
+    bedroom.queue_size, bedroom.state = 5, "PLAYING"
+    await s.sonos_play_music("musik", room="bedroom")
+    assert ("clear_queue", "Bedroom") not in log and bedroom.position == 5
+    assert log[:3] == [("queue", "Bedroom", "spotify:playlist:musik#1", 1),
+                       ("play_from_queue", "Bedroom"), ("drop", "Bedroom", 1, 5)]
 
 
 async def test_a_refused_track_is_replaced_by_the_next_one(monkeypatch):
@@ -291,7 +352,7 @@ async def test_starting_something_else_stops_the_previous_top_up():
 
     def add_then_switch(sp, ids):
         real_add(sp, ids)
-        if len(log) == 2:  # right after the first track: the user asks for something else
+        if len(log) == 1:  # right after the first track: the user asks for something else
             s._generation[speaker.uid] += 1
 
     s._add_tracks = add_then_switch
@@ -336,3 +397,12 @@ async def test_group_and_ungroup(sonos):
     await sonos.sonos_group("bedroom", with_room="kitchen")
     await sonos.sonos_group("bedroom")
     assert sonos.log == [("join", "Bedroom", "Kitchen"), ("unjoin", "Bedroom")]
+
+
+async def test_any_new_music_stops_an_earlier_queue_fill():
+    s, _ = _spotify_sonos()
+    bedroom = s.speakers[0]
+    await s.sonos_play_music("musik", room="bedroom")
+    filling = s._generation[bedroom.uid]  # what a background fill compares against
+    await s.sonos_play_music("Radio Swiss Jazz", kind="station", room="bedroom")
+    assert s._generation[bedroom.uid] != filling
