@@ -31,6 +31,14 @@ SPECIFIC_WORDS = re.compile(
     r"\b(play ?lists?|stations?|albums?|artists?|bands?|radio|favou?rites?)\b", re.IGNORECASE
 )
 KINDS = ("playlist", "artist", "album", "song", "station")
+# Said for a room, these mean every room.
+EVERYWHERE = {"all", "all rooms", "all the rooms", "every room", "everywhere", "everyone",
+              "whole home", "whole house", "the whole house", "home", "house"}
+EVERYWHERE_SAID = re.compile(
+    r"\b(all (of )?(the )?(rooms|speakers)|every (room|speaker)|everywhere|"
+    r"(whole|entire) (house|home|apartment|flat))\b", re.IGNORECASE)
+# "In the bedroom only": the room is to leave the rooms it plays together with.
+ALONE = re.compile(r"\b(only|alone|by itself|nowhere else)\b", re.IGNORECASE)
 QUEUE_TRACKS = 50  # tracks queued for a playlist or artist: a few hours of music
 START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
 START_ATTEMPTS = 3  # tracks tried before giving up on starting
@@ -162,7 +170,7 @@ class Sonos:
                     return matching[0]
                 if matching:
                     break
-            raise ToolError(f"Which room? Sonos rooms: {self._names()}")
+            raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
         found = match_name(room, self.speakers, lambda s: s.player_name)
         if not found:
             raise ToolError(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
@@ -170,6 +178,17 @@ class Sonos:
 
     def _names(self) -> str:
         return ", ".join(s.player_name for s in self.speakers)
+
+    @staticmethod
+    def _everywhere(room: str | None) -> bool:
+        # What was said counts too: the model tends to leave "all rooms" out of the
+        # call, or to pick one room for it.
+        named = bool(room) and " ".join(room.lower().split()) in EVERYWHERE
+        return named or bool(EVERYWHERE_SAID.search(utterance.get()))
+
+    def _coordinators(self) -> list:
+        """One speaker for each set of rooms playing together."""
+        return list({s.group.coordinator.uid: s.group.coordinator for s in self.speakers}.values())
 
     @staticmethod
     def _state(speaker) -> str:
@@ -180,6 +199,18 @@ class Sonos:
             action = "pause"
         if action not in ACTIONS:
             raise ToolError(f"Unknown action '{action}'. Use one of: {', '.join(ACTIONS)}")
+
+        if self._everywhere(room):
+            if action == "play":
+                raise ToolError("Say which room to start the music in, or what to play.")
+            done = [await self._control(action, c.player_name) for c in self._coordinators()
+                    if action != "pause" or await asyncio.to_thread(self._state, c) == "PLAYING"]
+            # Said as done everywhere, or the model offers to go on to the other rooms.
+            return f"OK: done in every room ({'; '.join(d.removeprefix('OK: ') for d in done)})" \
+                if done else "OK: nothing was playing in any room"
+        return await self._control(action, room)
+
+    async def _control(self, action: str, room: str | None) -> str:
 
         def run() -> str:
             speaker = self._speaker(room)
@@ -235,9 +266,12 @@ class Sonos:
             raise ToolError("Give either level (0-100) or change (e.g. +10 or -10).")
 
         def run() -> str:
-            speaker = self._speaker(room)
-            # No room named: apply to every speaker playing together.
-            members = [speaker] if room else _rooms(speaker.group)
+            if self._everywhere(room):
+                members = self.speakers
+            else:
+                speaker = self._speaker(room)
+                # No room named: apply to every speaker playing together.
+                members = [speaker] if room else _rooms(speaker.group)
             for s in members:
                 new = level if level is not None else s.volume + change
                 s.volume = max(0, min(100, int(new)))
@@ -267,8 +301,22 @@ class Sonos:
                     raise
 
         def run() -> str:
-            speaker = self._speaker(room).group.coordinator
-            where = _where(speaker.group)
+            alone = ""
+            if self._everywhere(room):
+                # Everywhere is one set of rooms: the others join the first.
+                speaker = self.speakers[0].group.coordinator
+                for other in self.speakers:
+                    if other.group.coordinator.uid != speaker.uid:
+                        other.join(speaker)
+                alone = "all rooms"  # the speaker may not report its new rooms yet
+            else:
+                speaker = self._speaker(room)
+                if room and len(_rooms(speaker.group)) > 1 and ALONE.search(utterance.get()):
+                    speaker.unjoin()  # "in the bedroom only"
+                    alone = speaker.player_name  # the speaker may still report its old rooms
+                else:
+                    speaker = speaker.group.coordinator
+            where = alone or _where(speaker.group)
             found = self._find(name, kind)
             if found is None:
                 known = ", ".join(self._saved_names()[:25]) or "none"
@@ -644,6 +692,8 @@ class Sonos:
 
     def tools(self) -> list[Tool]:
         room = {"type": "string",
+                # 'all' works too but is only named in the "Which room?" error: said
+                # here, the model sent it for a plain "turn it up".
                 "description": "Only if the user named a room. Omit to use whatever is playing."}
         return [
             Tool(

@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from types import SimpleNamespace
 
 import pytest
 from brain.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
@@ -590,3 +591,53 @@ async def test_music_waiting_for_a_load_does_not_start_after_a_stop(quick_loads)
     await _until(log, ("add_link", "Bedroom"))
     await asyncio.sleep(0.1)
     assert ("play_from_queue", "Bedroom") not in log
+
+
+async def test_volume_in_all_rooms(sonos):
+    assert await sonos.sonos_volume(room="all rooms", change=-10) == (
+        "OK: Bedroom volume 10, Kitchen volume 10, TV Room volume 10")
+    sonos.speakers[1].state = "STOPPED"  # nothing playing, so no room can be assumed
+    with pytest.raises(ToolError, match="or 'all'"):
+        await sonos.sonos_volume(change=-10)
+
+
+async def test_pause_everywhere_pauses_what_is_playing(sonos):
+    assert await sonos.sonos_control("pause", "everywhere") == (
+        "OK: done in every room (music paused in Kitchen)")
+    assert sonos.log == [("pause", "Kitchen")]
+
+
+async def test_music_in_all_rooms_groups_them_first():
+    s, log = _link_sonos()
+    assert await s.sonos_play_music("musik", "playlist", room="all") == (
+        "OK: playing musik in all rooms")
+    assert log[:2] == [("join", "Kitchen", "Bedroom"), ("join", "TV Room", "Bedroom")]
+
+
+async def test_a_room_only_leaves_the_rooms_it_played_with():
+    s, log = _link_sonos()
+    bedroom, kitchen = s.speakers[0], s.speakers[1]
+    bedroom.group = kitchen.group = SimpleNamespace(coordinator=kitchen, members=[bedroom, kitchen])
+    token = utterance.set("No, play the playlist musik in the bedroom only.")
+    try:
+        assert await s.sonos_play_music("musik", "playlist", room="bedroom") == (
+            "OK: playing musik in Bedroom")
+        assert log[0] == ("unjoin", "Bedroom")
+        del log[:]
+        utterance.set("Play the playlist musik in the bedroom.")
+        assert "Bedroom and Kitchen" in await s.sonos_play_music("musik", "playlist", "bedroom")
+        assert ("unjoin", "Bedroom") not in log
+    finally:
+        utterance.reset(token)
+
+
+async def test_all_rooms_as_said_counts_when_the_model_names_one_room_or_none(sonos):
+    token = utterance.set("Lower the volume in all rooms.")
+    try:
+        assert await sonos.sonos_volume(change=-10) == (
+            "OK: Bedroom volume 10, Kitchen volume 10, TV Room volume 10")
+        utterance.set("Stop the music everywhere.")
+        assert "every room (music paused in Kitchen)" in await sonos.sonos_control(
+            "pause", "Bedroom")
+    finally:
+        utterance.reset(token)
