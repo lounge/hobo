@@ -42,6 +42,19 @@ MODES = ("normal", "rude")
 MAX_ROUNDS = 4
 
 
+def new_client(cfg: LLMConfig):
+    """A client for the model server, with waits that suit a voice turn."""
+    from openai import AsyncOpenAI, Timeout
+
+    # The library's own default waits ten minutes, three times over. A server that is
+    # down refuses at once, so only a short wait to connect; the read limit counts the
+    # wait for each streamed piece, not for the whole reply. One retry covers a
+    # connection the server closed while it sat idle.
+    return AsyncOpenAI(base_url=cfg.base_url, api_key=cfg.api_key,
+                       timeout=Timeout(cfg.timeout_s, connect=min(5.0, cfg.timeout_s)),
+                       max_retries=1)
+
+
 @dataclass
 class ToolCall:
     name: str
@@ -71,9 +84,7 @@ class Assistant:
                  conversation: ConversationConfig | None = None, memory: Memory | None = None,
                  now: Callable[[], datetime] = datetime.now) -> None:
         if client is None:
-            from openai import AsyncOpenAI
-
-            client = AsyncOpenAI(base_url=cfg.base_url, api_key=cfg.api_key)
+            client = new_client(cfg)
         self.cfg = cfg
         self.client = client
         self.conversation = conversation or ConversationConfig()

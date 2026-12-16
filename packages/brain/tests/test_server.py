@@ -2,13 +2,17 @@
 
 import asyncio
 import json
+import socket
 from types import SimpleNamespace as NS
 
+import pytest
+import websockets
+from brain import server
 from brain.config import Config
 from brain.pipeline import Engine
-from brain.server import handle
+from brain.server import handle, listen
 from protocol import Msg, encode
-from websockets.exceptions import ConnectionClosedError
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
 
 
 class FakeSocket:
@@ -55,7 +59,9 @@ async def test_a_satellite_with_the_token_is_welcomed():
 
 async def test_a_wrong_or_missing_token_is_turned_away():
     for hello in (encode(Msg.HELLO, id="mac", token="guess"), encode(Msg.HELLO, id="mac"),
-                  encode(Msg.HELLO, id="mac", token="åäö")):
+                  encode(Msg.HELLO, id="mac", token="åäö"),
+                  # A lone surrogate: JSON can carry it, UTF-8 cannot encode it.
+                  '{"type": "hello", "id": "mac", "token": "\\ud800"}'):
         ws = FakeSocket(hello)
         await handle(ws, _engine("secret"))
         assert ws.sent == [{"type": "error", "message": "not authorized"}] and ws.closed == 1008
@@ -84,3 +90,72 @@ async def test_a_satellite_that_vanishes_is_not_an_error():
     engine.new_assistant = lambda: NS(warm_up=lambda: asyncio.sleep(0))
     await handle(ws, engine)
     assert ws.sent == [{"type": "ready"}]
+
+
+async def test_the_picture_after_an_image_message_is_not_taken_for_audio():
+    fed = []
+    engine = _engine()
+    engine.new_endpointer = lambda: NS(feed=fed.append)  # never says the command ended
+    engine.new_assistant = lambda: NS(warm_up=lambda: asyncio.sleep(0))
+    ws = FakeSocket(encode(Msg.HELLO, id="door"), encode(Msg.WAKE), encode(Msg.IMAGE),
+                    b"\xff\xd8 a JPEG", b"pcm")
+    await handle(ws, engine)
+    assert fed == [b"pcm"]
+
+
+async def test_a_browser_is_turned_away_but_a_satellite_is_not():
+    # Any web page can open a WebSocket to this machine, and a browser always says
+    # which page it is from; a satellite sends no Origin header. No token on 127.0.0.1.
+    async with listen(_engine(), "127.0.0.1", 0) as srv:
+        url = f"ws://127.0.0.1:{srv.sockets[0].getsockname()[1]}"
+        with pytest.raises(InvalidStatus) as refused:
+            async with websockets.connect(url, origin="https://example.com"):
+                pass
+        assert refused.value.response.status_code == 403
+        async with websockets.connect(url) as ws:
+            await ws.send(encode(Msg.HELLO, id="mac"))
+            assert json.loads(await ws.recv()) == {"type": "ready"}
+
+
+async def test_the_brain_will_not_listen_on_the_network_without_a_token(monkeypatch):
+    async def never(cfg, dry_run):
+        raise AssertionError("got as far as loading the models")
+
+    monkeypatch.setattr(server, "build_engine", never)
+    cfg = Config()
+    cfg.server.host = "0.0.0.0"
+    with pytest.raises(SystemExit, match="without a token"):
+        await server.serve(cfg, dry_run=True)
+
+
+async def test_the_brain_listens_while_the_model_is_still_loading(monkeypatch):
+    loading, closed = asyncio.Event(), []
+    engine = _engine()
+
+    async def warm_up():  # a model server that takes its time
+        loading.set()
+        await asyncio.Event().wait()
+
+    async def close():
+        closed.append(True)
+
+    async def build(cfg, dry_run):
+        return engine, NS(close=close)
+
+    engine.new_assistant = lambda: NS(warm_up=warm_up)
+    monkeypatch.setattr(server, "build_engine", build)
+    with socket.socket() as s:  # a free port
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    cfg = Config()
+    cfg.server.port = port
+    serving = asyncio.create_task(server.serve(cfg, dry_run=True))
+    try:
+        await asyncio.wait_for(loading.wait(), 2)
+        async with websockets.connect(f"ws://127.0.0.1:{port}", open_timeout=2) as ws:
+            await ws.send(encode(Msg.HELLO, id="mac"))
+            assert json.loads(await asyncio.wait_for(ws.recv(), 2)) == {"type": "ready"}
+    finally:
+        serving.cancel()
+        await asyncio.gather(serving, return_exceptions=True)
+    assert closed == [True]

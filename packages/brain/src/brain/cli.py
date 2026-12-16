@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 
 from .config import config_dir, load_config, save_secret
@@ -115,12 +116,20 @@ def spotify_link_main() -> None:
     url = service.begin_authentication()
     print(f"Open this link, log in to Spotify and approve:\n\n  {url}\n")
     input("Press Enter here when the page says you are done... ")
+    tokens = config_dir() / TOKENS_FILE
+    # The Sonos library writes the token as readable by all. Under this mask the file is
+    # created private, and the chmod covers one left from before; both hold even when
+    # the test search below fails after the token was saved.
+    mask = os.umask(0o077)
     try:
         service.complete_authentication()
         found = service.search("playlists", "rock", count=1)
     except Exception as e:  # noqa: BLE001 - report whatever the service said
         sys.exit(f"Linking failed: {e}")
-    (config_dir() / TOKENS_FILE).chmod(0o600)  # the Sonos library leaves it readable by all
+    finally:
+        os.umask(mask)
+        if tokens.exists():
+            tokens.chmod(0o600)
     print(f"Linked. Test search returned {len(found)} result(s).")
 
 

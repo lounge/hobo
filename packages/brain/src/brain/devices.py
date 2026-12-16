@@ -56,7 +56,12 @@ async def connect_home(cfg: Config) -> Home:
             home.notes.append(f"Hue: could not connect ({e}).")
 
     async def plejd() -> None:
-        site = load_site(config_dir())
+        try:
+            site = load_site(config_dir())
+        except (OSError, ValueError) as e:  # e.g. cut off half-way: carry on without Plejd
+            home.notes.append(f"Plejd: the saved site cannot be read ({e}); "
+                              "run `uv run brain-plejd-login` again.")
+            return
         if not site:
             return  # not set up; `uv run brain-plejd-login` does that
         try:

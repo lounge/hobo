@@ -1,8 +1,12 @@
 """Messages between a satellite and the brain, over one WebSocket.
 
-Text frames carry JSON control messages (below). Binary frames carry audio:
+Text frames carry JSON control messages (below). Binary frames carry audio, except
+the one right after an `image` message, which is that picture:
 satellite to brain is 16 kHz 16-bit mono PCM while the brain is listening;
 brain to satellite is 16-bit mono PCM at the rate given in `speak_start`.
+
+A satellite sends no `Origin` header when it connects: the brain refuses one that
+does, since that is how a web page in a browser would reach it.
 
 A turn:  satellite `wake` + audio  ->  brain `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.

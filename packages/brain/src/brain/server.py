@@ -13,7 +13,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .config import Config, config_dir, load_config
 from .devices import connect_home, fake_home
-from .llm import Assistant
+from .llm import Assistant, new_client
 from .memory import MEMORY_FILE, Memory
 from .pipeline import Engine, Session
 
@@ -31,9 +31,11 @@ async def handle(ws, engine: Engine) -> None:
         return
     token = str(engine.cfg.server.token)
     given = str(hello.get("token", ""))
-    # Compared as bytes: compare_digest refuses text that is not plain ASCII.
+    # Compared as bytes: compare_digest refuses text that is not plain ASCII. JSON can
+    # carry a lone surrogate, which plain UTF-8 cannot encode; it is just a wrong token.
+    as_bytes = lambda s: s.encode("utf-8", "surrogatepass")
     if kind is not Msg.HELLO or (
-        token and not hmac.compare_digest(given.encode(), token.encode())
+        token and not hmac.compare_digest(as_bytes(given), as_bytes(token))
     ):
         await ws.send(encode(Msg.ERROR, message="not authorized"))
         await ws.close(1008, "not authorized")
@@ -43,10 +45,16 @@ async def handle(ws, engine: Engine) -> None:
     session = Session(engine, ws.send, name)
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected", name)
+    image_next = False  # the next binary frame is the picture an `image` announced
     try:
         async for message in ws:
             if isinstance(message, bytes):
-                await session.on_audio(message)
+                if image_next:
+                    # Not audio, whatever the microphone stream is doing.
+                    image_next = False
+                    log.info("[%s] image of %d bytes (not handled yet)", name, len(message))
+                else:
+                    await session.on_audio(message)
                 continue
             try:
                 kind, data = decode(message)
@@ -54,8 +62,10 @@ async def handle(ws, engine: Engine) -> None:
                 continue
             if kind is Msg.WAKE:
                 await session.on_wake(follow_up=bool(data.get("follow_up")))
-            elif kind in (Msg.EVENT, Msg.IMAGE):
-                log.info("[%s] %s %s (not handled yet)", name, kind.value, data)
+            elif kind is Msg.IMAGE:
+                image_next = True
+            elif kind is Msg.EVENT:
+                log.info("[%s] event %s (not handled yet)", name, data)
     except ConnectionClosed:
         pass  # the satellite went away, however abruptly
     finally:
@@ -64,8 +74,6 @@ async def handle(ws, engine: Engine) -> None:
 
 
 async def build_engine(cfg: Config, dry_run: bool = False):
-    from openai import AsyncOpenAI
-
     from .stt import WhisperSTT
     from .tts import KokoroTTS
     from .vad import silero_endpointer
@@ -74,21 +82,21 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         home, _ = fake_home()
     else:
         home = await connect_home(cfg)
-    for note in home.notes:
-        log.warning(note)
-    if not home.description:  # no lights and no speakers
-        raise SystemExit("No devices available. Pair Hue or use --dry-run.")
-    log.info("loading speech models...")
     try:
+        for note in home.notes:
+            log.warning(note)
+        if not home.description:  # no lights and no speakers
+            raise SystemExit("No devices available. Pair Hue or use --dry-run.")
+        log.info("loading speech models...")
         stt, tts = await asyncio.gather(
             asyncio.to_thread(WhisperSTT, cfg.stt), asyncio.to_thread(KokoroTTS, cfg.tts)
         )
+        # One client and one memory for all satellites. A pretend home remembers nothing.
+        llm = new_client(cfg.llm)
+        memory = Memory(None if dry_run else config_dir() / MEMORY_FILE)
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
-    # One client and one memory for all satellites. A pretend home remembers nothing.
-    llm = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)
-    memory = Memory(None if dry_run else config_dir() / MEMORY_FILE)
     engine = Engine(
         cfg=cfg, stt=stt, tts=tts,
         new_endpointer=lambda: silero_endpointer(cfg.vad),
@@ -98,9 +106,25 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     return engine, home
 
 
-async def serve(cfg: Config, dry_run: bool) -> None:
+def listen(engine: Engine, host: str, port: int):
+    """The WebSocket server, to use as `async with`."""
     import websockets
 
+    # A satellite sends no Origin header; a browser always does, and lets any web page
+    # open a WebSocket to this machine. Without this, a page visited on the brain's
+    # machine could give commands, without a token on 127.0.0.1, and hear the replies.
+    return websockets.serve(lambda ws: handle(ws, engine), host, port, max_size=2**22,
+                            origins=[None])
+
+
+async def _warm_up(engine: Engine, url: str) -> None:
+    try:
+        await engine.new_assistant().warm_up()
+    except Exception as e:  # noqa: BLE001 - report and keep serving
+        log.warning("LLM at %s did not answer (not running, or still loading?): %s", url, e)
+
+
+async def serve(cfg: Config, dry_run: bool) -> None:
     s = cfg.server
     if s.host not in ("127.0.0.1", "localhost", "::1") and not s.token:
         raise SystemExit(
@@ -109,15 +133,16 @@ async def serve(cfg: Config, dry_run: bool) -> None:
         )
     engine, home = await build_engine(cfg, dry_run)
     try:
-        await engine.new_assistant().warm_up()
-    except Exception as e:  # noqa: BLE001 - report and keep serving
-        log.warning("LLM not reachable at %s: %s", cfg.llm.base_url, e)
-    try:
-        async with websockets.serve(lambda ws: handle(ws, engine), s.host, s.port,
-                                    max_size=2**22):
+        async with listen(engine, s.host, s.port):
             log.info("listening on ws://%s:%d%s", s.host, s.port,
                      " (pretend home)" if dry_run else "")
-            await asyncio.Future()
+            # In the background: a model that is still loading must not keep the
+            # satellites out, and their first command waits for it anyway.
+            warm = asyncio.create_task(_warm_up(engine, cfg.llm.base_url))
+            try:
+                await asyncio.Future()
+            finally:
+                warm.cancel()
     finally:
         await home.close()
 

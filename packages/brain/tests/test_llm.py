@@ -1,11 +1,14 @@
 """The tool loop, driven by a scripted stand-in for the model server."""
 
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace as NS
 
+import openai
+import pytest
 from brain.config import ConversationConfig, LLMConfig
 from brain.devices import fake_home
-from brain.llm import MAX_ROUNDS, RUDE, Assistant
+from brain.llm import MAX_ROUNDS, RUDE, Assistant, new_client
 from brain.memory import Memory
 
 
@@ -114,15 +117,23 @@ async def test_the_model_can_ask_for_the_time():
 
 
 async def test_a_long_conversation_loses_its_oldest_half_at_a_user_message():
-    client = ScriptedClient(*[[_chunk("ok")] for _ in range(6)])
+    client = ScriptedClient(
+        [_chunk("ok")],
+        [_chunk(tool_calls=[_tool(0, "get_time", "{}", "a")])], [_chunk("Seven.")],
+        [_chunk("ok")],
+        [_chunk("ok")],
+    )
     assistant, _ = _assistant(client, conversation=ConversationConfig(max_messages=8))
-    for i in range(6):
+    for i in range(4):
         await assistant.ask(f"q{i}")
-    # Everything is kept up to the limit of 8 messages, then cut back to 4.
-    assert _said(client.requests[3]) == ["q0", "q1", "q2", "q3"]
-    assert _said(client.requests[4]) == ["q2", "q3", "q4"]
-    assert _said(client.requests[5]) == ["q2", "q3", "q4", "q5"]
-    assert client.requests[4]["messages"][1]["role"] == "user"
+    # q0 (2 messages), q1 with a tool call and its result (4), q2 (2): 8, the limit.
+    assert _said(client.requests[3]) == ["q0", "q1", "q2"]
+    # Cut back to at most 4, but at a user message. Just the newest 4 would begin with
+    # the tool result, cut off from the call it answers, which a model server refuses.
+    kept = client.requests[4]["messages"][1:]
+    assert _said(client.requests[4]) == ["q2", "q3"] and kept[0]["role"] == "user"
+    called = {c["id"] for m in kept for c in m.get("tool_calls") or []}
+    assert all(m["tool_call_id"] in called for m in kept if m["role"] == "tool")
 
 
 async def test_a_conversation_starts_fresh_after_a_quiet_while():
@@ -244,8 +255,47 @@ async def test_a_turn_that_breaks_off_leaves_no_half_finished_history():
 
     client = Broken([_chunk(tool_calls=[_tool(0, "get_lights", '{"target": "kitchen"}', "a")])])
     assistant, _ = _assistant(client)
-    try:
+    with pytest.raises(ConnectionError):
         await assistant.ask("are the kitchen lights on")
-    except ConnectionError:
-        pass
     assert assistant.history == []  # no tool call without its result for the next turn
+
+
+async def test_a_turn_that_is_cancelled_leaves_no_half_finished_history():
+    # As when the satellite goes away, or a new wake word abandons the turn.
+    from brain.tools.base import Tool
+
+    acting = asyncio.Event()
+
+    async def slow():
+        acting.set()
+        await asyncio.sleep(3600)
+
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "slow", "{}", "a")])], [_chunk("ok")])
+    assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow)], "", client=client)
+    turn = asyncio.create_task(assistant.ask("do the slow thing"))
+    await asyncio.wait_for(acting.wait(), 2)
+    assert assistant.history[-1]["tool_calls"]  # the call is in, its result is not
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+    assert turn.cancelled() and assistant.history == []
+    await assistant.ask("hello")
+    assert [m["role"] for m in client.requests[-1]["messages"]] == ["system", "user"]
+
+
+async def test_a_model_server_that_does_not_answer_is_given_up_on():
+    async def silent(reader, writer):  # takes the request and never answers
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as srv:
+        url = f"http://127.0.0.1:{srv.sockets[0].getsockname()[1]}/v1"
+        assistant = Assistant(LLMConfig(base_url=url, model="m", timeout_s=0.2), [], "")
+        with pytest.raises(openai.APITimeoutError):
+            # The library's own default would wait ten minutes, three times over.
+            await asyncio.wait_for(assistant.ask("lights off"), 5)
+        assert assistant.history == []
+
+
+def test_the_model_server_gets_the_patience_of_a_voice_turn():
+    client = new_client(LLMConfig())
+    assert client.timeout.read == 30 and client.timeout.connect == 5 and client.max_retries == 1

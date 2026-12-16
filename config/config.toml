@@ -10,6 +10,7 @@ base_url = "http://localhost:1234/v1"
 model = "qwen/qwen3-8b"
 temperature = 0.0
 extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
+timeout_s = 30          # longest wait for the server to start or go on answering
 
 [stt]
 model = "distil-large-v3"
@@ -26,6 +27,8 @@ max_messages = 40       # how much of the current conversation is kept
 quiet_reset_s = 180     # this long without a word starts a fresh conversation
 follow_up = true        # after a question, listen for the answer without the wake word
 keep_listening = true   # after every reply, listen for the next command too; quiet ends it
+keep_listening_limit = 8  # at most this many commands in a row that way, so a TV cannot
+                          # keep it answering; then the wake word again (0: no limit)
 
 [server]
 host = "127.0.0.1"      # use "0.0.0.0" to accept satellites on the LAN (needs a token)

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import datetime
 import json
+import math
 import os
+import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +32,9 @@ class LLMConfig:
     temperature: float = 0.0
     # Extra fields merged into every chat request, e.g. to switch off "thinking".
     extra_body: dict = field(default_factory=dict)
+    # Longest wait for the model server to answer, or to send the next piece of a reply.
+    # By then the person has given up, and so has the satellite.
+    timeout_s: float = 30.0
 
 
 @dataclass
@@ -58,6 +65,9 @@ class ConversationConfig:
     quiet_reset_s: float = 180.0  # this long without a word starts a fresh conversation
     follow_up: bool = True  # after a question, listen for the answer without the wake word
     keep_listening: bool = False  # after every reply, listen for the next command the same way
+    # Most commands in a row taken that way, so a TV or the music cannot keep it answering;
+    # then the wake word is needed again. 0: no limit.
+    keep_listening_limit: int = 8
 
 
 @dataclass
@@ -122,23 +132,104 @@ def load_config() -> Config:
 
 
 def save_secret(section: str, key: str, value: str) -> Path:
-    """Set one value in secrets.toml, keeping whatever else is there."""
+    """Set one value in secrets.toml, keeping whatever else is there.
+
+    Raises ValueError (TypeError if `section` is not a table there), and leaves the file
+    as it was, if the result would not read back the same: a secrets.toml that no longer
+    loads would stop the brain from starting.
+    """
     path = config_dir() / "secrets.toml"
     data = _read(path)
-    data.setdefault(section, {})[key] = value
-    lines = []
-    for sec, values in data.items():
-        lines.append(f"[{sec}]")
-        # JSON's strings, numbers and booleans are written the way TOML reads them.
-        lines += [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in values.items()]
-        lines.append("")
-    write_private(path, "\n".join(lines))
+    table = data.setdefault(section, {})
+    if not isinstance(table, dict):
+        raise TypeError(f"'{section}' in {path} is a value, not a [table]; it was left as it was.")
+    table[key] = value
+    text = _toml(data)
+    if not _reads_back(text, data):
+        raise ValueError(f"{path} could not be written back as TOML; it was left as it was.")
+    write_private(path, text)
     return path
 
 
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_ESCAPES = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f",
+            "\r": "\\r"}
+
+
+def _toml(data: dict) -> str:
+    # Plain values first: after the first [table] heading every key belongs to a table.
+    lines = [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in data.items()
+             if not isinstance(v, dict)]
+    if lines:
+        lines.append("")
+    for name, table in data.items():
+        if isinstance(table, dict):
+            lines.append(f"[{_toml_key(name)}]")
+            # A table inside a table is written inline, which TOML reads the same.
+            lines += [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in table.items()]
+            lines.append("")
+    return "\n".join(lines)
+
+
+def _toml_key(key: str) -> str:
+    return key if _BARE_KEY.fullmatch(key) else _toml_string(key)
+
+
+def _toml_string(s: str) -> str:
+    # TOML allows no control character in a string, not even the DEL that JSON leaves be.
+    return '"' + "".join(
+        _ESCAPES.get(c) or (f"\\u{ord(c):04x}" if ord(c) < 0x20 or ord(c) == 0x7F else c)
+        for c in s
+    ) + '"'
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):  # before int, which bool is a kind of
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return _toml_string(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if math.isnan(v):
+            return "nan"
+        if math.isinf(v):
+            return "inf" if v > 0 else "-inf"
+        return repr(v)
+    if isinstance(v, (datetime.datetime, datetime.date, datetime.time)):
+        return v.isoformat()
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{_toml_key(k)} = {_toml_value(x)}" for k, x in v.items()) + "}"
+    raise ValueError(f"cannot write a {type(v).__name__} as TOML")
+
+
+def _reads_back(text: str, data: dict) -> bool:
+    try:
+        text.encode()
+        back = tomllib.loads(text)
+    except (UnicodeError, tomllib.TOMLDecodeError):
+        return False
+    # Compared as JSON, so that nan equals nan and a date compares by how it is written.
+    as_json = lambda d: json.dumps(d, sort_keys=True, default=str)
+    return as_json(back) == as_json(data)
+
+
 def write_private(path: Path, text: str) -> None:
-    """Write a file that holds a key, readable by its owner only from the first byte."""
+    """Write a file that holds a key or a note, readable by its owner only from the first byte.
+
+    It is written beside its place and then moved there in one step, so a crash or a full
+    disk half-way leaves the old file whole instead of cut off.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        f.write(text)
-    path.chmod(0o600)  # in case it already existed with wider permissions
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with open(fd, "w", encoding="utf-8") as f:  # mkstemp makes it owner-only
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise

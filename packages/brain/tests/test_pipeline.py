@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import logging
+import threading
 import time
 from types import SimpleNamespace as NS
 
+import pytest
 from brain.config import Config
 from brain.llm import Turn
-from brain.pipeline import Engine, Session
+from brain.pipeline import Engine, Session, is_command
 from brain.tts import Sentences
 
 
@@ -215,3 +218,163 @@ async def test_a_new_wake_word_abandons_the_answer_still_in_progress():
     await asyncio.gather(stuck, return_exceptions=True)
     assert stuck.cancelled() and session._endpointer is not None
     await session.close()
+
+
+async def test_an_abandoned_reply_is_not_ended_with_idle():
+    # The satellite is already listening to the new command when the brain hears of it,
+    # and would take an `idle` as the end of that one.
+    session, sent, assistant = _session("lights off", "One. Two.", ["end"])
+
+    async def halfway(text, on_text=None):
+        on_text("One. ")
+        await asyncio.sleep(3600)
+
+    assistant.ask = halfway
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await _until(lambda: b"One." in sent)
+    stuck = session._turn
+    await session.on_wake()
+    await asyncio.gather(stuck, return_exceptions=True)
+    assert sent[-2:] == [{"type": "speak_start", "rate": 24000}, b"One."]
+    await session.close()
+
+
+async def _until(check, seconds=2.0):
+    async def poll():
+        while not check():
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(poll(), seconds)
+
+
+@pytest.mark.parametrize("text, answering, command", [
+    ("30", False, True), ("30%.", True, True), ("2.", True, True), ("Volume 20.", False, True),
+    ("", False, False), ("...", True, False), ("Uh.", True, False), ("Thanks!", True, False),
+    ("Okay.", False, False), ("Okay.", True, True),
+])
+def test_a_spoken_number_is_a_command_but_a_filler_is_not(text, answering, command):
+    assert is_command(text, answering) is command
+
+
+async def test_a_number_given_as_an_answer_is_acted_on():
+    # Whisper writes a spoken "thirty percent" as "30%".
+    session, sent, assistant = _session("30%.", "Done.", ["end"])
+    session._asked = True  # the reply before asked "How bright?"
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["30%."] and sent[-1]["type"] == "speak_end"
+
+
+@pytest.mark.parametrize("stage", ["stt", "tts"])
+async def test_a_model_runs_one_call_at_a_time_even_when_a_turn_is_abandoned(stage):
+    # A worker thread cannot be stopped, so the lock is held until it has finished.
+    release, guard = threading.Event(), threading.Lock()
+    running, most = [0], [0]
+
+    def model(_):
+        with guard:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        release.wait(5)
+        with guard:
+            running[0] -= 1
+        return "lights off" if stage == "stt" else b"pcm"
+
+    a, _, _ = _session("lights off", "Done.", [])
+    if stage == "stt":
+        a.engine.stt.transcribe = model
+    else:
+        a.engine.tts.synthesize = model
+    a.engine.new_endpointer = lambda: NS(audio=b"pcm", feed=lambda pcm: "end")
+    b = Session(a.engine, a.send, "b")  # a second satellite
+
+    await a.on_wake()
+    await a.on_audio(b"x")
+    await _until(lambda: running[0] == 1)  # a is in the model
+    await b.on_wake()
+    await b.on_audio(b"x")
+    await asyncio.sleep(0.05)  # b waits for the model
+    await a.close()  # a's satellite goes away
+    await asyncio.sleep(0.05)
+    assert most[0] == 1  # b has not started beside a's call that is still running
+    release.set()
+    await asyncio.wait_for(b._turn, 5)
+    assert a._turn.cancelled() and most[0] == 1
+
+
+async def test_a_sentence_that_cannot_be_spoken_is_skipped():
+    session, sent, _ = _session("lights off", "One. Two. Three.", ["end"])
+
+    def synthesize(text):
+        if text == "Two.":  # as Kokoro does for a few fragments, such as a lone dash
+            raise ValueError("Nothing to synthesize")
+        return text.encode()
+
+    session.engine.tts.synthesize = synthesize
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert [m for m in sent if isinstance(m, bytes)] == [b"One.", b"Three."]
+    assert sent[-1] == {"type": "speak_end", "listen": False}
+
+
+async def test_a_turn_that_fails_says_so_and_goes_idle(caplog):
+    # Without the `idle` the satellite would wait for a reply that never comes.
+    session, sent, assistant = _session("lights off", "unused", ["end"])
+
+    async def broken(text, on_text=None):
+        raise RuntimeError("model server went away")
+
+    assistant.ask = broken
+    with caplog.at_level(logging.ERROR):
+        await session.on_wake()
+        await session.on_audio(b"a")
+        await session._turn
+    assert [m["type"] for m in sent] == ["listening_end", "transcript", "error", "idle"]
+    assert "turn failed" in caplog.text
+
+
+async def test_keep_listening_stops_after_so_many_commands_in_a_row():
+    session, sent, assistant = _session("lights off", "Done.", [])
+    session.engine.new_endpointer = lambda: NS(audio=b"pcm", feed=lambda pcm: "end")
+    talk = session.engine.cfg.conversation
+    talk.keep_listening, talk.keep_listening_limit = True, 2
+
+    async def command(follow_up):
+        await session.on_wake(follow_up=follow_up)
+        await session.on_audio(b"a")
+        await session._turn
+        return sent[-1]["listen"]
+
+    # The wake word, then two commands without it; after that it is needed again.
+    assert [await command(False), await command(True), await command(True)] == [
+        True, True, False]
+    # A question is still listened to,
+    assistant.reply = "Which room?"
+    assert await command(True) is True
+    # and the wake word starts the count again.
+    assistant.reply = "Done."
+    assert [await command(False), await command(True)] == [True, True]
+
+    talk.keep_listening_limit = 0  # no limit
+    assert all([await command(True) for _ in range(5)])
+
+
+async def test_one_warm_up_at_a_time_and_none_left_after_close():
+    session, _, assistant = _session("x", "y", [])
+    started = []
+
+    async def slow():  # a model server that is still loading
+        started.append(1)
+        await asyncio.sleep(3600)
+
+    assistant.warm_up = slow
+    for _ in range(3):
+        await session.on_wake(follow_up=True)
+        await asyncio.sleep(0)
+    warm = session._warm
+    await session.close()
+    await asyncio.gather(warm, return_exceptions=True)
+    assert started == [1] and warm.cancelled()

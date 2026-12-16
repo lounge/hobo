@@ -35,8 +35,28 @@ ANSWERS = {"okay", "ok"}
 def is_command(text: str, answering: bool = False) -> bool:
     """False for an empty transcript or a lone filler sound, which Whisper also
     tends to invent from noise. `answering` is for the reply to a question."""
-    words = "".join(c for c in text.lower() if c.isalpha() or c == " ").strip()
+    # Digits count: Whisper writes a spoken "thirty percent" as "30%".
+    words = "".join(c for c in text.lower() if c.isalnum() or c == " ").strip()
     return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
+
+
+async def exclusive(lock: asyncio.Lock, work: Callable, *args):
+    """Run a blocking model call in a worker thread, one call at a time.
+
+    A thread cannot be stopped. If the caller is cancelled, the lock is still held
+    until the thread has finished, or the next call would run beside it on the model.
+    """
+    async with lock:
+        running = asyncio.ensure_future(asyncio.to_thread(work, *args))
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            while not running.done():
+                try:
+                    await asyncio.wait([running])
+                except asyncio.CancelledError:
+                    pass  # cancelled once more: the thread still has to finish first
+            raise
 
 
 class SpeechToText(Protocol):
@@ -60,7 +80,8 @@ class Engine:
     new_assistant: Callable[[], Assistant]
 
     def __post_init__(self) -> None:
-        # One request at a time per model; a second satellite simply waits its turn.
+        # One request at a time per model (see `exclusive`); a second satellite simply
+        # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
 
 
@@ -74,24 +95,30 @@ class Session:
         self._endpointer: Endpointer | None = None
         self._answering = False  # listening for the answer to a question just asked
         self._asked = False  # the last reply ended in a question
+        self._in_a_row = 0  # commands taken without the wake word since it was last said
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
 
     async def on_wake(self, follow_up: bool = False) -> None:
         """The satellite starts sending a command: after the wake word, or, as a
-        `follow_up`, after playing a reply that asked for an answer."""
+        `follow_up`, after playing a reply whose `speak_end` said to listen on."""
         # Listening on after a reply that asked nothing is for a new command, where a
         # lone "okay" is as empty as it is after the wake word.
         self._answering = follow_up and self._asked
         self._asked = False
+        self._in_a_row = self._in_a_row + 1 if follow_up else 0
         if self._turn and not self._turn.done():
             # A satellite only says the wake word was heard when it is idle, so it
-            # has given up on the previous command. Stop answering that one.
+            # has given up on the previous command. Stop answering that one. No `idle`
+            # is sent for it: the satellite is already listening to the new command,
+            # and the protocol has no way to say which command an `idle` ends.
             self._turn.cancel()
         self._endpointer = self.engine.new_endpointer()
         # An idle LLM answers its first request slowly. Wake it now, while the
         # person is still speaking, so it is at full speed when the command arrives.
-        self._warm = asyncio.create_task(self._warm_up())
+        # One still under way does that job already; a second would queue behind it.
+        if self._warm is None or self._warm.done():
+            self._warm = asyncio.create_task(self._warm_up())
 
     async def _warm_up(self) -> None:
         try:
@@ -138,8 +165,7 @@ class Session:
         since = lambda: (time.perf_counter() - start) * 1000
         await self.send(encode(Msg.LISTENING_END))
 
-        async with e.stt_lock:
-            text = await asyncio.to_thread(e.stt.transcribe, audio)
+        text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
         stt_ms = since()
         await self.send(encode(Msg.TRANSCRIPT, text=text))
         if not is_command(text, self._answering):
@@ -154,8 +180,13 @@ class Session:
         async def speak() -> None:
             nonlocal first_audio_ms
             while (sentence := await sentences.get()) is not None:
-                async with e.tts_lock:
-                    pcm = await asyncio.to_thread(e.tts.synthesize, sentence)
+                try:
+                    pcm = await exclusive(e.tts_lock, e.tts.synthesize, sentence)
+                except Exception as err:  # noqa: BLE001 - one sentence lost, not the reply
+                    # Kokoro refuses a few fragments, such as a lone dash.
+                    log.warning("[%s] skipped a sentence that could not be spoken: %r (%s)",
+                                self.name, sentence, err)
+                    continue
                 if first_audio_ms is None:
                     first_audio_ms = since()
                     await self.send(encode(Msg.SPEAK_START, rate=e.tts.sample_rate))
@@ -185,9 +216,13 @@ class Session:
         else:
             # A reply that ends in a question is answered without a new wake word, and
             # with `keep_listening` so is every reply: the next command can follow at once.
+            # But only so many in a row, or a TV or the music just started could keep it
+            # answering for ever; a question is still listened to.
             talk = e.cfg.conversation
             self._asked = talk.follow_up and bool(ASKS.search(turn.reply))
-            await self.send(encode(Msg.SPEAK_END, listen=self._asked or talk.keep_listening))
+            limit = talk.keep_listening_limit
+            more = talk.keep_listening and not (limit and self._in_a_row >= limit)
+            await self.send(encode(Msg.SPEAK_END, listen=self._asked or more))
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000

@@ -6,11 +6,9 @@ import argparse
 import asyncio
 import statistics
 
-from openai import AsyncOpenAI
-
 from .config import load_config
 from .devices import fake_home
-from .llm import Assistant
+from .llm import Assistant, new_client
 
 
 # (what is said, actions the home must record). An expected action matches a
@@ -132,7 +130,7 @@ async def run(model: str | None, verbose: bool) -> None:
     if model:
         cfg.llm.model = model
     passed, tool_times, totals = 0, [], []
-    client = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)
+    client = new_client(cfg.llm)
     for i, (text, expected) in enumerate(CASES):
         home, actions = fake_home()
         assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
