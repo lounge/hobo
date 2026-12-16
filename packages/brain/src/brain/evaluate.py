@@ -1,0 +1,135 @@
+"""Score a model on sample commands against a pretend home: accuracy and speed."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import statistics
+
+from .config import load_config
+from .devices import fake_home
+from .llm import Assistant
+
+
+# (what is said, actions the home must record). An expected action matches a
+# recorded one when the kind and name agree and its state is a subset.
+def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
+    """What starting a Spotify item records: one track, play, then the rest."""
+    first = item if tracks == 1 else f"{item}#1"
+    out = [("clear_queue", room), ("queue", room, first, 1), ("play_from_queue", room)]
+    if tracks > 1:
+        out.append(("queue", room, f"{item}#2", tracks - 1))
+    return out
+
+
+def MUSIK(room: str) -> list[tuple]:
+    return plays(room, "spotify:playlist:musik")
+
+
+CASES: list[tuple[str, list[tuple]]] = [
+    ("turn on the living room lights", [("set_state", "Living Room", {"on": True})]),
+    ("turn off the kitchen lights", [("set_state", "Kitchen", {"on": False})]),
+    ("lights off in the bedroom please", [("set_state", "Bedroom", {"on": False})]),
+    ("switch all the lights off", [("set_state", "all", {"on": False})]),
+    ("turn all the lights on", [("set_state", "all", {"on": True})]),
+    ("set the living room to 30 percent", [("set_state", "Living Room", {"brightness": 30.0})]),
+    ("dim the bedroom to ten percent", [("set_state", "Bedroom", {"brightness": 10.0})]),
+    ("make the office lights full brightness", [("set_state", "Office", {"brightness": 100.0})]),
+    ("kitchen lights to half", [("set_state", "Kitchen", {"brightness": 50.0})]),
+    ("make the living room blue", [("set_state", "Living Room", {"color_xy": (0.153, 0.06)})]),
+    ("set the bedroom lights to red", [("set_state", "Bedroom", {"color_xy": (0.675, 0.322)})]),
+    ("warm white in the kitchen", [("set_state", "Kitchen", {"color_temp": 400})]),
+    ("turn on the desk lamp", [("set_state", "Desk Lamp", {"on": True})]),
+    ("turn off the floor lamp", [("set_state", "Floor Lamp", {"on": False})]),
+    ("turn on the hallway", [("set_state", "Hallway", {"on": True})]),
+    ("turn off the downstairs lights", [("set_state", "Downstairs", {"on": False})]),
+    ("movie time in the living room", [("recall_scene", "Living Room", "Movie")]),
+    ("set the relax scene in the bedroom", [("recall_scene", "Bedroom", "Relax")]),
+    ("activate nightlight", [("recall_scene", "Bedroom", "Nightlight")]),
+    ("turn off the bedroom and the office", [("set_state", "Bedroom", {"on": False}),
+                                             ("set_state", "Office", {"on": False})]),
+    ("pause the music", [("pause", "Kitchen")]),
+    ("skip this song", [("next", "Kitchen")]),
+    ("go back to the previous track", [("previous", "Kitchen")]),
+    ("resume the music in the kitchen", [("play", "Kitchen")]),
+    ("start the music in the bedroom", [("play", "Bedroom")]),
+    ("put the music back on", [("play", "Kitchen")]),
+    ("play some music in the tv room", [("play", "TV Room")]),
+    ("stop the music in the tv room", [("pause", "TV Room")]),
+    ("set the kitchen volume to 30", [("volume", "Kitchen", 30)]),
+    ("turn it up a bit", [("volume", "Kitchen", None)]),
+    ("turn the volume down in the kitchen", [("volume", "Kitchen", None)]),
+    ("play radio swiss jazz in the bedroom", [("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz")]),
+    ("play morning coffee in the kitchen", [("play_uri", "Kitchen", "x-radio:Morning Coffee")]),
+    ("Start the playlist music.", MUSIK("Kitchen")),
+    ("Start to play list music in bedroom.", MUSIK("Bedroom")),
+    ("Start a playlist music in bedroom.", MUSIK("Bedroom")),
+    ("play my playlist musik in the tv room", MUSIK("TV Room")),
+    ("put on the music playlist", MUSIK("Kitchen")),
+    ("start my playlist workout", []),
+    ("play my playlist jobb in the kitchen", plays("Kitchen", "spotify:playlist:Jobb")),
+    ("put on bluegrass", plays("Kitchen", "spotify:playlist:Bluegrass")),
+    ("play sleep token", plays("Kitchen", "spotify:artist:Sleep Token")),
+    ("play some sleep token in the bedroom", plays("Bedroom", "spotify:artist:Sleep Token")),
+    ("play the album take me back to eden", plays("Kitchen", "spotify:album:Take Me Back To Eden")),
+    ("play the song free bird", plays("Kitchen", "spotify:track:Free Bird", tracks=1)),
+    ("play free bird by lynyrd skynyrd in the tv room",
+     plays("TV Room", "spotify:track:Free Bird", tracks=1)),
+    ("play music", [("play", "Kitchen")]),
+    ("group the bedroom with the kitchen", [("join", "Bedroom", "Kitchen")]),
+    ("dim the living room to 20 percent and pause the music",
+     [("set_state", "Living Room", {"brightness": 20.0}), ("pause", "Kitchen")]),
+]
+
+
+def _matches(expected: tuple, actual: tuple) -> bool:
+    if len(expected) != len(actual) or expected[:2] != actual[:2]:
+        return False
+    for want, got in zip(expected[2:], actual[2:]):
+        if want is None:
+            continue
+        if isinstance(want, dict):
+            if any(got.get(k) != v for k, v in want.items()):
+                return False
+        elif want != got:
+            return False
+    return True
+
+
+async def run(model: str | None, verbose: bool) -> None:
+    cfg = load_config()
+    if model:
+        cfg.llm.model = model
+    passed, tool_times, totals = 0, [], []
+    for i, (text, expected) in enumerate(CASES):
+        home, actions = fake_home()
+        assistant = Assistant(cfg.llm, home.tools, home.description)
+        turn = await assistant.ask(text)
+        await assistant.client.close()
+        ok = len(actions) == len(expected) and all(
+            any(_matches(e, a) for a in actions) for e in expected
+        )
+        passed += ok
+        if i:  # the first request includes model load and prompt caching
+            totals.append(turn.total)
+            if turn.first_tool_at is not None:
+                tool_times.append(turn.first_tool_at)
+        if verbose or not ok:
+            print(f"{'ok  ' if ok else 'FAIL'} {text!r}\n       got {actions}\n"
+                  f"       reply {turn.reply!r}  [{turn.timing()}]")
+    ms = lambda xs: f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
+    print(f"\n{cfg.llm.model}: {passed}/{len(CASES)} correct, "
+          f"median time to tool call {ms(tool_times)}, median full turn {ms(totals)}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--model", action="append", help="model to test; repeat to compare several")
+    p.add_argument("-v", "--verbose", action="store_true")
+    args = p.parse_args()
+
+    async def all_models() -> None:
+        for model in args.model or [None]:
+            await run(model, args.verbose)
+
+    asyncio.run(all_models())
