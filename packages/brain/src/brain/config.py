@@ -57,6 +57,7 @@ class ConversationConfig:
     max_messages: int = 40  # how much of the current conversation is kept
     quiet_reset_s: float = 180.0  # this long without a word starts a fresh conversation
     follow_up: bool = True  # after a question, listen for the answer without the wake word
+    keep_listening: bool = False  # after every reply, listen for the next command the same way
 
 
 @dataclass

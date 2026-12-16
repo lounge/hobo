@@ -7,7 +7,8 @@ brain to satellite is 16-bit mono PCM at the rate given in `speak_start`.
 A turn:  satellite `wake` + audio  ->  brain `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 
-A `speak_end` with `listen` set means the reply asked the person something. The
+A `speak_end` with `listen` set means the reply asked the person something, or
+that the brain keeps listening for the next command. The
 satellite then plays the reply out and sends `wake` with `follow_up` set and
 audio again, as if the wake word had been said.
 """

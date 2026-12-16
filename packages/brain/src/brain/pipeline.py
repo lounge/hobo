@@ -73,13 +73,17 @@ class Session:
         self.assistant = engine.new_assistant()
         self._endpointer: Endpointer | None = None
         self._answering = False  # listening for the answer to a question just asked
+        self._asked = False  # the last reply ended in a question
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
 
     async def on_wake(self, follow_up: bool = False) -> None:
         """The satellite starts sending a command: after the wake word, or, as a
         `follow_up`, after playing a reply that asked for an answer."""
-        self._answering = follow_up
+        # Listening on after a reply that asked nothing is for a new command, where a
+        # lone "okay" is as empty as it is after the wake word.
+        self._answering = follow_up and self._asked
+        self._asked = False
         if self._turn and not self._turn.done():
             # A satellite only says the wake word was heard when it is idle, so it
             # has given up on the previous command. Stop answering that one.
@@ -179,9 +183,11 @@ class Session:
         if first_audio_ms is None:
             await self.send(encode(Msg.IDLE))
         else:
-            # A reply that ends in a question is answered without a new wake word.
-            asked = e.cfg.conversation.follow_up and bool(ASKS.search(turn.reply))
-            await self.send(encode(Msg.SPEAK_END, listen=asked))
+            # A reply that ends in a question is answered without a new wake word, and
+            # with `keep_listening` so is every reply: the next command can follow at once.
+            talk = e.cfg.conversation
+            self._asked = talk.follow_up and bool(ASKS.search(turn.reply))
+            await self.send(encode(Msg.SPEAK_END, listen=self._asked or talk.keep_listening))
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000

@@ -93,6 +93,33 @@ async def test_a_question_is_recognised_by_how_the_reply_ends():
         assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
 
 
+async def test_keep_listening_takes_the_next_command_without_the_wake_word():
+    session, sent, assistant = _session("lights off", "Done.", ["end", "end", "end", "timeout"])
+    session.engine.cfg.conversation.keep_listening = True
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert sent[-1] == {"type": "speak_end", "listen": True}
+
+    session.engine.stt.transcribe = lambda pcm: "and the kitchen"
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["lights off", "and the kitchen"]
+
+    # Nothing was asked, so "okay" is no answer: it ends the exchange.
+    session.engine.stt.transcribe = lambda pcm: "Okay."
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["lights off", "and the kitchen"] and sent[-1] == {"type": "idle"}
+
+    # And so does saying nothing.
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    assert sent[-1] == {"type": "idle"}
+
+
 async def test_follow_up_listening_can_be_switched_off():
     session, sent, _ = _session("the lights", "Which room?", ["end"])
     session.engine.cfg.conversation.follow_up = False
