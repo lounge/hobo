@@ -33,7 +33,7 @@ class Satellite:
         self.state = State.OFFLINE
         self._since = time.monotonic()
         self._ws = None
-        self.turns = 0  # completed turns
+        self._rate = 24000  # of the reply being played; the brain says it in speak_start
         self.turn_done = asyncio.Event()
 
     def _set(self, state: State) -> None:
@@ -70,7 +70,6 @@ class Satellite:
     def _finish_turn(self) -> None:
         self.wake.reset()
         self._set(State.IDLE)
-        self.turns += 1
         self.turn_done.set()
 
     async def _link(self) -> None:
@@ -90,7 +89,7 @@ class Satellite:
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 - any failure means: try again
-                log.warning("brain connection lost (%s); retrying", e or type(e).__name__)
+                log.warning("brain connection lost (%s); retrying", str(e) or type(e).__name__)
             self._ws = None
             self._set(State.OFFLINE)
             await asyncio.sleep(RECONNECT_SECONDS)
@@ -114,10 +113,11 @@ class Satellite:
         elif kind is Msg.SPEAK_START:
             self._rate = int(data.get("rate", 24000))
             self._set(State.SPEAKING)
-        elif kind is Msg.SPEAK_END:
-            await self.audio.drain()
-            self._finish_turn()
-        elif kind is Msg.IDLE:
+        elif kind in (Msg.SPEAK_END, Msg.IDLE):
+            if self.state is State.SPEAKING:
+                # Also on idle: the brain sends it when a reply breaks off half-way,
+                # and listening again before that has played would hear itself.
+                await self.audio.drain()
             self._finish_turn()
         elif kind is Msg.ERROR:
             log.error("brain: %s", data.get("message"))

@@ -83,3 +83,61 @@ async def test_one_turn():
     assert QUIET not in kinds and WAKE not in kinds
     assert audio.played == [(b"reply", 24000)] and audio.drained == 1
     assert satellite.state is State.IDLE and wake.resets == 2  # on ready and after the turn
+
+
+async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
+    audio, wake = FakeAudio([]), FakeWake()
+    satellite = Satellite(SatelliteConfig(), audio, wake)
+    await satellite._on_message(encode(Msg.SPEAK_START, rate=16000))
+    await satellite._on_message(b"half a reply")
+    await satellite._on_message(encode(Msg.ERROR, message="Something went wrong."))
+    await satellite._on_message(encode(Msg.IDLE))
+    assert audio.played == [(b"half a reply", 16000)] and audio.drained == 1
+    assert satellite.state is State.IDLE
+
+    await satellite._on_message(encode(Msg.IDLE))  # nothing was said this time
+    assert audio.drained == 1
+
+
+class SilentBrain(FakeBrain):
+    """Says it is ready and then never answers."""
+
+    async def send(self, message):
+        self.received.append(message)
+        if isinstance(message, str) and decode(message)[0] is Msg.HELLO:
+            self.outbox.put_nowait(encode(Msg.READY))
+
+
+async def test_a_brain_that_goes_quiet_does_not_leave_the_satellite_stuck(monkeypatch):
+    monkeypatch.setattr("satellite.client.STUCK_SECONDS", 0.02)
+    brain = SilentBrain()
+    audio = FakeAudio([QUIET] * 20 + [WAKE] + [SPEECH] * 60)
+
+    @asynccontextmanager
+    async def connect():
+        yield brain
+
+    satellite = Satellite(SatelliteConfig(), audio, FakeWake(), connect=connect)
+    task = asyncio.create_task(satellite.run())
+    await asyncio.wait_for(satellite.turn_done.wait(), 2)
+    task.cancel()
+    assert satellite.state is State.IDLE and SPEECH in brain.received
+
+
+async def test_reconnects_when_the_brain_was_not_there(monkeypatch):
+    monkeypatch.setattr("satellite.client.RECONNECT_SECONDS", 0.01)
+    brain, attempts = FakeBrain(), []
+    audio = FakeAudio([QUIET] * 40 + [WAKE, SPEECH, SPEECH])
+
+    @asynccontextmanager
+    async def connect():
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise ConnectionRefusedError
+        yield brain
+
+    satellite = Satellite(SatelliteConfig(), audio, FakeWake(), connect=connect)
+    task = asyncio.create_task(satellite.run())
+    await asyncio.wait_for(satellite.turn_done.wait(), 2)
+    task.cancel()
+    assert len(attempts) == 3 and audio.played == [(b"reply", 24000)]
