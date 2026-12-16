@@ -7,9 +7,10 @@ import asyncio
 import logging
 import sys
 
-from .config import load_config, save_secret
+from .config import config_dir, load_config, save_secret
 from .devices import connect_home, fake_home
 from .llm import Assistant
+from .memory import MEMORY_FILE, Memory
 
 
 async def _one(assistant: Assistant, text: str) -> None:
@@ -34,7 +35,9 @@ def _chat(args: argparse.Namespace, run) -> int:
             return 1
         if args.verbose:
             print(home.description, file=sys.stderr)
-        assistant = Assistant(cfg.llm, home.tools, home.description)
+        memory = Memory(None if args.dry_run else config_dir() / MEMORY_FILE)
+        assistant = Assistant(cfg.llm, home.tools, home.description,
+                              conversation=cfg.conversation, memory=memory)
         if args.text:
             run(_one(assistant, " ".join(args.text)))
         else:

@@ -8,3 +8,4 @@ models/
 config/sonos_tokens.json
 .DS_Store
 config/plejd_site.json
+config/memory.json

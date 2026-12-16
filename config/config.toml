@@ -21,6 +21,11 @@ voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
 [vad]
 end_silence_ms = 400    # quiet time that ends a command
 
+[conversation]
+max_messages = 40       # how much of the current conversation is kept
+quiet_reset_s = 180     # this long without a word starts a fresh conversation
+follow_up = true        # after a question, listen for the answer without the wake word
+
 [server]
 host = "127.0.0.1"      # use "0.0.0.0" to accept satellites on the LAN (needs a token)
 port = 8765

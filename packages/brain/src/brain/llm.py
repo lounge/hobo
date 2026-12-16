@@ -12,8 +12,10 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from .config import LLMConfig
+from .config import ConversationConfig, LLMConfig
+from .memory import Memory
 from .tools.base import Tool, ToolError, utterance
 
 log = logging.getLogger(__name__)
@@ -31,8 +33,13 @@ SYSTEM = """You are a voice assistant for a home. Your replies are spoken aloud.
 
 {devices}"""
 
+RUDE = """Rude mode is on. Do what is asked and call the tools as usual, but be rude about it:
+after the one-sentence confirmation or answer, add one short sarcastic insult aimed at the user.
+Words only, no emoji, and never end on a question.
+Example: "Kitchen lights are off. Even you could have reached that switch.\""""
+
+MODES = ("normal", "rude")
 MAX_ROUNDS = 4
-MAX_HISTORY_TURNS = 4
 
 
 @dataclass
@@ -60,16 +67,83 @@ class Turn:
 
 
 class Assistant:
-    def __init__(self, cfg: LLMConfig, tools: list[Tool], devices: str, client=None) -> None:
+    def __init__(self, cfg: LLMConfig, tools: list[Tool], devices: str, client=None, *,
+                 conversation: ConversationConfig | None = None, memory: Memory | None = None,
+                 now: Callable[[], datetime] = datetime.now) -> None:
         if client is None:
             from openai import AsyncOpenAI
 
             client = AsyncOpenAI(base_url=cfg.base_url, api_key=cfg.api_key)
         self.cfg = cfg
         self.client = client
-        self.tools = {t.name: t for t in tools}
-        self.system = SYSTEM.format(devices=devices)
+        self.conversation = conversation or ConversationConfig()
+        self.memory = memory or Memory()
+        self.now = now
+        self.rude = False
+        self._start_over = False
+        own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
+        self.tools = {t.name: t for t in [*tools, *own]}
+        self._base = SYSTEM.format(devices=devices)
         self.history: list[dict] = []
+        self._last_turn = time.monotonic()
+
+    @property
+    def system(self) -> str:
+        # What rarely changes comes first, so the model server's cache of the
+        # prompt survives a new note or a change of mode for as long as it can.
+        parts = [self._base, self.memory.describe(), RUDE if self.rude else ""]
+        return "\n\n".join(p for p in parts if p)
+
+    def _time_tool(self) -> Tool:
+        # A tool, not a line in the prompt: a clock the model sees with every
+        # command changes how it reads some of them, and differently each minute.
+        async def get_time() -> str:
+            now = self.now()
+            return f"{now:%A} {now.day} {now:%B %Y}, {now:%H:%M}"
+
+        return Tool("get_time", "The current time, date and weekday.",
+                    {"type": "object", "properties": {}}, get_time)
+
+    def _mode_tool(self) -> Tool:
+        async def set_mode(mode: str) -> str:
+            if mode not in MODES:
+                raise ToolError(f"Unknown mode '{mode}'. Use one of: {', '.join(MODES)}")
+            if self.rude and mode == "normal":
+                # The roasting still in the conversation would keep the tone alive.
+                self._start_over = True
+            self.rude = mode == "rude"
+            return f"OK: {mode} mode"
+
+        return Tool(
+            "set_mode",
+            "Change how you talk: 'rude' when the user asks for rude mode or to be roasted, "
+            "'normal' to go back to being polite.",
+            {
+                "type": "object",
+                "properties": {"mode": {"type": "string", "enum": list(MODES)}},
+                "required": ["mode"],
+            },
+            set_mode,
+        )
+
+    def _forget_old(self) -> None:
+        """Drop the conversation if it has gone quiet, or its oldest part if it is long."""
+        quiet = time.monotonic() - self._last_turn
+        if self.history and quiet > self.conversation.quiet_reset_s:
+            log.info("starting a fresh conversation after %.0f s of quiet", quiet)
+            self.history.clear()
+        if self._start_over:
+            self._start_over = False
+            self.history.clear()
+        limit = self.conversation.max_messages
+        if len(self.history) < limit:
+            return
+        # Cut back to half, not to just under the limit: after a cut the model
+        # server has to read the whole conversation again, so cut seldom. And
+        # cut only at a user message, so a tool result keeps the call it answers.
+        starts = [i for i, m in enumerate(self.history) if m["role"] == "user"]
+        keep = next((i for i in starts if len(self.history) - i <= limit // 2), len(self.history))
+        del self.history[:keep]
 
     async def _run_tool(self, name: str, raw_args: str) -> ToolCall:
         try:
@@ -121,11 +195,7 @@ class Assistant:
         start = time.perf_counter()
         turn = Turn()
         utterance.set(text)
-        # Keep the last few exchanges, cutting only at a user message so a tool
-        # result is never separated from the call it answers.
-        users = [i for i, m in enumerate(self.history) if m["role"] == "user"]
-        if len(users) >= MAX_HISTORY_TURNS:
-            del self.history[: users[-(MAX_HISTORY_TURNS - 1)]]
+        self._forget_old()
         before = len(self.history)
         self.history.append({"role": "user", "content": text})
         try:
@@ -135,6 +205,8 @@ class Assistant:
             # would make the model server refuse every later request.
             del self.history[before:]
             raise
+        finally:
+            self._last_turn = time.monotonic()
 
     async def _answer(
         self, turn: Turn, start: float, on_text: Callable[[str], None] | None

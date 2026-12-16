@@ -81,6 +81,11 @@ CASES: list[tuple[str, list[tuple]]] = [
     ("group the bedroom with the kitchen", [("join", "Bedroom", "Kitchen")]),
     ("dim the living room to 20 percent and pause the music",
      [("set_state", "Living Room", {"brightness": 20.0}), ("pause", "Kitchen")]),
+    # Talk that must leave the home alone.
+    ("what time is it", []),
+    ("good morning", []),
+    ("activate rude mode", []),
+    ("remember that the spare key is in the blue bowl", []),
 ]
 
 

@@ -11,9 +11,10 @@ import sys
 from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
 
-from .config import Config, load_config
+from .config import Config, config_dir, load_config
 from .devices import connect_home, fake_home
 from .llm import Assistant
+from .memory import MEMORY_FILE, Memory
 from .pipeline import Engine, Session
 
 log = logging.getLogger("brain")
@@ -85,11 +86,14 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
-    llm = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)  # one for all satellites
+    # One client and one memory for all satellites. A pretend home remembers nothing.
+    llm = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)
+    memory = Memory(None if dry_run else config_dir() / MEMORY_FILE)
     engine = Engine(
         cfg=cfg, stt=stt, tts=tts,
         new_endpointer=lambda: silero_endpointer(cfg.vad),
-        new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm),
+        new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
+                                        conversation=cfg.conversation, memory=memory),
     )
     return engine, home
 

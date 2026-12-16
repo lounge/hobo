@@ -1,10 +1,12 @@
 """The tool loop, driven by a scripted stand-in for the model server."""
 
+from datetime import datetime
 from types import SimpleNamespace as NS
 
-from brain.config import LLMConfig
+from brain.config import ConversationConfig, LLMConfig
 from brain.devices import fake_home
-from brain.llm import MAX_ROUNDS, Assistant
+from brain.llm import MAX_ROUNDS, RUDE, Assistant
+from brain.memory import Memory
 
 
 def _chunk(content=None, tool_calls=None):
@@ -34,9 +36,15 @@ class ScriptedClient:
         return stream()
 
 
-def _assistant(client):
+def _assistant(client, **kwargs):
     home, actions = fake_home()
-    return Assistant(LLMConfig(model="m"), home.tools, home.description, client=client), actions
+    assistant = Assistant(LLMConfig(model="m"), home.tools, home.description, client=client,
+                          now=lambda: datetime(2026, 12, 6, 7, 5), **kwargs)
+    return assistant, actions
+
+
+def _said(request):
+    return [m["content"] for m in request["messages"] if m["role"] == "user"]
 
 
 async def test_tool_call_split_across_chunks_then_reply():
@@ -97,14 +105,77 @@ async def test_no_tools_are_offered_after_a_final_error():
     assert turn.reply == "It did not start." and turn.calls[0].final
 
 
-async def test_history_is_trimmed_at_a_user_message():
-    client = ScriptedClient(*[[_chunk("ok")] for _ in range(8)])
+async def test_the_model_can_ask_for_the_time():
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "get_time", "{}", "a")])],
+                            [_chunk("Five past seven.")])
     assistant, _ = _assistant(client)
-    for i in range(8):
+    turn = await assistant.ask("what time is it")
+    assert turn.calls[0].result == "Sunday 6 December 2026, 07:05"
+
+
+async def test_a_long_conversation_loses_its_oldest_half_at_a_user_message():
+    client = ScriptedClient(*[[_chunk("ok")] for _ in range(6)])
+    assistant, _ = _assistant(client, conversation=ConversationConfig(max_messages=8))
+    for i in range(6):
         await assistant.ask(f"q{i}")
-    sent = client.requests[-1]["messages"]
-    assert sent[0]["role"] == "system" and sent[1]["role"] == "user"
-    assert [m["content"] for m in sent if m["role"] == "user"] == ["q4", "q5", "q6", "q7"]
+    # Everything is kept up to the limit of 8 messages, then cut back to 4.
+    assert _said(client.requests[3]) == ["q0", "q1", "q2", "q3"]
+    assert _said(client.requests[4]) == ["q2", "q3", "q4"]
+    assert _said(client.requests[5]) == ["q2", "q3", "q4", "q5"]
+    assert client.requests[4]["messages"][1]["role"] == "user"
+
+
+async def test_a_conversation_starts_fresh_after_a_quiet_while():
+    client = ScriptedClient(*[[_chunk("ok")] for _ in range(3)])
+    assistant, _ = _assistant(client, conversation=ConversationConfig(quiet_reset_s=180))
+    await assistant.ask("q0")
+    assistant._last_turn -= 60
+    await assistant.ask("q1")
+    assistant._last_turn -= 200
+    await assistant.ask("q2")
+    assert _said(client.requests[1]) == ["q0", "q1"] and _said(client.requests[2]) == ["q2"]
+
+
+async def test_rude_mode_is_switched_on_and_off_by_the_model():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "rude"}', "a")])],
+        [_chunk("Fine, genius.")],
+        [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "b")])],
+        [_chunk("Back to normal.")],
+        [_chunk("Hello.")],
+    )
+    assistant, actions = _assistant(client)
+    await assistant.ask("activate rude mode")
+    await assistant.ask("normal mode")
+    await assistant.ask("hello")
+    system = [r["messages"][0]["content"] for r in client.requests]
+    # In force from the confirmation of the very turn that switched it.
+    assert [RUDE in s for s in system] == [False, True, True, False, False] and actions == []
+    # And once it is off, the roasting is not left in the conversation as an example.
+    assert _said(client.requests[3]) == ["activate rude mode", "normal mode"]
+    assert _said(client.requests[4]) == ["hello"]
+
+
+async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_path):
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "remember",
+                                  '{"note": "The spare key is in the blue bowl."}', "a")])],
+        [_chunk("I will remember that.")],
+    )
+    assistant, _ = _assistant(client, memory=Memory(tmp_path / "memory.json"))
+    await assistant.ask("remember that the spare key is in the blue bowl")
+
+    client = ScriptedClient(
+        [_chunk("In the blue bowl.")],
+        [_chunk(tool_calls=[_tool(0, "forget", '{"note": "spare key"}', "a")])],
+        [_chunk("Forgotten.")],
+    )
+    later, _ = _assistant(client, memory=Memory(tmp_path / "memory.json"))
+    await later.ask("where is the spare key")
+    assert "- The spare key is in the blue bowl." in client.requests[0]["messages"][0]["content"]
+    await later.ask("forget about the spare key")
+    assert "blue bowl" not in client.requests[2]["messages"][0]["content"]
+    assert Memory(tmp_path / "memory.json").notes == []
 
 
 async def test_giving_up_after_too_many_rounds_is_said_aloud():

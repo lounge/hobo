@@ -53,6 +53,13 @@ class VADConfig:
 
 
 @dataclass
+class ConversationConfig:
+    max_messages: int = 40  # how much of the current conversation is kept
+    quiet_reset_s: float = 180.0  # this long without a word starts a fresh conversation
+    follow_up: bool = True  # after a question, listen for the answer without the wake word
+
+
+@dataclass
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8765
@@ -66,6 +73,7 @@ class Config:
     stt: STTConfig = field(default_factory=STTConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
     vad: VADConfig = field(default_factory=VADConfig)
+    conversation: ConversationConfig = field(default_factory=ConversationConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
@@ -90,6 +98,7 @@ def load_config() -> Config:
         stt=section(STTConfig, "stt"),
         tts=section(TTSConfig, "tts"),
         vad=section(VADConfig, "vad"),
+        conversation=section(ConversationConfig, "conversation"),
         server=section(ServerConfig, "server"),
         music=dict(settings.get("music", {})),
     )
