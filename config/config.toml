@@ -36,6 +36,18 @@ brain_url = "ws://127.0.0.1:8765"
 wake_word = "hey_jarvis"
 wake_threshold = 0.5
 
+[weather]
+# Where home is, for the forecast. Either here or, to keep it out of git, under
+# [weather] in secrets.toml. Without it the assistant has no weather.
+# latitude = 59.33
+# longitude = 18.07
+
+[news]
+# Where the headlines come from: a name to say, and its RSS or Atom feed.
+"BBC News" = "https://feeds.bbci.co.uk/news/world/rss.xml"
+"The Guardian" = "https://www.theguardian.com/world/rss"
+"Radio Sweden" = "https://api.sr.se/api/rss/program/2054"
+
 [music]
 # Names you can ask for, and what they play. Use the link from Spotify's
 # "Share > Copy link to playlist" (albums work too). Played through Sonos.
