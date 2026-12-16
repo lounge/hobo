@@ -1,0 +1,74 @@
+"""Tool definition shared by all home-control integrations."""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
+from dataclasses import dataclass
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    parameters: dict  # JSON schema for the arguments
+    handler: Callable[..., Awaitable[str]]
+
+    def schema(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+# What the user actually said this turn, for tools that must not rely on the
+# LLM's paraphrase of it.
+utterance: ContextVar[str] = ContextVar("utterance", default="")
+
+
+class ToolError(Exception):
+    """A failure the LLM should hear about and explain to the user.
+
+    `final` means there is nothing sensible to try instead: the LLM gets no
+    further tool calls this turn, so it cannot improvise a different action.
+    """
+
+    def __init__(self, message: str, final: bool = False) -> None:
+        super().__init__(message)
+        self.final = final
+
+
+def _norm(s: str) -> str:
+    s = re.sub(r"\b(the|lights?|lamps?|speakers?|room)\b", " ", s.lower())
+    return re.sub(r"[^a-z0-9åäö]+", " ", s).strip()
+
+
+def match_name[T](query: str, items: Iterable[T], name: Callable[[T], str]) -> T | None:
+    """Find the item whose name best matches what was said.
+
+    Speech recognition and the LLM both vary wording ("the living room lights",
+    "livingroom"), so compare on a normalized form and allow a close match.
+    """
+    items = list(items)
+    q = _norm(query) or query.lower().strip()
+    by_norm: dict[str, T] = {}
+    for item in items:
+        by_norm.setdefault(_norm(name(item)) or name(item).lower(), item)
+    if q in by_norm:
+        return by_norm[q]
+    squashed = {k.replace(" ", ""): v for k, v in by_norm.items()}
+    if q.replace(" ", "") in squashed:
+        return squashed[q.replace(" ", "")]
+    # Same words in another order, or only some of them ("swiss jazz"), if unambiguous.
+    words = set(q.split())
+    subset = [v for k, v in by_norm.items() if words and words <= set(k.split())]
+    if len(subset) == 1:
+        return subset[0]
+    close = difflib.get_close_matches(q, by_norm.keys(), n=1, cutoff=0.75)
+    return by_norm[close[0]] if close else None

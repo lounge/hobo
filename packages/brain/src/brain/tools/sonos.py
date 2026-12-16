@@ -1,0 +1,584 @@
+"""Sonos control over the local network (SoCo).
+
+SoCo is blocking, so every call runs in a worker thread. Transport commands
+(play, pause, next) go to the group coordinator; volume is per speaker.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import re
+import threading
+import time
+
+import requests
+
+from .base import Tool, ToolError, match_name, utterance
+from .spotify import Item, SpotifyLibrary
+
+log = logging.getLogger(__name__)
+
+ACTIONS = ("play", "pause", "next", "previous")
+PLAY_CHECK_SECONDS = 3.0  # how long to wait for music to really start
+# "Play music" names nothing in particular, even if a playlist happens to be
+# called "musik". Only these words make it a request for a specific saved item.
+GENERIC_NAMES = {"music", "musik", "something", "anything", "song", "songs", "tunes"}
+SPECIFIC_WORDS = re.compile(
+    r"\b(play ?lists?|stations?|albums?|artists?|bands?|radio|favou?rites?)\b", re.IGNORECASE
+)
+KINDS = ("playlist", "artist", "album", "song", "station")
+QUEUE_TRACKS = 50  # tracks queued for a playlist or artist: a few hours of music
+START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
+START_ATTEMPTS = 3  # tracks tried before giving up on starting
+QUEUE_BATCH = 8  # tracks added per request while topping up the queue
+LOAD_WAIT_SECONDS = 2.5  # how long to wait for a playlist to queue before answering
+LOAD_TIMEOUT_SECONDS = 120  # how long a very long playlist may take to queue
+
+
+def discover(timeout: float = 3.0) -> list:
+    import soco
+
+    found = soco.discover(timeout=timeout) or set()
+    return sorted((s for s in found if s.is_visible), key=lambda s: s.player_name)
+
+
+def _add_share_link(speaker, link: str) -> None:
+    """Queue a Spotify (or Apple Music, Tidal, Deezer) link on the speaker.
+
+    This plays through the account already linked in the Sonos app, entirely on
+    the local network. Spotify's own web API cannot reliably target Sonos speakers.
+    """
+    from soco.plugins.sharelink import ShareLinkPlugin
+
+    # A playlist of thousands of tracks takes the speaker longer to queue than
+    # the library's default 20 s request timeout.
+    ShareLinkPlugin(speaker).add_share_link_to_queue(link, timeout=LOAD_TIMEOUT_SECONDS)
+
+
+def _add_spotify_tracks(speaker, track_ids: list[str], service_type: int) -> None:
+    """Append Spotify tracks to the speaker's queue in one request."""
+    encoded = [t.replace(":", "%3a") for t in track_ids]
+    metadata = [
+        '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+        'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        f'<item id="00032020{t}" parentID="-1" restricted="true"><dc:title></dc:title>'
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+        '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">'
+        f"SA_RINCON{service_type}_X_#Svc{service_type}-0-Token</desc></item></DIDL-Lite>"
+        for t in encoded
+    ]
+    speaker.avTransport.AddMultipleURIsToQueue([
+        ("InstanceID", 0),
+        ("UpdateID", 0),
+        ("NumberOfURIs", len(encoded)),
+        ("EnqueuedURIs", " ".join(encoded)),
+        ("EnqueuedURIsMetaData", " ".join(metadata)),
+        ("ContainerURI", ""),
+        ("ContainerMetaData", ""),
+        ("DesiredFirstTrackNumberEnqueued", 0),
+        ("EnqueueAsNext", 0),
+    ])
+
+
+class Sonos:
+    """The Sonos tools offered to the LLM. `speakers` are soco.SoCo objects."""
+
+    def __init__(self, speakers: list, favorites: list | None = None,
+                 links: dict[str, str] | None = None, add_link=None,
+                 spotify: SpotifyLibrary | None = None, add_tracks=None,
+                 background: bool = True) -> None:
+        self.speakers = speakers
+        self._favorites = favorites
+        self.spotify = spotify
+        self._add_tracks = add_tracks or (
+            lambda speaker, ids: _add_spotify_tracks(speaker, ids, self.spotify.service_type)
+        )
+        self._background = background  # False in tests: top up the queue before returning
+        self._generation: dict[str, int] = {}  # speaker -> counter of what was started
+        self._locks: dict[str, threading.Lock] = {}  # speaker -> one queue change at a time
+        # Spoken name -> streaming-service link (e.g. a Spotify playlist), from config.
+        self.links = links or {}
+        self._add_link = add_link or _add_share_link
+        self._queued: dict[str, tuple[str, int]] = {}  # speaker -> (link, queue size)
+        self._load_seconds: dict[str, float] = {}  # speaker -> how long its last load took
+
+    @classmethod
+    async def connect(cls, links: dict[str, str] | None = None) -> Sonos:
+        speakers = await asyncio.to_thread(discover)
+        self = cls(speakers, links=links)
+        if speakers:
+            await asyncio.to_thread(self.favorites)
+            self.spotify = await asyncio.to_thread(SpotifyLibrary.connect, speakers[0])
+        return self
+
+    def favorites(self, refresh: bool = False) -> list:
+        if self._favorites is None or refresh:
+            found = self.speakers[0].music_library.get_sonos_favorites()
+            # Some favorites are only folders to browse (Sonos Radio's station
+            # lists); they have nothing to play, so leave them out.
+            self._favorites = [f for f in found if getattr(f.reference, "resources", None)]
+        return self._favorites
+
+    def _speaker(self, room: str | None):
+        if not self.speakers:
+            raise ToolError("No Sonos speakers found on the network.")
+        if not room:
+            if len(self.speakers) == 1:
+                return self.speakers[0]
+            # No room named: whatever is playing, else whatever was just paused.
+            states = {s.group.coordinator.uid: (s.group.coordinator, self._state(s))
+                      for s in self.speakers}
+            for wanted in ("PLAYING", "PAUSED_PLAYBACK"):
+                matching = [c for c, state in states.values() if state == wanted]
+                if len(matching) == 1:
+                    return matching[0]
+                if matching:
+                    break
+            raise ToolError(f"Which room? Sonos rooms: {self._names()}")
+        found = match_name(room, self.speakers, lambda s: s.player_name)
+        if not found:
+            raise ToolError(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
+        return found
+
+    def _names(self) -> str:
+        return ", ".join(s.player_name for s in self.speakers)
+
+    @staticmethod
+    def _state(speaker) -> str:
+        return speaker.group.coordinator.get_current_transport_info()["current_transport_state"]
+
+    async def sonos_control(self, action: str, room: str | None = None) -> str:
+        if action == "stop":
+            action = "pause"
+        if action not in ACTIONS:
+            raise ToolError(f"Unknown action '{action}'. Use one of: {', '.join(ACTIONS)}")
+
+        def run() -> str:
+            speaker = self._speaker(room)
+            coordinator = speaker.group.coordinator
+            where = " and ".join(sorted(m.player_name for m in speaker.group.members))
+            if action == "pause":
+                self._pause(coordinator)
+                return f"OK: music paused in {where}"
+            getattr(coordinator, action)()
+            if action == "play":
+                self._confirm_playing(coordinator, where)
+            return f"OK: {action} in {where}"
+
+        return await self._call(run)
+
+    @staticmethod
+    def _pause(coordinator) -> None:
+        # Pause, not stop: a stopped Spotify session cannot be started again from here.
+        try:
+            coordinator.pause()
+        except Exception:  # noqa: BLE001 - some sources (radio) cannot pause
+            coordinator.stop()
+
+    def _confirm_playing(self, coordinator, where: str) -> None:
+        """Sonos accepts "play" even when nothing can play, so check that it started."""
+        deadline = time.monotonic() + PLAY_CHECK_SECONDS
+        while True:
+            state = self._state(coordinator)
+            if state == "PLAYING":
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.15)
+        if state == "TRANSITIONING":
+            return  # still buffering; it is on its way
+        uri = coordinator.get_current_track_info().get("uri") or ""
+        if not uri:
+            reason = "nothing is queued there"
+        elif "spotify" in uri and uri.startswith("x-sonos-vli"):
+            reason = ("the music came from the Spotify app and that session has ended, "
+                      "so it must be started again from Spotify")
+        else:
+            reason = "the speaker did not start"
+        raise ToolError(f"Music did NOT start in {where}: {reason}.", final=True)
+
+    async def sonos_volume(
+        self, room: str | None = None, level: int | None = None, change: int | None = None
+    ) -> str:
+        if level is None and change is None:
+            raise ToolError("Give either level (0-100) or change (e.g. +10 or -10).")
+
+        def run() -> str:
+            speaker = self._speaker(room)
+            # No room named: apply to every speaker playing together.
+            members = [speaker] if room else list(speaker.group.members)
+            for s in members:
+                new = level if level is not None else s.volume + change
+                s.volume = max(0, min(100, int(new)))
+            return "OK: " + ", ".join(f"{s.player_name} volume {s.volume}" for s in members)
+
+        return await self._call(run)
+
+    def _is_generic(self, name: str) -> bool:
+        said = utterance.get()
+        words = set(re.sub(r"[^a-zåäö ]", "", name.lower()).split()) - {"the", "some", "my", "a"}
+        return bool(said) and words <= GENERIC_NAMES and not SPECIFIC_WORDS.search(said)
+
+    def _saved_names(self) -> list[str]:
+        playlists = [p.title for p in self.spotify.playlists()] if self.spotify else []
+        return [*playlists, *self.links, *(f.title for f in self.favorites())]
+
+    async def sonos_play_music(
+        self, name: str, kind: str | None = None, room: str | None = None
+    ) -> str:
+        if self._is_generic(name):
+            # Just "play music": carry on with what was on. Only if nothing can
+            # resume, fall back to saved music with a matching name.
+            try:
+                return await self.sonos_control("play", room)
+            except ToolError as e:
+                if not e.final or not match_name(name, self._saved_names(), str):
+                    raise
+
+        def run() -> str:
+            speaker = self._speaker(room).group.coordinator
+            where = " and ".join(sorted(m.player_name for m in speaker.group.members))
+            found = self._find(name, kind)
+            if found is None:
+                known = ", ".join(self._saved_names()[:25]) or "none"
+                raise ToolError(
+                    f"Found nothing called '{name}', so nothing was started. "
+                    f"The user's playlists and stations: {known}.",
+                    final=True,
+                )
+            if isinstance(found, Item):
+                return self._play_item(speaker, found, where)
+            if isinstance(found, str):
+                return self._play_link(speaker, found, where)
+            ref = found.reference
+            if type(ref).__name__ == "DidlAudioBroadcast":
+                self._play_station(speaker, ref.get_uri(), found)
+            else:  # album or playlist: replaces the queue
+                speaker.clear_queue()
+                speaker.avTransport.AddURIToQueue([
+                    ("InstanceID", 0),
+                    ("EnqueuedURI", ref.get_uri()),
+                    ("EnqueuedURIMetaData", found.resource_meta_data),
+                    ("DesiredFirstTrackNumberEnqueued", 0),
+                    ("EnqueueAsNext", 1),
+                ])
+                speaker.play_from_queue(0)
+            self._confirm_playing(speaker, where)
+            return f"OK: playing {found.title} in {where}"
+
+        return await self._call(run)
+
+    def _find(self, name: str, kind: str | None):
+        """What `name` refers to: the user's own music first, then all of Spotify.
+
+        Returns a Spotify Item, the name of a configured link, a Sonos favorite,
+        or None.
+        """
+        kind = {"song": "track"}.get(kind, kind)
+        if self.spotify and kind in (None, "playlist"):
+            found = match_name(name, self.spotify.playlists(), lambda p: p.title)
+            if not found and kind == "playlist":  # perhaps created since the brain started
+                found = match_name(name, self.spotify.playlists(refresh=True), lambda p: p.title)
+            if found:
+                return found
+        if kind in (None, "playlist", "album", "station"):
+            if link_name := match_name(name, self.links, str):
+                spotify_id = re.search(r"spotify.*[:/](playlist|album)[:/](\w+)",
+                                       self.links[link_name])
+                if self.spotify and spotify_id:
+                    return Item(spotify_id[1], link_name, f"spotify:{spotify_id[1]}:{spotify_id[2]}")
+                return link_name
+            fav = match_name(name, self.favorites(), lambda f: f.title)
+            if not fav and self.speakers and hasattr(self.speakers[0], "music_library"):
+                # It may have been added in the Sonos app since the brain started.
+                fav = match_name(name, self.favorites(refresh=True), lambda f: f.title)
+            if fav:
+                return fav
+        if not self.spotify or kind == "station":
+            return None
+        # The kind is the LLM's reading of the request and is often a guess, so
+        # it only decides where to look first.
+        if kind in ("artist", "album", "track") and (results := self.spotify.search(kind, name)):
+            return results[0]
+        # An artist if the name is one, otherwise a song, an album, a public playlist.
+        artists = self.spotify.search("artist", name)
+        if artists and match_name(name, artists[:1], lambda a: a.title):
+            return artists[0]
+        for other in ("track", "album", "playlist"):
+            if results := self.spotify.search(other, name):
+                return results[0]
+        return None
+
+    def _play_item(self, speaker, item: Item, where: str) -> str:
+        """Start a Spotify item at once and fill the rest of the queue afterwards.
+
+        Queueing a whole long playlist takes a speaker from twenty seconds to
+        minutes, so only a selection is queued, one track first.
+        """
+        began = time.monotonic()
+        ids = self.spotify.tracks(item, QUEUE_TRACKS, shuffle=item.kind == "playlist")
+        if not ids:
+            raise ToolError(f"{item.title} has nothing that can be played.", final=True)
+        looked_up = time.monotonic()
+        lock = self._locks.setdefault(speaker.uid, threading.Lock())
+        # Raised before taking the lock, so an earlier request still filling its
+        # queue gives up at its next step.
+        generation = self._generation[speaker.uid] = self._generation.get(speaker.uid, 0) + 1
+        refused: list[str] = []
+        # Holding the lock waits out a batch that is already on its way to the
+        # speaker; otherwise it would land in the new queue and play first.
+        with lock:
+            for first in ids[:START_ATTEMPTS]:
+                speaker.clear_queue()
+                self._add_tracks(speaker, [first])
+                speaker.play_from_queue(0)
+                if self._started(speaker):
+                    break
+                # Speakers sometimes refuse a track ("not encoded correctly"),
+                # because it is unavailable or the stream did not arrive in time.
+                log.warning("%s refused to play %s", where, first)
+                refused.append(first)
+            else:
+                raise ToolError(
+                    f"Music did NOT start in {where}: the speaker refused {len(refused)} "
+                    "tracks in a row, which usually means it has a poor network connection.",
+                    final=True,
+                )
+            try:  # the order queued is the order wanted
+                speaker.play_mode = "NORMAL"
+            except Exception:  # noqa: BLE001 - cosmetic; some sources refuse a play mode
+                log.debug("could not reset play mode")
+        log.info("%s: playing in %s after %.1fs (lookup %.1fs, %d refused)", item.title, where,
+                 time.monotonic() - began, looked_up - began, len(refused))
+        rest = [t for t in ids if t != first and t not in refused]
+
+        def top_up() -> None:
+            try:
+                for i in range(0, len(rest), QUEUE_BATCH):
+                    with lock:
+                        if self._generation.get(speaker.uid) != generation:
+                            return  # something else has been started since
+                        self._add_tracks(speaker, rest[i:i + QUEUE_BATCH])
+                    if self._background:
+                        time.sleep(0.5)  # leave the speaker room for other commands
+            except Exception:
+                log.exception("could not queue the rest of %s", item.title)
+
+        # Only now that music is playing: filling the queue keeps the speaker busy.
+        if self._background:
+            threading.Thread(target=top_up, daemon=True).start()
+        else:
+            top_up()
+        return f"OK: playing {item.label} in {where}"
+
+    def _started(self, speaker) -> bool:
+        """True once the speaker is really playing; False if it gave up or stalled."""
+        asked = time.monotonic()
+        while True:
+            state = self._state(speaker)
+            waited = time.monotonic() - asked
+            if state == "PLAYING":
+                return True
+            # It reports STOPPED for a moment before it begins, so only believe
+            # that after a short while.
+            if waited >= START_CHECK_SECONDS or (state == "STOPPED" and waited >= 1.5):
+                return False
+            time.sleep(0.15)
+
+    def _play_link(self, speaker, name: str, where: str) -> str:
+        link = self.links[name]
+
+        def start() -> None:
+            shuffle = "/playlist/" in link or ":playlist:" in link
+            first = random.randrange(speaker.queue_size) if shuffle else 0
+            speaker.play_from_queue(first)
+            # Only after playback has switched to the queue: a speaker that was
+            # last on radio or TV refuses a play mode.
+            speaker.play_mode = "SHUFFLE_NOREPEAT" if shuffle else "NORMAL"
+
+        # Sonos keeps the queue, so asking for the same music again needs no reload.
+        if self._queued.get(speaker.uid) == (link, speaker.queue_size) and speaker.queue_size:
+            start()
+            self._confirm_playing(speaker, where)
+            return f"OK: playing {name} in {where}"
+
+        def load() -> None:
+            began = time.monotonic()
+            try:
+                speaker.clear_queue()
+                try:
+                    self._add_link(speaker, link)
+                except requests.exceptions.Timeout:
+                    # We stopped waiting, but the speaker keeps queueing.
+                    deadline = time.monotonic() + LOAD_TIMEOUT_SECONDS
+                    while speaker.queue_size == 0:
+                        if time.monotonic() > deadline:
+                            raise
+                        time.sleep(1)
+                self._queued[speaker.uid] = (link, speaker.queue_size)
+                start()
+                took = time.monotonic() - began
+                self._load_seconds[speaker.uid] = took
+                log.info("%s: %d tracks queued in %s and started after %.0fs",
+                         name, speaker.queue_size, where, took)
+            except Exception:
+                log.exception("loading %s failed", name)
+                raise
+
+        # A long playlist takes Sonos many seconds to queue. Wait a little, then
+        # answer and let it finish by itself.
+        failure: list[Exception] = []
+
+        def guarded() -> None:
+            try:
+                load()
+            except Exception as e:  # noqa: BLE001 - handed to the caller below
+                failure.append(e)
+
+        loader = threading.Thread(target=guarded, daemon=True)
+        loader.start()
+        loader.join(LOAD_WAIT_SECONDS)
+        if failure:
+            raise failure[0]
+        if loader.is_alive():
+            # Older speakers are several times slower at this than new ones.
+            known = self._load_seconds.get(speaker.uid)
+            wait = f"about {round(known, -1):.0f} seconds" if known else "up to two minutes"
+            return (f"OK: {name} is loading in {where}. It is a long list and starts "
+                    f"playing by itself in {wait}.")
+        self._confirm_playing(speaker, where)
+        return f"OK: playing {name} in {where}"
+
+    @staticmethod
+    def _play_station(speaker, uri: str, fav) -> None:
+        try:
+            speaker.play_uri(uri, fav.resource_meta_data)
+        except Exception:
+            # Favorites saved through the newer TuneIn service can carry an address
+            # the speaker rejects. The classic TuneIn form of the same station works.
+            station = re.match(r"x-sonosapi-stream:(s\d+)\?", uri)
+            if not station:
+                raise
+            speaker.play_uri(f"x-sonosapi-stream:{station[1]}?sid=254&flags=32", "",
+                             title=fav.title)
+
+    async def sonos_group(self, room: str, with_room: str | None = None) -> str:
+        def run() -> str:
+            speaker = self._speaker(room)
+            if not with_room:
+                speaker.unjoin()
+                return f"OK: {speaker.player_name} now plays on its own"
+            other = self._speaker(with_room)
+            speaker.join(other.group.coordinator)
+            return f"OK: {speaker.player_name} joined {other.player_name}"
+
+        return await self._call(run)
+
+    async def sonos_status(self, room: str | None = None) -> str:
+        def run() -> str:
+            speakers = [self._speaker(room)] if room else self.speakers
+            parts = []
+            for s in speakers:
+                state = self._state(s).lower().replace("_", " ")
+                text = f"{s.player_name}: {state}, volume {s.volume}"
+                if state == "playing":
+                    track = s.group.coordinator.get_current_track_info()
+                    title = " by ".join(x for x in (track.get("title"), track.get("artist")) if x)
+                    if title:
+                        text += f", {title}"
+                parts.append(text)
+            return "; ".join(parts)
+
+        return await self._call(run)
+
+    @staticmethod
+    async def _call(fn) -> str:
+        try:
+            return await asyncio.to_thread(fn)
+        except ToolError:
+            raise
+        except Exception as e:  # SoCo raises many unrelated types; report them all
+            log.exception("Sonos call failed")
+            raise ToolError(f"Sonos error: {e}") from e
+
+    def describe(self) -> str:
+        if not self.speakers:
+            return "Sonos: no speakers found."
+        # Favorites are deliberately not listed: the LLM passes on the name it
+        # heard and the lookup happens here, so it cannot pick one by itself.
+        lines = [f"Sonos rooms: {self._names()}"]
+        if self.spotify:
+            lines.append("Music: any of the user's playlists, and any artist, album or song "
+                         "on Spotify, can be played by name.")
+        return "\n".join(lines)
+
+    def tools(self) -> list[Tool]:
+        room = {"type": "string", "description": "Only if the user named a room. Omit to use whatever is playing."}
+        return [
+            Tool(
+                "sonos_control",
+                "Resume, pause or skip what is already on. Use play for a bare 'play music', "
+                "'start the music' or 'put the music back on', and pause for 'stop'. If the "
+                "user names what to play, use sonos_play_music instead.",
+                {
+                    "type": "object",
+                    "properties": {"action": {"type": "string", "enum": list(ACTIONS)},
+                                   "room": room},
+                    "required": ["action"],
+                },
+                self.sonos_control,
+            ),
+            Tool(
+                "sonos_volume",
+                "Set Sonos volume to a level, or change it relative to now.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "room": room,
+                        "level": {"type": "integer", "description": "Absolute volume 0-100"},
+                        "change": {"type": "integer",
+                                   "description": "Relative change, e.g. 10 or -10"},
+                    },
+                },
+                self.sonos_volume,
+            ),
+            Tool(
+                "sonos_play_music",
+                "Start specific music by name: one of the user's playlists, or an artist, "
+                "album, song or radio station. Use whenever the user names what to play or "
+                "says playlist, album, artist, song or station: 'start the playlist music' "
+                "is name='music', kind='playlist'. Pass the name as the user said it.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "The name the user said"},
+                        "kind": {"type": "string", "enum": list(KINDS),
+                                 "description": "Only if the user said which kind it is"},
+                        "room": room,
+                    },
+                    "required": ["name"],
+                },
+                self.sonos_play_music,
+            ),
+            Tool(
+                "sonos_group",
+                "Make one Sonos room play the same as another, or ungroup it "
+                "by leaving with_room out.",
+                {
+                    "type": "object",
+                    "properties": {"room": {"type": "string"}, "with_room": {"type": "string"}},
+                    "required": ["room"],
+                },
+                self.sonos_group,
+            ),
+            Tool(
+                "sonos_status",
+                "Report what is playing and the volume, for one room or all.",
+                {"type": "object", "properties": {"room": room}},
+                self.sonos_status,
+            ),
+        ]

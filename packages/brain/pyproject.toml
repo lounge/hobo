@@ -1,0 +1,35 @@
+[project]
+name = "ha-brain"
+version = "0.1.0"
+description = "The brain: speech, LLM and home control"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohue>=4.7",
+    "soco>=0.30",
+    "openai>=1.50",
+    "zeroconf>=0.130",
+    "ha-protocol",
+    "faster-whisper>=1.1",
+    "kokoro-onnx>=0.4",
+    "numpy>=1.26",
+    "pysilero-vad>=2.0",
+    "requests>=2.31",
+    "websockets>=13",
+]
+
+[project.scripts]
+brain-cli = "brain.cli:main"
+brain-hue-pair = "brain.cli:pair_main"
+brain-spotify-link = "brain.cli:spotify_link_main"
+brain-eval = "brain.evaluate:main"
+brain = "brain.server:main"
+
+[tool.uv.sources]
+ha-protocol = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/brain"]
