@@ -1,0 +1,63 @@
+# Roadmap
+
+Features to add, tracked as a checklist. The build phases (brain on the PC,
+Raspberry Pi satellite, door camera) are described in [plan.md](plan.md); this
+file tracks what the assistant can do.
+
+Every tool added to the prompt costs the LLM some speed and accuracy, so run
+`uv run brain-eval` when adding one.
+
+## Done
+
+- [x] Wake word ("hey jarvis")
+- [x] End-of-speech detection (Silero VAD)
+- [x] Reply spoken sentence by sentence while the rest is still being written
+- [x] Action fires before the reply is spoken
+- [x] Lights: on/off, brightness, colour, warm/cool, scenes, per room, zone or whole home (Hue and Plejd)
+- [x] Lights: say which are on and how bright
+- [x] Lights: undo the last change
+- [x] Music: play an artist, album, song, playlist or radio station (Spotify through Sonos)
+- [x] Music: pause, resume, skip, previous, volume
+- [x] Music: say what is playing
+- [x] Music: group and ungroup Sonos rooms
+- [x] Pretend home (`--dry-run`) and model comparison (`brain-eval`)
+- [x] Know the time, date and weekday
+- [x] Start a fresh conversation after 3 minutes of quiet
+- [x] Remember the current conversation: the last 40 messages
+- [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
+- [x] Rude mode: "activate rude mode" / "normal mode"
+- [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
+
+## Talking
+
+- [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
+- [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `brain-eval`; try a larger model)
+- [ ] Remember things without being asked
+
+## Music
+
+- [ ] Pick music for a mood or occasion ("something calm for dinner")
+- [ ] Move playback from one room or device to another
+
+## Information
+
+- [ ] Weather
+- [ ] News headlines
+- [ ] Web search
+- [ ] Wikipedia
+- [ ] Read an article from a link
+- [ ] Calculator
+
+## Devices
+
+- [ ] PS5: wake from rest mode, say whether it is on, resting or off
+- [ ] TV follows the PS5 (this should probably work out of the box, the tv starts when the ps5 is started)
+- [ ] Camera: "what do you see?" with a local vision model (the protocol already has `image`; the brain only logs it)
+- [ ] Phone: send things to the phone ("send that to my phone")
+
+## System
+
+- [ ] Brain on the PC (plan phase 3)
+- [ ] Raspberry Pi satellite (plan phase 4)
+- [ ] The Pi wakes the PC from sleep
+- [ ] Door camera greeting (plan phase 5)

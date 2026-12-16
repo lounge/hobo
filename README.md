@@ -2,6 +2,7 @@
 
 Local voice assistant: a satellite (mic, wake word, speaker) talks to a brain
 (speech, LLM, home control). Plan and phases: [docs/plan.md](docs/plan.md).
+Feature checklist: [docs/roadmap.md](docs/roadmap.md).
 
 Phases 1 and 2 exist: control of Hue and Plejd lights and of Sonos (playing
 Spotify) by text, and the voice loop (wake word, speech to text, spoken reply)
@@ -47,4 +48,5 @@ uv run pytest
 ```
 
 Settings are in `config/config.toml`; keys are written to `config/secrets.toml`
-(not in git).
+(not in git). What you ask the assistant to remember is kept in
+`config/memory.json` (not in git either).

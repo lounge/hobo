@@ -60,6 +60,13 @@ Music is started through Sonos itself (`soco`), using the Spotify account linked
 - Queueing a long playlist takes a speaker tens of seconds, so one track is queued and started first and the next 50 are added in the background.
 - The queue is never cleared before new music. A speaker whose queue was just cleared plays its previous song under the new title. New music is queued after the old, jumped to, and the old tracks are removed afterwards.
 
+## Conversation
+
+- **Follow-up questions.** When a reply ends in a question, the brain marks `speak_end` with `listen`. The satellite plays the reply out, waits a moment for its echo to die, and sends `wake` with `follow_up` and audio again, so the answer needs no wake word. No answer within the usual few seconds ends the turn.
+- **Memory of the conversation.** The last 40 messages are kept; when that is reached the oldest half is dropped, at a user message. Three minutes without a word starts a fresh conversation.
+- **Long-term memory.** "Remember that ..." saves a note to `config/memory.json`. The notes are part of every prompt, so there can be at most 50.
+- **Time and rude mode are tools.** A clock in the prompt changed how the model read some commands (it sent "play sleep token" to the bedroom), so the model asks for the time only when it needs it.
+
 ## Layout
 
 ```
@@ -71,7 +78,8 @@ packages/
     server.py               WebSocket server, one session per satellite
     pipeline.py             VAD -> STT -> LLM -> tools -> TTS, with timings
     vad.py  stt.py  tts.py  speech models; models.py downloads the voice
-    llm.py                  the tool-calling loop
+    llm.py                  the tool-calling loop, the conversation, time and rude mode
+    memory.py               notes kept across conversations
     devices.py              connects the home, gathers tools and the prompt's device list
     tools/base.py           Tool, ToolError, matching of spoken names
     tools/lights.py         the light tools, over any light system
