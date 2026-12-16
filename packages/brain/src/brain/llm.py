@@ -80,14 +80,18 @@ class Assistant:
         if not tool:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
         try:
+            # Only the call itself: a TypeError from inside the tool is a bug, not
+            # the model's wrong or missing argument names.
+            running = tool.handler(**args)
+        except TypeError as e:
+            return ToolCall(name, args, f"Error: bad arguments: {e}", False)
+        try:
             started = time.perf_counter()
-            result = await tool.handler(**args)
+            result = await running
             log.debug("tool %s took %.0fms", name, (time.perf_counter() - started) * 1000)
             return ToolCall(name, args, result, True)
         except ToolError as e:
             return ToolCall(name, args, f"Error: {e}", False, e.final)
-        except TypeError as e:  # wrong or missing argument names
-            return ToolCall(name, args, f"Error: bad arguments: {e}", False)
         except Exception as e:
             log.exception("tool %s failed", name)
             return ToolCall(name, args, f"Error: {e}", False)
@@ -122,8 +126,19 @@ class Assistant:
         users = [i for i, m in enumerate(self.history) if m["role"] == "user"]
         if len(users) >= MAX_HISTORY_TURNS:
             del self.history[: users[-(MAX_HISTORY_TURNS - 1)]]
+        before = len(self.history)
         self.history.append({"role": "user", "content": text})
+        try:
+            return await self._answer(turn, start, on_text)
+        except BaseException:
+            # Failed or cancelled part-way: a tool call left without its result
+            # would make the model server refuse every later request.
+            del self.history[before:]
+            raise
 
+    async def _answer(
+        self, turn: Turn, start: float, on_text: Callable[[str], None] | None
+    ) -> Turn:
         allow_tools = True
         for _ in range(MAX_ROUNDS):
             stream = await self.client.chat.completions.create(
@@ -153,7 +168,9 @@ class Assistant:
                     content += delta.content
                     if on_text:
                         on_text(delta.content)
-                for tc in delta.tool_calls or []:
+                # After a final error only an explanation may follow, even from a
+                # model server that ignores `tool_choice: none`.
+                for tc in (delta.tool_calls or []) if allow_tools else []:
                     if tc.index not in pending:
                         for earlier in pending:
                             if earlier not in running:
@@ -196,6 +213,9 @@ class Assistant:
                 )
         else:
             turn.reply = "Sorry, I got stuck on that."
+            if on_text:  # said aloud too; otherwise the turn ends in silence
+                on_text(turn.reply)
+            self.history.append({"role": "assistant", "content": turn.reply})
 
         turn.total = time.perf_counter() - start
         return turn

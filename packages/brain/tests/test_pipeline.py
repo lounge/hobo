@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace as NS
 
 from brain.config import Config
@@ -95,3 +96,51 @@ def test_sentences_split_streamed_text():
         out += s.feed(piece)
     assert out == ["It is 21.5 degrees.", "The lights are off!"]
     assert s.flush() == ["Ok"] and s.flush() == []
+
+
+async def test_a_satellite_leaving_mid_reply_ends_the_turn_quietly(caplog):
+    session, _, assistant = _session("lights off", "One. Two. Three.", [None, "end"])
+    gone = False
+
+    def slow(text):  # so that sentences are still waiting when the satellite leaves
+        time.sleep(0.2)
+        return text.encode()
+
+    session.engine.tts.synthesize = slow
+
+    async def ask(text, on_text=None):
+        on_text("One. Two. Three. ")
+        await asyncio.sleep(3600)  # the model is still writing
+
+    async def send(message):
+        if gone:
+            raise ConnectionError("connection closed")
+
+    assistant.ask, session.send = ask, send
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session.on_audio(b"b")
+    await asyncio.sleep(0.05)
+    gone = True
+    await session.close()
+    await asyncio.gather(session._turn, return_exceptions=True)
+    assert session._turn.cancelled() and "turn failed" not in caplog.text
+
+
+async def test_a_new_wake_word_abandons_the_answer_still_in_progress():
+    # A satellite only reports a wake word when idle, so it gave up on that answer.
+    session, _, assistant = _session("lights off", "Done.", [None, "end"])
+
+    async def never(text, on_text=None):
+        await asyncio.sleep(3600)
+
+    assistant.ask = never
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session.on_audio(b"b")
+    await asyncio.sleep(0.01)
+    stuck = session._turn
+    await session.on_wake()
+    await asyncio.gather(stuck, return_exceptions=True)
+    assert stuck.cancelled() and session._endpointer is not None
+    await session.close()

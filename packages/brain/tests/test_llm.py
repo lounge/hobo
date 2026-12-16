@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 from brain.config import LLMConfig
 from brain.devices import fake_home
-from brain.llm import Assistant
+from brain.llm import MAX_ROUNDS, Assistant
 
 
 def _chunk(content=None, tool_calls=None):
@@ -105,3 +105,76 @@ async def test_history_is_trimmed_at_a_user_message():
     sent = client.requests[-1]["messages"]
     assert sent[0]["role"] == "system" and sent[1]["role"] == "user"
     assert [m["content"] for m in sent if m["role"] == "user"] == ["q4", "q5", "q6", "q7"]
+
+
+async def test_giving_up_after_too_many_rounds_is_said_aloud():
+    again = [_chunk(tool_calls=[_tool(0, "get_lights", '{"target": "kitchen"}', "a")])]
+    assistant, _ = _assistant(ScriptedClient(*[again] * MAX_ROUNDS))
+    spoken = []
+    turn = await assistant.ask("are the kitchen lights on", on_text=spoken.append)
+    assert turn.reply == "Sorry, I got stuck on that." and spoken == [turn.reply]
+    assert assistant.history[-1] == {"role": "assistant", "content": turn.reply}
+
+
+async def test_a_bug_inside_a_tool_is_not_blamed_on_the_arguments(caplog):
+    async def broken(target: str) -> str:
+        return None + 1  # a TypeError of the tool's own making
+
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen"}', "a")])],
+        [_chunk("Sorry.")],
+    )
+    assistant, _ = _assistant(client)
+    assistant.tools["set_lights"].handler = broken
+    turn = await assistant.ask("kitchen on")
+    assert "bad arguments" not in turn.calls[0].result
+    assert "tool set_lights failed" in caplog.text  # with its traceback, for the log
+
+
+async def test_wrong_argument_names_are_still_reported_as_such():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"room": "kitchen"}', "a")])],
+        [_chunk("Sorry.")],
+    )
+    assistant, actions = _assistant(client)
+    turn = await assistant.ask("kitchen on")
+    assert turn.calls[0].result.startswith("Error: bad arguments") and actions == []
+
+
+async def test_a_tool_call_after_a_final_error_is_not_carried_out():
+    # For a model server that ignores `tool_choice: none`.
+    from brain.tools.base import Tool, ToolError
+
+    ran = []
+
+    async def play():
+        ran.append("play")
+        raise ToolError("Music did NOT start.", final=True)
+
+    async def other():
+        ran.append("other")
+        return "OK"
+
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "play", "{}", "a")])],
+        [_chunk("It did not start."), _chunk(tool_calls=[_tool(0, "other", "{}", "b")])],
+    )
+    tools = [Tool("play", "", {}, play), Tool("other", "", {}, other)]
+    turn = await Assistant(LLMConfig(model="m"), tools, "", client=client).ask("start the music")
+    assert ran == ["play"] and turn.reply == "It did not start."
+
+
+async def test_a_turn_that_breaks_off_leaves_no_half_finished_history():
+    class Broken(ScriptedClient):
+        async def _create(self, **kwargs):
+            if self.requests:  # the second request, carrying the tool result
+                raise ConnectionError("model server went away")
+            return await super()._create(**kwargs)
+
+    client = Broken([_chunk(tool_calls=[_tool(0, "get_lights", '{"target": "kitchen"}', "a")])])
+    assistant, _ = _assistant(client)
+    try:
+        await assistant.ask("are the kitchen lights on")
+    except ConnectionError:
+        pass
+    assert assistant.history == []  # no tool call without its result for the next turn

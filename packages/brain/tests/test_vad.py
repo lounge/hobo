@@ -52,3 +52,9 @@ def test_handles_frames_that_are_not_chunk_sized():
     for i in range(0, len(stream), 2560):  # 80 ms frames, as the satellite sends
         result = result or ep.feed(stream[i:i + 2560])
     assert result == "end"
+
+
+def test_a_command_that_never_pauses_is_cut_off():
+    ep = _endpointer(max_seconds=1.0)
+    result, at = _feed(ep, *[SPEECH] * 100)
+    assert result == "end" and at == 31  # 32 chunks of 32 ms pass the one second

@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from protocol import Msg, encode
 
@@ -31,13 +32,23 @@ def is_command(text: str) -> bool:
     return bool(words) and words not in FILLERS
 
 
+class SpeechToText(Protocol):
+    def transcribe(self, pcm: bytes) -> str: ...  # blocking; 16 kHz 16-bit mono
+
+
+class TextToSpeech(Protocol):
+    sample_rate: int
+
+    def synthesize(self, text: str) -> bytes: ...  # blocking; 16-bit mono at sample_rate
+
+
 @dataclass
 class Engine:
     """The loaded models and the home, shared by all satellites."""
 
     cfg: Config
-    stt: object  # .transcribe(pcm) -> str
-    tts: object  # .synthesize(text) -> pcm, .sample_rate
+    stt: SpeechToText
+    tts: TextToSpeech
     new_endpointer: Callable[[], Endpointer]
     new_assistant: Callable[[], Assistant]
 
@@ -59,7 +70,9 @@ class Session:
 
     async def on_wake(self) -> None:
         if self._turn and not self._turn.done():
-            return  # still answering the previous command
+            # A satellite only says the wake word was heard when it is idle, so it
+            # has given up on the previous command. Stop answering that one.
+            self._turn.cancel()
         self._endpointer = self.engine.new_endpointer()
         # An idle LLM answers its first request slowly. Wake it now, while the
         # person is still speaking, so it is at full speed when the command arrives.
@@ -86,8 +99,9 @@ class Session:
             self._turn = asyncio.create_task(self._respond(bytes(ep.audio)))
 
     async def close(self) -> None:
-        if self._turn and not self._turn.done():
-            self._turn.cancel()
+        for task in (self._turn, self._warm):
+            if task and not task.done():
+                task.cancel()
 
     async def _respond(self, audio: bytes) -> None:
         try:
@@ -144,9 +158,12 @@ class Session:
             turn = await self.assistant.ask(text, on_text=on_text)
             for sentence in splitter.flush():
                 sentences.put_nowait(sentence)
-        finally:
             sentences.put_nowait(None)
             await speaker
+        finally:
+            # If the turn failed or was cancelled (the satellite went away), stop
+            # talking instead of synthesizing the rest for nobody.
+            speaker.cancel()
         await self.send(encode(Msg.SPEAK_END if first_audio_ms is not None else Msg.IDLE))
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"
