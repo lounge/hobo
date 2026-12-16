@@ -20,12 +20,13 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Music: pause, resume, skip, previous, volume
 - [x] Music: say what is playing
 - [x] Music: group and ungroup Sonos rooms
+- [x] Music: volume, pause and new music in all rooms at once, or in one room "only"
 - [x] Pretend home (`--dry-run`) and model comparison (`brain-eval`)
 - [x] Know the time, date and weekday
 - [x] Start a fresh conversation after 3 minutes of quiet
 - [x] Remember the current conversation: the last 40 messages
 - [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
-- [x] Keep listening: after any reply the next command needs no wake word, until nothing is said (`keep_listening`)
+- [x] Keep listening: after any reply the next command needs no wake word, until nothing is said or `keep_listening_limit` commands have followed each other (`keep_listening`)
 - [x] Rude mode: "activate rude mode" / "normal mode"
 - [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
 - [x] Weather: now, today, tomorrow or the week ahead, at home or in a named place (Open-Meteo)
@@ -35,6 +36,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Calculator
 
 ## Talking
+
+- [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
 
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `brain-eval`; try a larger model)
@@ -59,6 +62,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Phone: send things to the phone ("send that to my phone")
 
 ## System
+
+- [ ] A turn number in the protocol, so a message left over from an abandoned turn cannot end the next one
 
 - [ ] Brain on the PC (plan phase 3)
 - [ ] Raspberry Pi satellite (plan phase 4)

@@ -12,6 +12,8 @@ Main goal besides function: it must feel fast. Target is under ~1.5 s from end o
 - **Brain location is just a URL.** The Mac (M5 Max, 128 GB) can run the whole brain itself, so phases 1-2 are developed on one machine and the brain moves to the PC in phase 3 with a config change.
 - **Transport: one WebSocket per satellite**, JSON control messages plus binary audio frames (16 kHz mono 16-bit PCM up, 24 kHz PCM down). Message types include a generic `event` and `image` from day one so the camera fits later without a protocol change. Shared-secret token, LAN only.
 - **Thin satellite.** It does only: microphone capture, wake word, streaming, playback. All heavy models live on the brain, which keeps the Pi version cheap.
+- **Only a satellite may connect.** The brain refuses a connection that carries a browser's `Origin` header: without that, a web page open on the brain's machine could give commands and hear the replies, with no token needed on 127.0.0.1.
+- **Neither side waits for ever.** The satellite gives up on a turn when the brain has been silent for 30 seconds, also in the middle of a reply; a speaker that fails loses that reply, not the satellite; the brain gives up on the LLM after `timeout_s`.
 
 ## Pipeline
 
@@ -60,10 +62,15 @@ Music is started through Sonos itself (`soco`), using the Spotify account linked
 - Queueing a long playlist takes a speaker tens of seconds, so one track is queued and started first and the next 50 are added in the background.
 - The queue is never cleared before new music. A speaker whose queue was just cleared plays its previous song under the new title. New music is queued after the old, jumped to, and the old tracks are removed afterwards.
 
+- A later command wins over music still being queued: "stop" during a long playlist's loading means it does not start, and other music asked for meanwhile is answered within a few seconds and starts when the speaker is free.
+- "All rooms", "every room" and "everywhere" are taken from what was said, not from the model's call: named in the tool's description, "all" was also sent for a plain "turn it up". A room asked for "only" leaves the rooms it plays with first.
+
 ## Conversation
 
 - **Follow-up questions.** When a reply ends in a question, the brain marks `speak_end` with `listen`. The satellite plays the reply out, waits a moment for its echo to die, and sends `wake` with `follow_up` and audio again, so the answer needs no wake word. No answer within the usual few seconds ends the turn.
 - **Keep listening.** With `keep_listening` set, every reply is followed by listening in the same way, so commands can follow each other without the wake word. A few seconds of quiet, or a lone "okay" or "thanks", ends it and the wake word is needed again. So does reaching `keep_listening_limit` commands in a row (8 by default, 0 for no limit), so that a TV or the music it just started cannot keep it answering; a reply that asks a question is still listened to.
+- **An answer is read with its question.** The tools see what the person said, not only the model's call, and for an answer such as "Bedroom." that includes the request it completes: without it, a playlist asked for a moment earlier was taken for a plain "play music".
+- **Emoji are removed from replies**, before they are spoken and before they are kept: one left in the conversation invites more.
 - **Memory of the conversation.** The last 40 messages are kept; when that is reached the oldest half is dropped, at a user message. Three minutes without a word starts a fresh conversation.
 - **Long-term memory.** "Remember that ..." saves a note to `config/memory.json`. The notes are part of every prompt, so there can be at most 50.
 - **Time and rude mode are tools.** A clock in the prompt changed how the model read some commands (it sent "play sleep token" to the bedroom), so the model asks for the time only when it needs it.
@@ -76,7 +83,9 @@ Weather, news, Wikipedia and sums are tools like the lights are. Three of them a
 - **News** is read from the RSS or Atom feeds under `[news]`, a few headlines from each in turn. They are fetched again after ten minutes, so "the second one" still means the same headline a moment later.
 - **Wikipedia** is sent the question. Its search often ranks the right page second for a question in plain words, so the three closest pages are handed to the model.
 - **"Tell me more"** fetches the article behind a headline, or the whole Wikipedia page, and the model summarises it. A news page that gives no readable text falls back to the feed's own summary.
-- **Sums** are worked out on the brain: only arithmetic is accepted, nothing is run as code.
+- **Sums** are worked out on the brain: only arithmetic is accepted, nothing is run as code, and numbers are kept small enough that no sum can take long.
+
+What is fetched is treated as hostile: a fetch has ten seconds and five megabytes, and a link or redirect to an address inside the home network is refused. A news feed kept on the home network would be refused too.
 
 Results are written the way they should be said ("minus 3 degrees", "2 millimetres"), and a service that cannot be reached ends the turn with that explanation, so the model does not answer from memory instead.
 
