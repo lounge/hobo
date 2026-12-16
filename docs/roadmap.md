@@ -27,12 +27,18 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
 - [x] Rude mode: "activate rude mode" / "normal mode"
 - [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
+- [x] Weather: now, today, tomorrow or the week ahead, at home or in a named place (Open-Meteo)
+- [x] News headlines from the feeds under `[news]` in the config
+- [x] Wikipedia: look up a person, place, thing or event
+- [x] "Tell me more" about a headline or a looked-up page: the article is fetched and summarised
+- [x] Calculator
 
 ## Talking
 
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `brain-eval`; try a larger model)
 - [ ] Remember things without being asked
+- [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `brain-eval`, where the larger models tried score lower overall)
 
 ## Music
 
@@ -41,12 +47,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 ## Information
 
-- [ ] Weather
-- [ ] News headlines
-- [ ] Web search
-- [ ] Wikipedia
-- [ ] Read an article from a link
-- [ ] Calculator
+- [ ] Web search (facts come from Wikipedia for now, which answers a name better than a question)
+- [ ] Read an article from a link sent from outside, such as the phone
 
 ## Devices
 

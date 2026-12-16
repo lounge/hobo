@@ -67,6 +67,18 @@ Music is started through Sonos itself (`soco`), using the Spotify account linked
 - **Long-term memory.** "Remember that ..." saves a note to `config/memory.json`. The notes are part of every prompt, so there can be at most 50.
 - **Time and rude mode are tools.** A clock in the prompt changed how the model read some commands (it sent "play sleep token" to the bedroom), so the model asks for the time only when it needs it.
 
+## Information
+
+Weather, news, Wikipedia and sums are tools like the lights are. Three of them are where the assistant stops being fully local: what is asked leaves the home, without any account or key.
+
+- **Weather** comes from Open-Meteo, which is sent the home's coordinates (set under `[weather]`) or the name of the place asked about.
+- **News** is read from the RSS or Atom feeds under `[news]`, a few headlines from each in turn. They are fetched again after ten minutes, so "the second one" still means the same headline a moment later.
+- **Wikipedia** is sent the question. Its search often ranks the right page second for a question in plain words, so the three closest pages are handed to the model.
+- **"Tell me more"** fetches the article behind a headline, or the whole Wikipedia page, and the model summarises it. A news page that gives no readable text falls back to the feed's own summary.
+- **Sums** are worked out on the brain: only arithmetic is accepted, nothing is run as code.
+
+Results are written the way they should be said ("minus 3 degrees", "2 millimetres"), and a service that cannot be reached ends the turn with that explanation, so the model does not answer from memory instead.
+
 ## Layout
 
 ```
@@ -87,6 +99,7 @@ packages/
     tools/plejd.py          Plejd mesh
     tools/sonos.py          play/pause/next, volume, grouping, starting music
     tools/spotify.py        Spotify as linked to Sonos: playlists, search
+    tools/info.py           weather, news, Wikipedia, "tell me more", sums
     fakes.py                a pretend home for tests, --dry-run and the evaluation
     evaluate.py             scores a model on sample commands
     cli.py                  text harness, and the one-time pairing commands

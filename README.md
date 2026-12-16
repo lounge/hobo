@@ -47,6 +47,10 @@ uv run brain-eval --model A --model B # compare models: accuracy and speed
 uv run pytest
 ```
 
+For the weather, set the home's `latitude` and `longitude` under `[weather]`, in
+`config/config.toml` or, to keep them out of git, in `config/secrets.toml`. The
+news is read from the feeds listed under `[news]`.
+
 Settings are in `config/config.toml`; keys are written to `config/secrets.toml`
 (not in git). What you ask the assistant to remember is kept in
 `config/memory.json` (not in git either).
