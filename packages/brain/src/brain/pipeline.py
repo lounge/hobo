@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -13,7 +12,7 @@ from typing import Protocol
 from protocol import Msg, encode
 
 from .config import Config
-from .llm import Assistant
+from .llm import ASKS, Assistant
 from .tts import Sentences
 from .vad import Endpointer
 
@@ -26,8 +25,6 @@ FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay"
            "thank you", "thanks", "bye"}
 
 
-# A reply whose last sentence is a question, whatever quote or emoji trails it.
-ASKS = re.compile(r"\?[^\w.!?]*$")
 # Not a command by itself, but a real answer to a question the assistant asked.
 ANSWERS = {"okay", "ok"}
 
@@ -136,7 +133,8 @@ class Session:
         self._endpointer = None
         if result == "timeout":
             log.info("[%s] %s but no speech", self.name,
-                     "a question" if self._answering else "wake word")
+                     "a question" if self._answering
+                     else "listening on" if self._in_a_row else "wake word")
             await self.send(encode(Msg.IDLE))
         else:
             self._turn = asyncio.create_task(self._respond(bytes(ep.audio)))

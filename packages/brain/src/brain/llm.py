@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -39,6 +41,16 @@ Words only, no emoji, and never end on a question.
 Example: "Kitchen lights are off. Even you could have reached that switch.\""""
 
 MODES = ("normal", "rude")
+# A reply whose last sentence is a question, whatever quote or emoji trails it.
+ASKS = re.compile(r"\?[^\w.!?]*$")
+
+
+def speakable(text: str) -> str:
+    """Without emoji and other symbols: the voice cannot say them, and one left in the
+    conversation invites the model to add more."""
+    return "".join(c for c in text
+                   if unicodedata.category(c) not in ("So", "Sk", "Cs", "Co")
+                   and c not in "\ufe0f\u200d")
 MAX_ROUNDS = 4
 
 
@@ -97,6 +109,7 @@ class Assistant:
         self._base = SYSTEM.format(devices=devices)
         self.history: list[dict] = []
         self._last_turn = time.monotonic()
+        self._said = ""  # what the user has said in the exchange so far, for the tools
 
     @property
     def system(self) -> str:
@@ -205,8 +218,13 @@ class Assistant:
         """Handle one user request. `on_text` receives reply text as it is generated."""
         start = time.perf_counter()
         turn = Turn()
-        utterance.set(text)
         self._forget_old()
+        # An answer to a question belongs with what was asked for: "Bedroom." alone
+        # no longer says that a playlist was meant.
+        last = self.history[-1] if self.history else {}
+        answering = last.get("role") == "assistant" and ASKS.search(last.get("content") or "")
+        self._said = f"{self._said} {text}" if answering else text
+        utterance.set(self._said)
         before = len(self.history)
         self.history.append({"role": "user", "content": text})
         try:
@@ -245,12 +263,13 @@ class Assistant:
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
-                if delta.content:
-                    if turn.first_text_at is None and (content + delta.content).strip():
+                text = speakable(delta.content or "")
+                if text:
+                    if turn.first_text_at is None and (content + text).strip():
                         turn.first_text_at = time.perf_counter() - start
-                    content += delta.content
+                    content += text
                     if on_text:
-                        on_text(delta.content)
+                        on_text(text)
                 # After a final error only an explanation may follow, even from a
                 # model server that ignores `tool_choice: none`.
                 for tc in (delta.tool_calls or []) if allow_tools else []:

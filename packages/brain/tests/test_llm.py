@@ -299,3 +299,32 @@ async def test_a_model_server_that_does_not_answer_is_given_up_on():
 def test_the_model_server_gets_the_patience_of_a_voice_turn():
     client = new_client(LLMConfig())
     assert client.timeout.read == 30 and client.timeout.connect == 5 and client.max_retries == 1
+
+
+async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
+    from brain.tools.base import Tool, utterance
+
+    heard = []
+
+    async def note(**_) -> str:
+        heard.append(utterance.get())
+        return "OK"
+
+    call = [_chunk(tool_calls=[_tool(0, "note", "{}", "a")])]
+    client = ScriptedClient(call, [_chunk("Which room?")], call, [_chunk("Done.")],
+                            call, [_chunk("Done.")])
+    tool = Tool("note", "", {"type": "object", "properties": {}}, note)
+    assistant = Assistant(LLMConfig(model="m"), [tool], "", client=client)
+    await assistant.ask("start my playlist music")
+    await assistant.ask("Bedroom.")
+    await assistant.ask("pause")
+    assert heard == ["start my playlist music", "start my playlist music Bedroom.", "pause"]
+
+
+async def test_emoji_are_neither_spoken_nor_kept():
+    client = ScriptedClient([_chunk("Done. "), _chunk("\U0001f3b8"), _chunk(" Enjoy \u2764\ufe0f!")])
+    assistant, _ = _assistant(client)
+    spoken = []
+    turn = await assistant.ask("play", on_text=spoken.append)
+    assert turn.reply == "Done.  Enjoy !" and "".join(spoken) == "Done.  Enjoy !"
+    assert assistant.history[-1]["content"] == "Done.  Enjoy !"
