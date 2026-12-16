@@ -49,6 +49,10 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9åäö]+", " ", s).strip()
 
 
+def _squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9åäö]", "", s.lower())
+
+
 def match_name[T](query: str, items: Iterable[T], name: Callable[[T], str]) -> T | None:
     """Find the item whose name best matches what was said.
 
@@ -56,6 +60,10 @@ def match_name[T](query: str, items: Iterable[T], name: Callable[[T], str]) -> T
     "livingroom"), so compare on a normalized form and allow a close match.
     """
     items = list(items)
+    # The name as written, spaces and punctuation aside: "tvroom", "bed room".
+    for item in items:
+        if _squash(name(item)) == _squash(query):
+            return item
     q = _norm(query) or query.lower().strip()
     by_norm: dict[str, T] = {}
     for item in items:

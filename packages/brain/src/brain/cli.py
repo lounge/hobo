@@ -12,46 +12,49 @@ from .devices import connect_home, fake_home
 from .llm import Assistant
 
 
-async def _chat(args: argparse.Namespace) -> int:
+async def _one(assistant: Assistant, text: str) -> None:
+    turn = await assistant.ask(text, on_text=lambda t: print(t, end="", flush=True))
+    print()
+    for call in turn.calls:
+        print(f"  [{call.name} {call.arguments} -> {call.result}]", file=sys.stderr)
+    print(f"  [{turn.timing()}]", file=sys.stderr)
+
+
+def _chat(args: argparse.Namespace, run) -> int:
+    """`run` runs a coroutine to its end on the program's one event loop."""
     cfg = load_config()
     if args.model:
         cfg.llm.model = args.model
-    if args.dry_run:
-        home, actions = fake_home()
-    else:
-        home, actions = await connect_home(cfg), None
-    for note in home.notes:
-        print(f"! {note}", file=sys.stderr)
-    if not home.tools:
-        print("No devices available. Use --dry-run to try without them.", file=sys.stderr)
-        return 1
-    if args.verbose:
-        print(home.description, file=sys.stderr)
-    assistant = Assistant(cfg.llm, home.tools, home.description)
-
-    async def one(text: str) -> None:
-        turn = await assistant.ask(text, on_text=lambda t: print(t, end="", flush=True))
-        print()
-        for call in turn.calls:
-            print(f"  [{call.name} {call.arguments} -> {call.result}]", file=sys.stderr)
-        print(f"  [{turn.timing()}]", file=sys.stderr)
-
+    home, actions = fake_home() if args.dry_run else (run(connect_home(cfg)), None)
     try:
+        for note in home.notes:
+            print(f"! {note}", file=sys.stderr)
+        if not home.tools:
+            print("No devices available. Use --dry-run to try without them.", file=sys.stderr)
+            return 1
+        if args.verbose:
+            print(home.description, file=sys.stderr)
+        assistant = Assistant(cfg.llm, home.tools, home.description)
         if args.text:
-            await one(" ".join(args.text))
+            run(_one(assistant, " ".join(args.text)))
         else:
+            # The prompt waits here, outside the event loop: a thread stuck in
+            # input() would keep the program from ending on Ctrl-C.
             while True:
                 try:
-                    text = (await asyncio.to_thread(input, "> ")).strip()
-                except (EOFError, KeyboardInterrupt):
+                    text = input("> ").strip()
+                except EOFError:
                     break
                 if text:
-                    await one(text)
+                    run(_one(assistant, text))
         if actions is not None and args.verbose:
             print(f"  recorded: {actions}", file=sys.stderr)
+        return 0
+    except KeyboardInterrupt:
+        print()
+        return 130
     finally:
-        await home.close()
-    return 0
+        run(home.close())
 
 
 def main() -> None:
@@ -63,7 +66,8 @@ def main() -> None:
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)
-    sys.exit(asyncio.run(_chat(args)))
+    with asyncio.Runner() as runner:
+        sys.exit(_chat(args, runner.run))
 
 
 async def _pair() -> int:
@@ -97,8 +101,9 @@ def pair_main() -> None:
 
 def spotify_link_main() -> None:
     """One-time: let the brain browse Spotify through Sonos, as the Sonos app does."""
+    from .config import config_dir
     from .tools.sonos import discover
-    from .tools.spotify import spotify_service
+    from .tools.spotify import TOKENS_FILE, spotify_service
 
     speakers = discover()
     if not speakers:
@@ -112,4 +117,51 @@ def spotify_link_main() -> None:
         found = service.search("playlists", "rock", count=1)
     except Exception as e:  # noqa: BLE001 - report whatever the service said
         sys.exit(f"Linking failed: {e}")
+    (config_dir() / TOKENS_FILE).chmod(0o600)  # the Sonos library leaves it readable by all
     print(f"Linked. Test search returned {len(found)} result(s).")
+
+
+async def _plejd_login() -> int:
+    import getpass
+    import json
+
+    from pyplejd import PlejdManager, get_sites
+
+    from .config import config_dir, write_private
+    from .tools.plejd import SITE_FILE
+
+    print("Plejd has no local pairing, so the mesh key is fetched once from your Plejd\n"
+          "account. The password is used for this one request and is not stored.\n")
+    email = input("Plejd account email: ").strip()
+    password = getpass.getpass("Plejd password: ")
+    try:
+        sites = await get_sites(email, password)
+    except Exception as e:  # noqa: BLE001 - report whatever the service said
+        print(f"Login failed: {str(e) or type(e).__name__}", file=sys.stderr)
+        return 1
+    if not sites:
+        print("This account has no Plejd sites.", file=sys.stderr)
+        return 1
+    site = sites[0]
+    if len(sites) > 1:
+        for i, s in enumerate(sites, 1):
+            print(f"  {i}. {s['title']} ({s['deviceCount']} devices)")
+        choice = input("Which site? ").strip()
+        while not (choice.isdecimal() and 1 <= int(choice) <= len(sites)):
+            choice = input(f"A number from 1 to {len(sites)}: ").strip()
+        site = sites[int(choice) - 1]
+    data = await PlejdManager(email, password, site["siteId"]).get_raw_sitedata()
+    if not data:
+        print("Could not read the site's details.", file=sys.stderr)
+        return 1
+    path = config_dir() / SITE_FILE
+    write_private(path, json.dumps(data))
+    rooms = {r["roomId"]: r["title"] for r in data.get("rooms", [])}
+    print(f"\nSaved {site['title']} to {path}. Devices:")
+    for d in data.get("devices", []):
+        print(f"  {d.get('title')}  ({rooms.get(d.get('roomId'), 'no room')})")
+    return 0
+
+
+def plejd_login_main() -> None:
+    sys.exit(asyncio.run(_plejd_login()))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -102,9 +103,16 @@ def save_secret(section: str, key: str, value: str) -> Path:
     lines = []
     for sec, values in data.items():
         lines.append(f"[{sec}]")
-        lines += [f'{k} = "{v}"' for k, v in values.items()]
+        # JSON's strings, numbers and booleans are written the way TOML reads them.
+        lines += [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in values.items()]
         lines.append("")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines))
-    path.chmod(0o600)
+    write_private(path, "\n".join(lines))
     return path
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file that holds a key, readable by its owner only from the first byte."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+    path.chmod(0o600)  # in case it already existed with wider permissions

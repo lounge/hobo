@@ -12,6 +12,9 @@ dependencies = [
     "faster-whisper>=1.1",
     "kokoro-onnx>=0.4",
     "numpy>=1.26",
+    "pyplejd>=0.22",
+    "bleak>=1.0",  # the Bluetooth scan for Plejd devices
+    "cryptography>=42",  # pyplejd imports it without declaring it
     "pysilero-vad>=2.0",
     "requests>=2.31",
     "websockets>=13",
@@ -21,6 +24,7 @@ dependencies = [
 brain-cli = "brain.cli:main"
 brain-hue-pair = "brain.cli:pair_main"
 brain-spotify-link = "brain.cli:spotify_link_main"
+brain-plejd-login = "brain.cli:plejd_login_main"
 brain-eval = "brain.evaluate:main"
 brain = "brain.server:main"
 
