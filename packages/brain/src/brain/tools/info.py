@@ -8,17 +8,20 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import ipaddress
 import json
 import logging
 import math
 import operator
 import re
+import socket
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
 
 from ..config import WeatherConfig
 from .base import Tool, ToolError, match_name
@@ -28,7 +31,11 @@ log = logging.getLogger(__name__)
 Fetch = Callable[[str, dict | None], Awaitable[bytes]]
 
 USER_AGENT = "hobo-brain/0.1"
-TIMEOUT_S = 5
+TIMEOUT_S = 5  # the longest wait for the next part of an answer
+FETCH_SECONDS = 10  # the longest one fetch may take, however the answer trickles in
+MAX_BYTES = 5_000_000  # a feed or a news page is far smaller; a bigger answer is refused
+MAX_REDIRECTS = 5
+TITLE_CHARS = 200  # a headline is a line, not an article
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -61,17 +68,76 @@ SKY = {
 }
 
 
+class FetchError(Exception):
+    """An answer that was refused: from this network, too big or too slow."""
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])  # an IPv6 address may name its link
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+def _check_public(url: str) -> None:
+    """Refuse an address on this network or this machine.
+
+    Feeds and the pages they link to are written by others: a link or a redirect to the
+    router, the Hue bridge or the LLM server must not make the brain fetch from it.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise FetchError(f"not a web address: {url}")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    for *_, sockaddr in socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM):
+        if not _is_public(sockaddr[0]):
+            raise FetchError(f"{parts.hostname} is not on the internet")
+
+
+def _read(response, deadline: float) -> bytes:
+    """The body, stopped at MAX_BYTES or at the deadline, whichever comes first."""
+    if int(response.headers.get("content-length") or 0) > MAX_BYTES:
+        raise FetchError("the answer is too large")
+    if response.headers.get("content-encoding", "identity").lower() not in ("identity", ""):
+        # Asked for as it is: unpacking could make a small answer huge, and slowly.
+        raise FetchError("the answer came compressed")
+    body = bytearray()
+    # read1 returns what has arrived, so a slow trickle still meets the deadline.
+    while chunk := response.raw.read1(65536, decode_content=False):
+        body += chunk
+        if len(body) > MAX_BYTES:
+            raise FetchError("the answer is too large")
+        if time.monotonic() > deadline:
+            raise FetchError("the answer is too slow")
+    return bytes(body)
+
+
 async def http_get(url: str, params: dict | None = None) -> bytes:
     """The body as bytes: a feed names its own encoding, which a guess could get wrong."""
     import requests
 
-    def get() -> bytes:
-        r = requests.get(url, params=params, timeout=TIMEOUT_S,
-                         headers={"User-Agent": USER_AGENT})
-        r.raise_for_status()
-        return r.content
+    deadline = time.monotonic() + FETCH_SECONDS
 
-    return await asyncio.to_thread(get)
+    def get() -> bytes:
+        address, query = url, params
+        with requests.Session() as session:
+            for _ in range(MAX_REDIRECTS + 1):
+                if time.monotonic() > deadline:
+                    raise FetchError("the answer is too slow")
+                _check_public(address)
+                with session.get(address, params=query, timeout=TIMEOUT_S, stream=True,
+                                 allow_redirects=False,
+                                 headers={"User-Agent": USER_AGENT,
+                                          "Accept-Encoding": "identity"}) as r:
+                    if r.is_redirect:  # each hop is checked like the first
+                        address, query = urljoin(r.url, r.headers["location"]), None
+                        continue
+                    r.raise_for_status()
+                    return _read(r, deadline)
+        raise FetchError("too many redirects")
+
+    # The thread also stops by itself, at its next read after the deadline.
+    return await asyncio.wait_for(asyncio.to_thread(get), FETCH_SECONDS)
 
 
 def _cap(text: str, limit: int) -> str:
@@ -227,7 +293,7 @@ def parse_feed(body: bytes, source: str) -> list[Story]:
         for child in entry:
             name, text = _local(child.tag), (child.text or "").strip()
             if name == "title":
-                title = plain_text(text)
+                title = _cap(plain_text(text), TITLE_CHARS)
             elif name == "link":
                 # RSS has the address as text; Atom as an attribute, one link per purpose.
                 if text:
@@ -248,24 +314,51 @@ _OPERATORS = {
     ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
     ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos,
 }
-_FUNCTIONS = {"sqrt": math.sqrt, "round": round, "abs": abs}
 _EXAMPLE = "Use numbers with + - * / ** and brackets, for example 0.15 * 240."
+# Every number on the way to an answer stays within this, so none is costly to work out
+# (each fits in a few hundred bits) and none is too long to say.
+LARGEST = 1e100
+MOST_PLACES = 15  # what round() may round to, either side of the decimal point
+
+
+def _round(value: float, places: float | None = None) -> float:
+    if places is None:
+        return round(value)
+    # round(1, -10**9) would first work out 10 to the power of a billion.
+    if not isinstance(places, int) or abs(places) > MOST_PLACES:
+        raise ToolError(f"Round to a whole number of places, at most {MOST_PLACES}.")
+    return round(value, places)
+
+
+_FUNCTIONS = {"sqrt": math.sqrt, "round": _round, "abs": abs}
+
+
+def _checked(value: float) -> float:
+    """A number that can be said, or a refusal."""
+    if isinstance(value, complex):  # (-8) ** (1/3)
+        raise ToolError("That has no answer in ordinary numbers. For the root of a negative "
+                        "number, take the root of the positive number and make it negative.")
+    if isinstance(value, float) and math.isnan(value) or abs(value) > LARGEST:
+        raise ToolError("The result is too large.", final=True)
+    return value
 
 
 def _value(node: ast.AST) -> float:
     """Work out one part of a sum. Anything but arithmetic is refused, not run."""
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return node.value
+        return _checked(node.value)
     if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
         left, right = _value(node.left), _value(node.right)
-        if isinstance(node.op, ast.Pow) and (abs(right) > 100 or abs(left) > 1e6):
+        # A power's size is known before it is worked out: its number of digits.
+        if (isinstance(node.op, ast.Pow) and left
+                and right * math.log10(abs(left)) > math.log10(LARGEST)):
             raise ToolError("That power is too large to work out.", final=True)
-        return _OPERATORS[type(node.op)](left, right)
+        return _checked(_OPERATORS[type(node.op)](left, right))
     if isinstance(node, ast.UnaryOp) and type(node.op) in _OPERATORS:
-        return _OPERATORS[type(node.op)](_value(node.operand))
+        return _checked(_OPERATORS[type(node.op)](_value(node.operand)))
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             and node.func.id in _FUNCTIONS and not node.keywords):
-        return _FUNCTIONS[node.func.id](*(_value(a) for a in node.args))
+        return _checked(_FUNCTIONS[node.func.id](*(_value(a) for a in node.args)))
     raise ToolError(f"Not a sum that can be worked out. {_EXAMPLE}")
 
 
@@ -282,15 +375,16 @@ def work_out(expression: str) -> str:
         raise ToolError("That is too long to work out.", final=True)
     try:
         value = _value(ast.parse(_as_python(expression).strip(), mode="eval").body)
+    except ToolError:
+        raise
     except ZeroDivisionError:
         raise ToolError("That divides by zero.", final=True) from None
-    except (SyntaxError, TypeError, ValueError, OverflowError):
+    except OverflowError:
+        raise ToolError("The result is too large.", final=True) from None
+    except Exception:  # noqa: BLE001 - a syntax error, sqrt(-1), too deep: all the same here
         raise ToolError(f"Not a sum that can be worked out. {_EXAMPLE}") from None
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ToolError("The result is too large.", final=True)
-        if value.is_integer() and abs(value) < 1e15:
-            value = int(value)
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        value = int(value)
     if isinstance(value, float):
         tiny_or_huge = abs(value) >= 1e15 or 0 < abs(value) < 1e-6
         return f"{value:.6g}" if tiny_or_huge else f"{value:.6f}".rstrip("0").rstrip(".")
@@ -300,6 +394,9 @@ def work_out(expression: str) -> str:
 # --- the tools ---------------------------------------------------------------
 
 _ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
+# Words that can come with a position and still mean only the position: "the second one".
+_POINTING = frozenset({"the", "one", "story", "headline", "article", "item", "news", "about",
+                       "more", "tell", "me", "on", "that"})
 
 
 class Info:
@@ -329,7 +426,8 @@ class Info:
         except ValueError:
             raise ToolError(f"Got no usable answer from {what}.", final=True) from None
 
-    async def get_weather(self, when: str = "today", place: str = "") -> str:
+    async def get_weather(self, when: str | None = "today", place: str | None = "") -> str:
+        when, place = when or "today", place or ""  # a model may send null for "left out"
         if when not in WHEN:
             raise ToolError(f"Unknown 'when': {when}. Use one of: {', '.join(WHEN)}")
         latitude, longitude, where = self.weather.latitude, self.weather.longitude, ""
@@ -366,7 +464,8 @@ class Info:
             try:
                 if isinstance(body, BaseException):
                     raise body
-                per_feed.append(parse_feed(body, source))
+                # In a thread: a feed of a few megabytes would hold up every satellite.
+                per_feed.append(await asyncio.to_thread(parse_feed, body, source))
             except Exception as e:  # noqa: BLE001 - the other feeds still count
                 log.warning("could not read the feed %s (%s): %s", source, url, e)
         # A turn each, so one busy feed does not fill the list.
@@ -407,12 +506,15 @@ class Info:
             raise ToolError("Nothing to read more of yet. Get the news or look something up first.")
         # A position only when that is all that was said: a headline can hold a number too.
         said = item.strip().lower()
-        words = said.split()
+        words = set(re.findall(r"\w+", said))
         # Alone ("2", "number 2") or as the headline was listed ("2. Title, from Source").
         number = (re.fullmatch(r"(?:number|headline|story|#)?\s*(\d+)\.?", said)
                   or re.match(r"(\d+)[.:)]\s", said))
+        # An ordinal only with words that point ("the second one"): "second ferry line" is
+        # a headline's title.
         position = int(number[1]) if number else next(
-            (n for n, word in enumerate(_ORDINALS, 1) if word in words and len(words) <= 3), None)
+            (n for n, word in enumerate(_ORDINALS, 1) if word in words
+             and words - {word} <= _POINTING), None)
         if position is not None and 1 <= position <= len(self._stories):
             return self._stories[position - 1]
         # The newest page first: it is the one the conversation is about.
@@ -438,7 +540,8 @@ class Info:
         if found.link.startswith(("http://", "https://")):
             try:
                 page = await self._fetch(found.link, None)
-                text = article_text(page.decode("utf-8", "replace"))
+                # In a thread: a page of a few megabytes would hold up every satellite.
+                text = await asyncio.to_thread(article_text, page.decode("utf-8", "replace"))
             except Exception as e:  # noqa: BLE001 - the feed's own summary may still do
                 log.warning("could not fetch %s: %s", found.link, e)
         text = text if len(text) >= 200 else found.summary
