@@ -200,3 +200,119 @@ class FakeSpotify:
 
     def tracks(self, item: Item, limit: int, shuffle: bool) -> list[str]:
         return [item.id] if item.kind == "track" else [f"{item.id}#{n}" for n in range(1, 6)]
+
+
+# What the outside world answers in the pretend home, by address.
+FAKE_FEEDS = {"Daily Planet": "https://planet.example/rss",
+              "The Bugle": "https://bugle.example/atom"}
+
+_FORECAST = {
+    "current": {"temperature_2m": 6.2, "weather_code": 51, "wind_speed_10m": 2.9},
+    "daily": {
+        "time": [f"2026-12-{day}" for day in range(16, 23)],
+        "weather_code": [55, 53, 3, 71, 73, 2, 0],
+        "temperature_2m_max": [7.2, 6.7, 4.1, 0.4, -1.6, -0.2, 1.0],
+        "temperature_2m_min": [1.9, 2.3, 0.6, -2.8, -5.4, -6.1, -4.0],
+        "precipitation_sum": [4.2, 2.2, 0.8, 3.1, 6.0, 0.0, 0.0],
+        "wind_speed_10m_max": [5.1, 6.8, 4.0, 3.2, 7.4, 2.0, 1.5],
+    },
+}
+_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Daily Planet</title>
+<item><title><![CDATA[Bridge over the sound reopens after storm]]></title>
+<link>https://planet.example/bridge</link>
+<description>&lt;p&gt;Traffic is moving again after two days.&lt;/p&gt;</description></item>
+<item><title>Central bank holds its rate</title>
+<link>https://planet.example/rate</link>
+<description>The rate stays at two percent.</description></item>
+<item><title>Record snowfall in the north</title>
+<link>https://planet.example/snow</link><description>A metre fell overnight.</description></item>
+</channel></rss>"""
+_ATOM = """<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title type="text">The Bugle</title>
+<entry><title type="text">New train line approved</title>
+<link rel="enclosure" href="https://bugle.example/train.mp3" />
+<link rel="alternate" href="https://bugle.example/train" />
+<summary type="html">&lt;ul&gt;&lt;li&gt;Work starts next year.&lt;/li&gt;&lt;/ul&gt;</summary>
+</entry>
+<entry><title type="text">Museum shows lost painting</title>
+<link href="https://bugle.example/painting" />
+<summary type="html">Found in an attic.</summary></entry>
+</feed>"""
+_ARTICLE = """<html><head><title>Daily Planet</title>
+<script>var p = "<p>not this</p>";</script></head>
+<body><nav><p>Home News Sport Weather and a long menu that is not the article</p></nav>
+<article><h1>Central bank holds its rate</h1><p>By A. Reporter</p>
+<p>The central bank left its policy rate unchanged at two percent on Wednesday, as most
+analysts had expected, and said inflation was close to its target.</p>
+<figure><figcaption><p>The bank's headquarters, photographed last spring for this paper.</p>
+</figcaption></figure>
+<p>The governor said a cut early next year was possible if prices kept rising more slowly, but
+that the board wanted to see the winter's figures before deciding anything.
+<p>Markets moved little on the news, and the currency ended the day where it began.</p>
+</article>
+<footer><p>Copyright Daily Planet. All rights reserved, and other small print.</p></footer>
+</body></html>"""
+_TRAIN = """<html><body><article><h1>New train line approved</h1>
+<p>The government has approved a new railway between the capital and the coast, which is to cut
+the journey from three hours to under two when it opens.</p>
+<p>Building starts next year and is expected to take eight years, at a cost the transport
+ministry puts at forty billion.</p></article></body></html>"""
+_WIKIPEDIA = {
+    "title": "Ada Lovelace",
+    "intro": "Ada Lovelace was an English mathematician and writer, chiefly known for her work on "
+             "Charles Babbage's proposed mechanical general-purpose computer, the analytical "
+             "engine. She is often considered the first computer programmer.",
+    "rest": " She was the only legitimate child of the poet Lord Byron. Her notes on the engine "
+            "include what is recognised as the first algorithm intended for a machine.",
+}
+
+
+async def fake_fetch(url: str, params: dict | None = None) -> bytes:
+    """Stands in for the internet: the same answers every time, and none for the unknown."""
+    import json
+
+    params = params or {}
+    if "geocoding-api.open-meteo.com" in url:
+        known = params["name"].lower() == "paris"
+        place = {"name": "Paris", "country": "France", "latitude": 48.85, "longitude": 2.35}
+        return json.dumps({"results": [place]} if known else {}).encode()
+    if "api.open-meteo.com" in url:
+        return json.dumps(_FORECAST).encode()
+    if "wikipedia.org" in url:
+        if "titles" in params:
+            text = _WIKIPEDIA["intro"] + _WIKIPEDIA["rest"]
+            pages = {"974": {"title": params["titles"], "extract": text}}
+        elif "lovelace" in params["gsrsearch"].lower():
+            # Out of order, as the real answer is: `index` is the ranking.
+            crater = "Lovelace is a lunar impact crater near the Moon's north pole."
+            pages = {"12": {"title": "Lovelace (crater)", "index": 2, "extract": crater},
+                     "974": {"title": _WIKIPEDIA["title"], "index": 1,
+                             "extract": _WIKIPEDIA["intro"]}}
+        else:
+            return json.dumps({"batchcomplete": ""}).encode()
+        return json.dumps({"query": {"pages": pages}}).encode()
+    pages = {FAKE_FEEDS["Daily Planet"]: _RSS, FAKE_FEEDS["The Bugle"]: _ATOM,
+             "https://planet.example/rate": _ARTICLE,
+             "https://bugle.example/train": _TRAIN}
+    if url not in pages:
+        raise ConnectionError(f"no answer from {url}")
+    return pages[url].encode()
+
+
+def fake_info(log: list) -> list:
+    """The information tools over the pretend internet, each call recorded in `log`."""
+    from dataclasses import replace
+
+    from .config import WeatherConfig
+    from .tools.info import Info
+
+    def recorded(tool):
+        async def handler(**arguments) -> str:
+            log.append(("info", tool.name, arguments))
+            return await tool.handler(**arguments)
+
+        return replace(tool, handler=handler)
+
+    info = Info(WeatherConfig(59.33, 18.07), FAKE_FEEDS, fetch=fake_fetch)
+    return [recorded(tool) for tool in info.tools()]

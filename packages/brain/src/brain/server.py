@@ -76,7 +76,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         home = await connect_home(cfg)
     for note in home.notes:
         log.warning(note)
-    if not home.tools:
+    if not home.description:  # no lights and no speakers
         raise SystemExit("No devices available. Pair Hue or use --dry-run.")
     log.info("loading speech models...")
     try:

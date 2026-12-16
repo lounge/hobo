@@ -30,7 +30,7 @@ def _chat(args: argparse.Namespace, run) -> int:
     try:
         for note in home.notes:
             print(f"! {note}", file=sys.stderr)
-        if not home.tools:
+        if not home.description:  # no lights and no speakers
             print("No devices available. Use --dry-run to try without them.", file=sys.stderr)
             return 1
         if args.verbose:

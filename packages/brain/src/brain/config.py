@@ -60,6 +60,17 @@ class ConversationConfig:
 
 
 @dataclass
+class WeatherConfig:
+    # Where home is, for the forecast. Either file will do; secrets.toml keeps it out of git.
+    latitude: float | None = None
+    longitude: float | None = None
+
+    @property
+    def configured(self) -> bool:
+        return self.latitude is not None and self.longitude is not None
+
+
+@dataclass
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8765
@@ -75,8 +86,11 @@ class Config:
     vad: VADConfig = field(default_factory=VADConfig)
     conversation: ConversationConfig = field(default_factory=ConversationConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    weather: WeatherConfig = field(default_factory=WeatherConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
+    # Name of a news source -> address of its RSS or Atom feed.
+    news: dict[str, str] = field(default_factory=dict)
 
 
 def _read(path: Path) -> dict:
@@ -100,7 +114,9 @@ def load_config() -> Config:
         vad=section(VADConfig, "vad"),
         conversation=section(ConversationConfig, "conversation"),
         server=section(ServerConfig, "server"),
+        weather=section(WeatherConfig, "weather"),
         music=dict(settings.get("music", {})),
+        news=dict(settings.get("news", {})),
     )
 
 

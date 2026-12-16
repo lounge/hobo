@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from .config import Config, config_dir
 from .tools.base import Tool
 from .tools.hue import AiohueClient, find_bridge
+from .tools.info import Info
 from .tools.lights import Combined, Lights
 from .tools.plejd import PlejdClient, load_site
 from .tools.sonos import Sonos
@@ -85,15 +86,20 @@ async def connect_home(cfg: Config) -> Home:
         home.tools = lights.tools() + home.tools
         parts.insert(0, lights.describe())
     home.description = "\n".join(parts)
+    # Last, after the tools that act on the home: those are what is asked for most.
+    if not cfg.weather.configured:
+        home.notes.append("Weather: set latitude and longitude under [weather] in the config.")
+    home.tools += Info(cfg.weather, cfg.news).tools()
     return home
 
 
 def fake_home() -> tuple[Home, list]:
     """A pretend home that records actions instead of performing them."""
-    from .fakes import FAVORITES, FakeHue, FakeSpotify, fake_sonos
+    from .fakes import FAVORITES, FakeHue, FakeSpotify, fake_info, fake_sonos
 
     hue = FakeHue()
     lights = Lights(hue)
     sonos = fake_sonos(hue.log, FAVORITES, spotify=FakeSpotify())
     description = f"{lights.describe()}\n{sonos.describe()}"
-    return Home(tools=lights.tools() + sonos.tools(), description=description), hue.log
+    tools = lights.tools() + sonos.tools() + fake_info(hue.log)
+    return Home(tools=tools, description=description), hue.log
