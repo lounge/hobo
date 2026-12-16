@@ -35,16 +35,20 @@ class FakeManager:
     def __init__(self, lights: list) -> None:
         self.connected, self.mesh, self._lights, self.polling = True, self, lights, False
 
-    async def poll(self):  # the mesh reports every light's state
+    async def _request(self):
         assert not self.polling, "two requests to the mesh at once"
         self.polling = True
         await asyncio.sleep(0)
         self.polling = False
+
+    async def poll(self):  # the mesh reports every light's state
+        await self._request()
         for light in self._lights:
             for listener in list(light._listeners):
                 listener(light._state)
 
     async def ping(self, retry=True):
+        await self._request()
         return self.connected
 
 
@@ -80,6 +84,43 @@ async def test_a_light_that_does_not_confirm_is_reported(monkeypatch):
     with pytest.raises(ToolError, match="Taklampa did NOT confirm") as e:
         await Lights(_plejd(deaf=True)).set_lights("taklampa", on=False)
     assert e.value.final
+
+
+@pytest.fixture
+def quick_confirm(monkeypatch):
+    monkeypatch.setattr("brain.tools.plejd.CONFIRM_SECONDS", 0.05)
+    monkeypatch.setattr("brain.tools.plejd.REPORT_WAIT_SECONDS", 0.01)
+
+
+async def test_one_request_to_the_mesh_at_a_time(quick_confirm):
+    # Two changes the LLM asked for at once, and the keep-alive's check on the connection:
+    # overlapping requests can leave one waiting for ever on a real mesh.
+    plejd = _plejd(deaf=True)
+    plejd._lights[1].deaf = True  # both keep the mesh busy asking until they give up
+    lights = Lights(plejd)
+    results = await asyncio.gather(lights.set_lights("taklampa", on=False),
+                                   lights.set_lights("spotlights", on=False),
+                                   plejd._link(), return_exceptions=True)
+    assert [type(r) for r in results] == [ToolError, ToolError, bool]
+
+
+async def test_a_light_that_has_never_reported_is_not_taken_to_be_off(quick_confirm):
+    plejd = _plejd(deaf=True)
+    plejd._lights[0]._state = {}  # Taklampa has not said how it is since the brain started
+    with pytest.raises(ToolError, match="Taklampa did NOT confirm"):
+        await Lights(plejd).set_lights("taklampa", on=False)
+
+
+async def test_off_with_a_brightness_is_confirmed_by_the_light_going_off(quick_confirm):
+    plejd = _plejd()
+    assert await Lights(plejd).set_lights("taklampa", on=False, brightness=50)
+    assert plejd.log == [("off", "Taklampa")]
+
+
+async def test_off_written_as_text_switches_the_lights_off():
+    plejd = _plejd()
+    await Lights(plejd).set_lights("kitchen", on="false")
+    assert plejd.log == [("off", "Taklampa"), ("off", "Spotlights")]
 
 
 async def test_nothing_is_sent_when_the_mesh_is_out_of_reach():
@@ -172,6 +213,15 @@ async def test_a_colour_goes_to_the_lights_that_have_colour():
     lights, hue, plejd = _both()
     await lights.set_lights("kitchen", color="red")
     assert len(hue.log) == 1 and plejd.log == []
+
+
+async def test_a_brightness_with_a_colour_still_reaches_the_lights_without_colour():
+    # "OK: Kitchen brightness=20 color=red" must be true of the brightness everywhere.
+    lights, hue, plejd = _both()
+    await lights.set_lights("kitchen", brightness=20, color="red")
+    assert hue.log == [("set_state", "Kitchen",
+                        {"brightness": 20.0, "color_xy": (0.675, 0.322), "on": True})]
+    assert plejd.log == [("on", "Taklampa", 51), ("on", "Spotlights", 51)]
 
 
 async def test_a_failure_in_one_system_is_not_hidden_by_the_other(monkeypatch):

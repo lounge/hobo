@@ -49,15 +49,30 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9åäö]+", " ", s).strip()
 
 
+def significant(s: str) -> str:
+    """The words of a name that tell it apart: no 'the', 'lights' or 'room'."""
+    return _norm(s)
+
+
 def _squash(s: str) -> str:
     return re.sub(r"[^a-z0-9åäö]", "", s.lower())
 
 
-def match_name[T](query: str, items: Iterable[T], name: Callable[[T], str]) -> T | None:
+_NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+                 "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
+
+
+def _numbers(s: str) -> list[str]:
+    return sorted(_NUMBER_WORDS.get(w, w) for w in s.split() if w.isdigit() or w in _NUMBER_WORDS)
+
+
+def match_name[T](
+    query: str, items: Iterable[T], name: Callable[[T], str], fuzzy: bool = True
+) -> T | None:
     """Find the item whose name best matches what was said.
 
     Speech recognition and the LLM both vary wording ("the living room lights",
-    "livingroom"), so compare on a normalized form and allow a close match.
+    "livingroom"), so compare on a normalized form and, if `fuzzy`, allow a close match.
     """
     items = list(items)
     # The name as written, spaces and punctuation aside: "tvroom", "bed room".
@@ -78,5 +93,10 @@ def match_name[T](query: str, items: Iterable[T], name: Callable[[T], str]) -> T
     subset = [v for k, v in by_norm.items() if words and words <= set(k.split())]
     if len(subset) == 1:
         return subset[0]
-    close = difflib.get_close_matches(q, by_norm.keys(), n=1, cutoff=0.75)
+    if not fuzzy:
+        return None
+    close = difflib.get_close_matches(q, by_norm.keys(), n=max(1, len(by_norm)), cutoff=0.75)
+    # A number tells names apart: "bedroom 2" is close to "bedroom" in spelling, but it is
+    # another room, and one that may only be missing from this system.
+    close = [c for c in close if _numbers(c) == _numbers(q)]
     return by_norm[close[0]] if close else None

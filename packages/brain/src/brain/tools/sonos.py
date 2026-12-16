@@ -7,11 +7,13 @@ SoCo is blocking, so every call runs in a worker thread. Transport commands
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import random
 import re
 import threading
 import time
+from collections.abc import Callable
 
 import requests
 
@@ -35,6 +37,8 @@ START_ATTEMPTS = 3  # tracks tried before giving up on starting
 QUEUE_BATCH = 8  # tracks added per request while topping up the queue
 LOAD_WAIT_SECONDS = 2.5  # how long to wait for a playlist to queue before answering
 LOAD_TIMEOUT_SECONDS = 120  # how long a very long playlist may take to queue
+QUEUE_WAIT_SECONDS = 3.0  # how long new music waits for an earlier change to the queue
+TOP_UP_PAUSE_SECONDS = 0.5  # between batches, to leave the speaker room for other commands
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -115,7 +119,10 @@ class Sonos:
             lambda speaker, ids: _add_spotify_tracks(speaker, ids, self.spotify.service_type)
         )
         self._background = background  # False in tests: top up the queue before returning
-        self._generation: dict[str, int] = {}  # speaker -> counter of what was started
+        # Every command gets a ticket, so work left running knows when it has been overtaken.
+        self._tickets = itertools.count(1)
+        self._asked: dict[str, int] = {}  # speaker -> ticket of the latest command there
+        self._generation: dict[str, int] = {}  # speaker -> ticket of the music it queues for
         self._locks: dict[str, threading.Lock] = {}  # speaker -> one queue change at a time
         # Spoken name -> streaming-service link (e.g. a Spotify playlist), from config.
         self.links = links or {}
@@ -178,6 +185,9 @@ class Sonos:
             speaker = self._speaker(room)
             coordinator = speaker.group.coordinator
             where = _where(speaker.group)
+            # Music still being loaded there must not start over this command later. It
+            # may keep filling the queue: "pause" is not "forget what was put on".
+            self._asked[coordinator.uid] = next(self._tickets)
             if action == "pause":
                 self._pause(coordinator)
                 return f"OK: music paused in {where}"
@@ -272,36 +282,90 @@ class Sonos:
             if isinstance(found, str):
                 return self._play_link(speaker, found, where)
             ref = found.reference
-            with self._take_over(speaker):
-                if type(ref).__name__ == "DidlAudioBroadcast":
+            lock, ticket = self._take_over(speaker)
+            if type(ref).__name__ == "DidlAudioBroadcast":
+                # A station does not play from the queue, so it need not wait out a long
+                # playlist still being queued there.
+                held = lock.acquire(timeout=QUEUE_WAIT_SECONDS)
+                try:
+                    self._check_current(speaker, ticket, found.title, where)
                     self._play_station(speaker, ref.get_uri(), found)
                     self._confirm_playing(speaker, where)
-                else:  # album or playlist: replaces the queue, as in _play_item
-                    earlier = speaker.queue_size
-                    speaker.avTransport.AddURIToQueue([
-                        ("InstanceID", 0),
-                        ("EnqueuedURI", ref.get_uri()),
-                        ("EnqueuedURIMetaData", found.resource_meta_data),
-                        ("DesiredFirstTrackNumberEnqueued", 0),
-                        ("EnqueueAsNext", 0),
-                    ])
-                    speaker.play_from_queue(earlier)
-                    self._confirm_playing(speaker, where)
-                    _drop_from_queue(speaker, 1, earlier)
-            return f"OK: playing {found.title} in {where}"
+                finally:
+                    if held:
+                        lock.release()
+                return f"OK: playing {found.title} in {where}"
+
+            def start() -> tuple[str, None]:  # album or playlist: as in _play_item
+                earlier = speaker.queue_size
+                speaker.avTransport.AddURIToQueue([
+                    ("InstanceID", 0),
+                    ("EnqueuedURI", ref.get_uri()),
+                    ("EnqueuedURIMetaData", found.resource_meta_data),
+                    ("DesiredFirstTrackNumberEnqueued", 0),
+                    ("EnqueueAsNext", 0),
+                ])
+                speaker.play_from_queue(earlier)
+                self._confirm_playing(speaker, where)
+                _drop_from_queue(speaker, 1, earlier)
+                return f"OK: playing {found.title} in {where}", None
+
+            return self._with_queue(speaker, lock, ticket, start, found.title, where)
 
         return await self._call(run)
 
-    def _take_over(self, speaker) -> threading.Lock:
+    def _take_over(self, speaker) -> tuple[threading.Lock, int]:
         """Claim the speaker's queue for new music; hold the returned lock while changing it.
 
         An earlier request may still be filling the queue in the background. It
         gives up at its next step, and the lock waits out a batch already on
-        its way to the speaker, which would otherwise land in the new queue.
+        its way to the speaker, which would otherwise land in the new queue. The
+        ticket returned tells whether this request is still the latest there.
         """
-        self._generation[speaker.uid] = self._generation.get(speaker.uid, 0) + 1
+        ticket = next(self._tickets)
+        self._generation[speaker.uid] = self._asked[speaker.uid] = ticket
         self._queued.pop(speaker.uid, None)  # the queue is no longer what a link left there
-        return self._locks.setdefault(speaker.uid, threading.Lock())
+        return self._locks.setdefault(speaker.uid, threading.Lock()), ticket
+
+    def _check_current(self, speaker, ticket: int, what: str, where: str) -> None:
+        if self._asked.get(speaker.uid) != ticket:
+            raise ToolError(f"{what} was not started in {where}: something else was asked "
+                            "for there since.", final=True)
+
+    def _with_queue(self, speaker, lock: threading.Lock, ticket: int,
+                    job: Callable[[], tuple[str, Callable[[], None] | None]],
+                    what: str, where: str) -> str:
+        """Run `job` holding the speaker's queue lock, unless something newer was asked for.
+
+        `job` returns the answer and what to do once the lock is free again. A long
+        playlist being queued holds the lock for minutes; rather than keep the user
+        waiting, the job then runs by itself as soon as the speaker is free.
+        """
+        def run() -> str:
+            try:
+                self._check_current(speaker, ticket, what, where)
+                answer, after = job()
+            finally:
+                lock.release()
+            if after:
+                after()
+            return answer
+
+        if lock.acquire(timeout=QUEUE_WAIT_SECONDS):
+            return run()
+
+        def later() -> None:
+            lock.acquire()
+            try:
+                run()
+            except ToolError as e:
+                log.info("%s", e)
+            except Exception:
+                log.exception("could not start %s in %s", what, where)
+
+        threading.Thread(target=later, daemon=True).start()
+        return (f"OK: {what} starts in {where} as soon as the speaker has finished queueing "
+                "the music asked for before, which can take up to two minutes.")
 
     def _find(self, name: str, kind: str | None):
         """What `name` refers to: the user's own music first, then all of Spotify.
@@ -356,10 +420,10 @@ class Sonos:
         if not ids:
             raise ToolError(f"{item.title} has nothing that can be played.", final=True)
         looked_up = time.monotonic()
-        lock = self._take_over(speaker)
-        generation = self._generation[speaker.uid]
-        refused: list[str] = []
-        with lock:
+        lock, ticket = self._take_over(speaker)
+
+        def start() -> tuple[str, Callable[[], None]]:  # holding the lock
+            refused: list[str] = []
             earlier = speaker.queue_size
             for first in ids[:START_ATTEMPTS]:
                 # The track is queued after what is there and jumped to, and the
@@ -387,28 +451,34 @@ class Sonos:
                 speaker.play_mode = "NORMAL"
             except Exception:  # noqa: BLE001 - cosmetic; some sources refuse a play mode
                 log.debug("could not reset play mode")
-        log.info("%s: playing in %s after %.1fs (lookup %.1fs, %d refused)", item.title, where,
-                 time.monotonic() - began, looked_up - began, len(refused))
-        rest = [t for t in ids if t != first and t not in refused]
+            log.info("%s: playing in %s after %.1fs (lookup %.1fs, %d refused)", item.title,
+                     where, time.monotonic() - began, looked_up - began, len(refused))
+            rest = [t for t in ids if t != first and t not in refused]
+            return (f"OK: playing {item.label} in {where}",
+                    lambda: self._top_up(speaker, lock, ticket, rest, item.title))
 
+        return self._with_queue(speaker, lock, ticket, start, item.label, where)
+
+    def _top_up(self, speaker, lock: threading.Lock, ticket: int, rest: list[str],
+                title: str) -> None:
+        """Queue the rest of the tracks, in batches, until other music is put on there."""
         def top_up() -> None:
             try:
                 for i in range(0, len(rest), QUEUE_BATCH):
                     with lock:
-                        if self._generation.get(speaker.uid) != generation:
+                        if self._generation.get(speaker.uid) != ticket:
                             return  # something else has been started since
                         self._add_tracks(speaker, rest[i:i + QUEUE_BATCH])
                     if self._background:
-                        time.sleep(0.5)  # leave the speaker room for other commands
+                        time.sleep(TOP_UP_PAUSE_SECONDS)
             except Exception:
-                log.exception("could not queue the rest of %s", item.title)
+                log.exception("could not queue the rest of %s", title)
 
         # Only now that music is playing: filling the queue keeps the speaker busy.
         if self._background:
             threading.Thread(target=top_up, daemon=True).start()
         else:
             top_up()
-        return f"OK: playing {item.label} in {where}"
 
     def _started(self, speaker) -> bool:
         """True once the speaker is really playing; False if it gave up or stalled."""
@@ -440,17 +510,24 @@ class Sonos:
         # Sonos keeps the queue, so asking for the same music again needs no reload.
         size = speaker.queue_size
         still_queued = bool(size) and self._queued.get(speaker.uid) == (link, size)
-        lock = self._take_over(speaker)
+        lock, ticket = self._take_over(speaker)
         if still_queued:
             self._queued[speaker.uid] = (link, size)
-            start()
-            self._confirm_playing(speaker, where)
-            return f"OK: playing {name} in {where}"
+
+            def again() -> tuple[str, None]:
+                start()
+                self._confirm_playing(speaker, where)
+                return f"OK: playing {name} in {where}", None
+
+            return self._with_queue(speaker, lock, ticket, again, name, where)
 
         def load() -> None:
             began = time.monotonic()
             try:
                 with lock:
+                    if self._generation.get(speaker.uid) != ticket:
+                        raise ToolError(f"{name} was not loaded in {where}: other music was "
+                                        "asked for there first.", final=True)
                     speaker.clear_queue()
                     try:
                         self._add_link(speaker, link)
@@ -461,12 +538,19 @@ class Sonos:
                             if time.monotonic() > deadline:
                                 raise
                             time.sleep(1)
-                self._queued[speaker.uid] = (link, speaker.queue_size)
-                start()
+                    if self._generation.get(speaker.uid) == ticket:
+                        self._queued[speaker.uid] = (link, speaker.queue_size)
+                    # Minutes may have passed: a "stop" or other music since then wins.
+                    # Started under the lock, so other music cannot slip in between.
+                    self._check_current(speaker, ticket, name, where)
+                    start()
                 took = time.monotonic() - began
                 self._load_seconds[speaker.uid] = took
                 log.info("%s: %d tracks queued in %s and started after %.0fs",
                          name, speaker.queue_size, where, took)
+            except ToolError as e:
+                log.info("%s", e)
+                raise
             except Exception:
                 log.exception("loading %s failed", name)
                 raise

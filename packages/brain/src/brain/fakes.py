@@ -27,31 +27,38 @@ SCENES = {"Living Room": ["Relax", "Movie", "Bright"], "Bedroom": ["Nightlight",
 
 
 class FakeHue:
-    def __init__(self) -> None:
+    """A Hue bridge with the rooms, lights and scenes above, or others for a test."""
+
+    def __init__(self, rooms: dict[str, list[str]] | None = None,
+                 scenes: dict[str, list[str]] | None = None) -> None:
+        self.rooms, self._scenes = rooms or ROOMS, scenes or SCENES
         self.log: list[tuple] = []
+        self.changed: list[Target] = []  # in full, as the log has only names
 
     def targets(self) -> list[Target]:
         out = [Target("all", "home", "g-home")]
-        for room, lights in ROOMS.items():
+        for room, lights in self.rooms.items():
             out.append(Target(room, "room", f"g-{room}"))
-            out += [Target(name, "light", f"l-{name}", room) for name in lights]
+            out += [Target(name, "light", f"l-{room}-{name}", room) for name in lights]
         out.append(Target("Downstairs", "zone", "g-Downstairs"))
         return out
 
     def scenes(self) -> list[Scene]:
-        return [Scene(n, room, f"s-{room}-{n}") for room, names in SCENES.items() for n in names]
+        return [Scene(n, room, f"s-{room}-{n}") for room, names in self._scenes.items()
+                for n in names]
 
     def states(self, target: Target) -> list[LightState]:
         if target.kind == "light":
             names = [target.name]
         elif target.kind == "room":
-            names = ROOMS[target.name]
+            names = self.rooms[target.name]
         else:  # the home, and the one zone, which here is every room
-            names = [name for lights in ROOMS.values() for name in lights]
+            names = [name for lights in self.rooms.values() for name in lights]
         return [LightState(n, True, 60) for n in names]
 
     async def set_state(self, target: Target, **state) -> None:
         self.log.append(("set_state", target.name, state))
+        self.changed.append(target)
 
     async def recall_scene(self, scene: Scene) -> None:
         self.log.append(("recall_scene", scene.group, scene.name))
@@ -75,7 +82,8 @@ class FakeSpeaker:
         self.is_visible = True
         self.favorites: list = []  # what the Sonos app would list
         self.music_library = SimpleNamespace(get_sonos_favorites=lambda: self.favorites)
-        self.avTransport = SimpleNamespace(RemoveTrackRangeFromQueue=self._drop)
+        self.avTransport = SimpleNamespace(RemoveTrackRangeFromQueue=self._drop,
+                                           AddURIToQueue=self._add_uri)
         self.group = SimpleNamespace(coordinator=self, members=[self])
 
     @property
@@ -107,6 +115,10 @@ class FakeSpeaker:
         first, count = dict(args)["StartingIndex"], dict(args)["NumberOfTracks"]
         self.log.append(("drop", self.player_name, first, count))
         self.queue_size -= count
+
+    def _add_uri(self, args: list) -> None:  # a saved album or playlist: ten tracks here
+        self.log.append(("add_uri", self.player_name, dict(args)["EnqueuedURI"]))
+        self.queue_size += 10
 
     def play_from_queue(self, index: int) -> None:
         self.log.append(("play_from_queue", self.player_name))
@@ -148,10 +160,14 @@ class DidlAudioBroadcast:
     """Named like SoCo's radio-station class, which is what the Sonos tool checks."""
 
 
-def fake_favorite(title: str, uri: str = ""):
-    ref = DidlAudioBroadcast()
+class DidlPlaylistContainer:
+    """Named like SoCo's class for a saved playlist: played from the queue."""
+
+
+def fake_favorite(title: str, uri: str = "", station: bool = True):
+    ref = DidlAudioBroadcast() if station else DidlPlaylistContainer()
     ref.resources = ["stream"]
-    ref.get_uri = lambda: uri or f"x-radio:{title}"
+    ref.get_uri = lambda: uri or f"x-{'radio' if station else 'playlist'}:{title}"
     return SimpleNamespace(title=title, reference=ref, resource_meta_data="")
 
 
@@ -172,7 +188,8 @@ def fake_sonos(log: list, favorites: Sequence[str] = (), **kwargs) -> Sonos:
         speaker.queue_size += len(ids)
 
     kwargs.setdefault("add_tracks", add_tracks)
-    return Sonos(speakers, saved, background=False, **kwargs)
+    kwargs.setdefault("background", False)
+    return Sonos(speakers, saved, **kwargs)
 
 
 FAVORITES = ["Radio Swiss Jazz", "Morning Coffee", "Discover Weekly"]

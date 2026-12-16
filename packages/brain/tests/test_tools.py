@@ -1,3 +1,6 @@
+import asyncio
+import threading
+
 import pytest
 from brain.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
 from brain.tools.base import ToolError, match_name, utterance
@@ -33,6 +36,84 @@ def test_match_name_ignores_how_the_words_are_spaced(said, meant):
 
 def test_match_name_rejects_unrelated():
     assert match_name("garage", ["Kitchen", "Living Room"], str) is None
+
+
+def test_a_number_is_not_a_spelling_mistake():
+    # Close in spelling, but another room: one that may only be missing from this system.
+    assert match_name("bedroom 2", ["Bedroom", "Kitchen", "TV Room"], str) is None
+    assert match_name("bedroom 2", ["Bedroom 1", "Bedroom 3"], str) is None
+    assert match_name("bedside one", ["Bedside 1", "Bedside 2"], str) == "Bedside 1"
+
+
+def _home(rooms: dict[str, list[str]]) -> Lights:
+    return Lights(FakeHue(rooms=rooms))
+
+
+async def test_a_room_inside_a_longer_name_is_not_that_room():
+    hue = _home({"Hall": ["Ceiling", "Mirror"], "Hallway": ["Ceiling", "Spot"]})
+    await hue.set_lights("hallway ceiling", on=False)
+    assert [(t.room, t.name) for t in hue.client.changed] == [("Hallway", "Ceiling")]
+
+
+async def test_a_light_named_with_a_long_room_name_is_that_light_not_the_room():
+    hue = _home({"Bedroom": ["Ceiling", "Bedside"], "Guest Bedroom": ["Ceiling", "Reading Lamp"],
+                 "Upstairs Hallway": ["Spot", "Ceiling"]})
+    await hue.set_lights("guest bedroom ceiling", on=False)
+    await hue.set_lights("upstairs hallway spot", on=False)
+    assert [(t.kind, t.room, t.name) for t in hue.client.changed] == [
+        ("light", "Guest Bedroom", "Ceiling"), ("light", "Upstairs Hallway", "Spot")]
+
+
+async def test_a_light_the_room_does_not_have_is_asked_about_not_the_whole_room():
+    hue = _home({"Guest Bedroom": ["Ceiling", "Reading Lamp"]})
+    with pytest.raises(ToolError, match="no light called 'spot' in Guest Bedroom. Its lights: "
+                                        "Ceiling, Reading Lamp"):
+        await hue.set_lights("guest bedroom spot", on=False)
+    assert hue.client.log == []
+    # A stray letter is not a light's name: this is still the whole room.
+    await hue.set_lights("the guest bedroom's lights", on=False)
+    assert hue.client.log == [("set_state", "Guest Bedroom", {"on": False})]
+
+
+async def test_a_scene_in_several_rooms_asks_which_room(hue):
+    with pytest.raises(ToolError, match="'Relax' in each of Bedroom, Living Room. Which room") as e:
+        await hue.activate_scene("relax")
+    assert e.value.final and hue.client.log == []
+    await hue.activate_scene("nightlight")  # only the bedroom has it
+    assert hue.client.log == [("recall_scene", "Bedroom", "Nightlight")]
+
+
+async def test_a_failed_undo_is_tried_again_next_time(hue):
+    await hue.set_lights("kitchen", on=False)
+    await hue.set_lights("bedroom", on=False)
+    working = hue.client.restore
+
+    async def out_of_order(snapshot):
+        raise ToolError("the bridge did not answer", final=True)
+
+    hue.client.restore = out_of_order
+    with pytest.raises(ToolError):
+        await hue.undo_lights()
+    hue.client.restore = working
+    assert "Bedroom restored" in await hue.undo_lights()
+    assert "Kitchen restored" in await hue.undo_lights()
+
+
+@pytest.mark.parametrize(("on", "meant"), [("false", False), ("False", False), ("off", False),
+                                           ("true", True), (1, True), (0, False)])
+async def test_on_written_as_text_means_what_it_says(hue, on, meant):
+    await hue.set_lights("kitchen", on=on)
+    assert hue.client.log == [("set_state", "Kitchen", {"on": meant})]
+
+
+async def test_on_that_is_neither_true_nor_false_is_refused(hue):
+    with pytest.raises(ToolError, match="'on' must be true or false"):
+        await hue.set_lights("kitchen", on="dim")
+    assert hue.client.log == []
+
+
+async def test_get_lights_with_no_target_given_as_null_means_all(hue):
+    assert await hue.get_lights(None) == await hue.get_lights("all")
 
 
 async def test_brightness_turns_group_on(hue):
@@ -389,6 +470,8 @@ def test_favorites_that_are_only_folders_are_left_out():
 async def test_unknown_room_and_action(sonos):
     with pytest.raises(ToolError, match="Sonos rooms"):
         await sonos.sonos_control("pause", room="garage")
+    with pytest.raises(ToolError, match="No Sonos room called 'bedroom 2'"):
+        await sonos.sonos_control("pause", room="bedroom 2")
     with pytest.raises(ToolError, match="Unknown action"):
         await sonos.sonos_control("explode")
 
@@ -406,3 +489,104 @@ async def test_any_new_music_stops_an_earlier_queue_fill():
     filling = s._generation[bedroom.uid]  # what a background fill compares against
     await s.sonos_play_music("Radio Swiss Jazz", kind="station", room="bedroom")
     assert s._generation[bedroom.uid] != filling
+
+
+async def test_new_music_stops_a_queue_fill_running_in_the_background(monkeypatch):
+    monkeypatch.setattr("brain.tools.sonos.QUEUE_BATCH", 1)
+    monkeypatch.setattr("brain.tools.sonos.TOP_UP_PAUSE_SECONDS", 0.2)
+    log: list = []
+    s = fake_sonos(log, ["Radio Swiss Jazz"], spotify=FakeSpotify(), background=True)
+    await s.sonos_play_music("musik", room="bedroom")  # one track, four more one by one
+    await s.sonos_play_music("radio swiss jazz", room="bedroom")
+    await asyncio.sleep(0.6)  # time enough for the whole fill, had it gone on
+    station = log.index(("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz"))
+    assert all(e[0] != "queue" for e in log[station:])
+    assert len([e for e in log if e[0] == "queue"]) < 5
+
+
+async def test_a_saved_album_or_playlist_is_queued_after_the_old_queue_and_jumped_to():
+    log: list = []
+    s = Sonos(fake_speakers(log), [fake_favorite("Sunday Mix", station=False)])
+    assert await s.sonos_play_music("sunday mix", room="kitchen") == (
+        "OK: playing Sunday Mix in Kitchen")
+    assert log == [("add_uri", "Kitchen", "x-playlist:Sunday Mix"),
+                   ("play_from_queue", "Kitchen"), ("drop", "Kitchen", 1, 3)]
+    assert s.speakers[1].position == 3  # the first of the new tracks
+
+
+def _loading_sonos(**kwargs):
+    """A speaker that queues a long playlist (not on Spotify) until the gate is opened."""
+    log: list = []
+    gate = threading.Event()
+
+    def add_link(speaker, link):
+        gate.wait(5)
+        speaker.queue_size = 40
+        log.append(("add_link", speaker.player_name))
+
+    s = fake_sonos(log, ["Radio Swiss Jazz"], add_link=add_link,
+                   links={"big list": "https://music.example/playlist/big"}, **kwargs)
+    return s, log, gate
+
+
+async def _until(log: list, entry: tuple) -> None:
+    async with asyncio.timeout(2):
+        while entry not in log:
+            await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)  # and what the loader does right after it
+
+
+@pytest.fixture
+def quick_loads(monkeypatch):
+    monkeypatch.setattr("brain.tools.sonos.LOAD_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr("brain.tools.sonos.QUEUE_WAIT_SECONDS", 0.05)
+
+
+async def test_stop_while_a_long_playlist_loads_means_it_does_not_start(quick_loads):
+    s, log, gate = _loading_sonos()
+    assert "is loading in Bedroom" in await s.sonos_play_music("big list", room="bedroom")
+    await s.sonos_control("pause", room="bedroom")
+    gate.set()
+    await _until(log, ("add_link", "Bedroom"))
+    assert ("play_from_queue", "Bedroom") not in log
+    assert s.speakers[0].state == "PAUSED_PLAYBACK"
+    # It is queued all the same, so asked for again it starts without loading again.
+    del log[:]
+    assert await s.sonos_play_music("big list", room="bedroom") == "OK: playing big list in Bedroom"
+    assert log == [("play_from_queue", "Bedroom")]
+
+
+async def test_a_station_asked_for_while_a_playlist_loads_starts_at_once_and_stays(quick_loads):
+    s, log, gate = _loading_sonos()
+    await s.sonos_play_music("big list", room="bedroom")
+    async with asyncio.timeout(1):  # not after the playlist has loaded
+        assert await s.sonos_play_music("radio swiss jazz", room="bedroom") == (
+            "OK: playing Radio Swiss Jazz in Bedroom")
+    gate.set()
+    await _until(log, ("add_link", "Bedroom"))
+    assert ("play_from_queue", "Bedroom") not in log
+    assert log[-2:] == [("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz"), ("add_link", "Bedroom")]
+
+
+async def test_music_asked_for_while_a_playlist_loads_starts_when_it_can_instead(quick_loads):
+    s, log, gate = _loading_sonos(spotify=FakeSpotify())
+    await s.sonos_play_music("big list", room="bedroom")
+    async with asyncio.timeout(1):  # an answer now, not after the playlist has loaded
+        assert "the playlist Jobb starts in Bedroom as soon as" in await s.sonos_play_music(
+            "jobb", room="bedroom")
+    gate.set()
+    await _until(log, ("queue", "Bedroom", "spotify:playlist:Jobb#2", 4))
+    assert log[log.index(("add_link", "Bedroom")) + 1:] == [
+        ("queue", "Bedroom", "spotify:playlist:Jobb#1", 1), ("play_from_queue", "Bedroom"),
+        ("drop", "Bedroom", 1, 40), ("queue", "Bedroom", "spotify:playlist:Jobb#2", 4)]
+
+
+async def test_music_waiting_for_a_load_does_not_start_after_a_stop(quick_loads):
+    s, log, gate = _loading_sonos(spotify=FakeSpotify())
+    await s.sonos_play_music("big list", room="bedroom")
+    await s.sonos_play_music("jobb", room="bedroom")
+    await s.sonos_control("pause", room="bedroom")
+    gate.set()
+    await _until(log, ("add_link", "Bedroom"))
+    await asyncio.sleep(0.1)
+    assert ("play_from_queue", "Bedroom") not in log

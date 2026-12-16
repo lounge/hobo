@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .base import Tool, ToolError, match_name
+from .base import Tool, ToolError, match_name, significant
 
 # CIE xy coordinates for colour names the LLM may pass.
 COLORS: dict[str, tuple[float, float]] = {
@@ -23,6 +24,9 @@ COLORS: dict[str, tuple[float, float]] = {
 }
 # Colour temperatures in mirek (lower is cooler).
 WHITES: dict[str, int] = {"warm": 400, "neutral": 285, "cool": 200, "daylight": 160}
+COLOUR_KEYS = {"color_xy", "color_temp"}  # what a light without colour cannot do
+ALL = ("all", "everything", "all lights", "home", "house")
+TRUE, FALSE = ("true", "on", "yes", "1"), ("false", "off", "no", "0")
 
 
 UNDO_DEPTH = 10
@@ -69,6 +73,16 @@ class LightClient(Protocol):
     async def restore(self, snapshot: list) -> None: ...
 
 
+def _boolean(value) -> bool | None:
+    """`on` as a real boolean. A model sometimes writes "false", which is true to Python."""
+    if value is None or isinstance(value, bool):
+        return value
+    said = str(value).strip().lower()
+    if said in TRUE or said in FALSE:
+        return said in TRUE
+    raise ToolError(f"'on' must be true or false, not {value!r}.")
+
+
 def _key(target: Target) -> tuple[str, str, str]:
     if target.kind == "home":
         return "home", "", ""
@@ -99,8 +113,9 @@ class Combined:
         return [s for c, t in self._parts(target) for s in c.states(t)]
 
     async def set_state(self, target: Target, **state) -> None:
+        parts = self._parts(target)
         results = await asyncio.gather(
-            *(c.set_state(t, **state) for c, t in self._parts(target)), return_exceptions=True
+            *(c.set_state(t, **state) for c, t in parts), return_exceptions=True
         )
         errors = [r for r in results if isinstance(r, BaseException)]
         # A system that cannot do this is skipped when another one can, so "make the
@@ -110,6 +125,12 @@ class Combined:
             raise real[0]
         if errors and len(errors) == len(results):
             raise errors[0]
+        # The colour went to the lights that have colour. The others still take a
+        # brightness asked with it, or the answer's brightness would not be true of them.
+        plain = {k: v for k, v in state.items() if k not in COLOUR_KEYS}
+        if errors and "brightness" in plain:
+            await asyncio.gather(*(c.set_state(t, **plain) for (c, t), r in zip(parts, results)
+                                   if isinstance(r, Unsupported)))
 
     async def recall_scene(self, scene: Scene) -> None:
         for client in self.clients:
@@ -138,13 +159,20 @@ class Lights:
 
     def _target(self, name: str) -> Target:
         targets = self.client.targets()
-        if name.lower().strip() in ("all", "everything", "all lights", "home", "house"):
+        if name.lower().strip() in ALL:
             for t in targets:
                 if t.kind == "home":
                     return t
         # Prefer rooms and zones over a single light with a similar name.
         order = {"room": 0, "zone": 1, "home": 2, "light": 3}
-        found = match_name(name, sorted(targets, key=lambda t: order[t.kind]), lambda t: t.name)
+        ranked = sorted(targets, key=lambda t: order[t.kind])
+        # A near miss ("living rom") is tried only after a room and a light in it: "guest
+        # bedroom ceiling" is close enough to "guest bedroom" to switch the whole room.
+        found = (match_name(name, ranked, lambda t: t.name, fuzzy=False)
+                 or self._light_in_room(name, targets))
+        if not found:
+            self._refuse_unknown_light_in_room(name, targets)
+            found = match_name(name, ranked, lambda t: t.name)
         if found and found.kind == "light":
             rooms = sorted(t.room for t in targets
                            if t.kind == "light" and t.name.casefold() == found.name.casefold())
@@ -153,24 +181,46 @@ class Lights:
                 if not found:
                     raise ToolError(f"There is a light called '{name}' in each of "
                                     f"{', '.join(rooms)}. Which room?", final=True)
-        found = found or self._light_in_room(name, targets)
         if not found:
             known = ", ".join(sorted({t.name for t in targets}))
             raise ToolError(f"No light or room called '{name}'. Known names: {known}")
         return found
 
+    @staticmethod
+    def _rooms_said(name: str, targets: list[Target]) -> list[tuple[Target, str]]:
+        """The rooms named in `name` as whole words, each with what else was said.
+
+        The longest name first: "guest bedroom ceiling" is in the guest bedroom, not
+        the bedroom, and "hallway" does not hold the room called Hall.
+        """
+        said = name.lower()
+        out = []
+        for room in sorted((t for t in targets if t.kind == "room"), key=lambda t: -len(t.name)):
+            if m := re.search(rf"(?<!\w){re.escape(room.name.lower())}(?!\w)", said):
+                out.append((room, f"{said[:m.start()]} {said[m.end():]}".strip()))
+        return out
+
+    @staticmethod
+    def _lights_in(room: Target, targets: list[Target]) -> list[Target]:
+        return [t for t in targets
+                if t.kind == "light" and t.room.casefold() == room.name.casefold()]
+
     def _light_in_room(self, name: str, targets: list[Target]) -> Target | None:
         """'Kitchen Roof' is the light called Roof in the room called Kitchen."""
-        said = name.lower()
-        for room in targets:
-            if room.kind != "room" or room.name.lower() not in said:
-                continue
-            rest = said.replace(room.name.lower(), " ").strip()
-            lights = [t for t in targets
-                      if t.kind == "light" and t.room.casefold() == room.name.casefold()]
+        for room, rest in self._rooms_said(name, targets):
+            lights = self._lights_in(room, targets)
             if rest and (found := match_name(rest, lights, lambda t: t.name)):
                 return found
         return None
+
+    def _refuse_unknown_light_in_room(self, name: str, targets: list[Target]) -> None:
+        """A room and a light it does not have were named: ask, rather than switch the room."""
+        for room, rest in self._rooms_said(name, targets):
+            # A stray letter ("the kitchen's lights") is no light's name.
+            if any(len(word) > 1 for word in significant(rest).split()):
+                lights = ", ".join(sorted(t.name for t in self._lights_in(room, targets)))
+                raise ToolError(f"There is no light called '{rest}' in {room.name}. Its "
+                                f"lights: {lights or 'none'}. Ask which one was meant.")
 
     async def set_lights(
         self,
@@ -180,6 +230,7 @@ class Lights:
         color: str | None = None,
     ) -> str:
         t = self._target(target)
+        on = _boolean(on)
         state: dict = {}
         if brightness is not None:
             brightness = max(0, min(100, int(brightness)))
@@ -222,6 +273,10 @@ class Lights:
         if not found:
             known = ", ".join(sorted({s.name for s in scenes}))
             raise ToolError(f"No scene called '{scene}'. Known scenes: {known}")
+        groups = sorted({s.group for s in scenes if s.name.casefold() == found.name.casefold()})
+        if len(groups) > 1:  # Hue gives every room its own Relax, Read, Nightlight and so on
+            raise ToolError(f"There is a scene called '{found.name}' in each of "
+                            f"{', '.join(groups)}. Which room?", final=True)
         group = next((t for t in self.client.targets()
                       if t.kind in ("room", "zone") and t.name == found.group), None)
         before = self.client.snapshot(group) if group else None
@@ -233,12 +288,19 @@ class Lights:
     async def undo_lights(self) -> str:
         if not self._undo:
             raise ToolError("There is no earlier light change to undo.")
-        name, snapshot = self._undo.pop()
-        await self.client.restore(snapshot)
-        return f"OK: {name} restored to how it was before the last change"
+        entry = self._undo.pop()
+        place = len(self._undo)
+        try:
+            await self.client.restore(entry[1])
+        except BaseException:
+            # Not undone, so it is still the change that "undo" means: asked again, this
+            # one must be tried again, not the one before it.
+            self._undo.insert(place, entry)
+            raise
+        return f"OK: {entry[0]} restored to how it was before the last change"
 
-    async def get_lights(self, target: str = "all") -> str:
-        t = self._target(target)
+    async def get_lights(self, target: str | None = "all") -> str:
+        t = self._target(target or "all")  # a model may send null for "all"
         states = self.client.states(t)
         if not states:
             return f"{t.name} has no lights."

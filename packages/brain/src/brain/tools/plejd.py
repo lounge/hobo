@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from .base import ToolError
-from .lights import LightState, Scene, Target, Unsupported
+from .lights import COLOUR_KEYS, LightState, Scene, Target, Unsupported
 
 log = logging.getLogger(__name__)
 # It warns on every connection that this system cannot tune the connection speed.
@@ -27,7 +27,6 @@ SCAN_SECONDS = 6.0
 CONFIRM_SECONDS = 2.5  # how long a light may take to report the state asked for
 REPORT_WAIT_SECONDS = 0.15  # then the lights are asked to report again
 KEEPALIVE_SECONDS = 60
-COLOUR_KEYS = {"color_xy", "color_temp"}
 
 
 def load_site(config_dir: Path) -> dict | None:
@@ -190,9 +189,11 @@ class PlejdClient:
         if COLOUR_KEYS & state.keys():
             # Also when a brightness came with it: doing half would be reported as done.
             raise Unsupported(f"{target.name} cannot change colour.")
-        brightness = state.get("brightness")
-        dim = None if brightness is None else _dim(brightness)
-        await self._apply([(d, bool(state.get("on")), dim) for d in self._devices(target)])
+        on, brightness = state.get("on") is True, state.get("brightness")
+        # A light switched off reports no new level, so one asked with "off" would never
+        # be confirmed: it is left for the next time the light is switched on.
+        dim = None if brightness is None or not on else _dim(brightness)
+        await self._apply([(d, on, dim) for d in self._devices(target)])
 
     def snapshot(self, target: Target) -> list:
         return [
@@ -210,8 +211,9 @@ class PlejdClient:
         wanted = [(d, on, dim if self._dimmable(d) else None) for d, on, dim in wanted]
 
         def unconfirmed() -> list:
+            # A light that has never reported is not taken to be off: only its report counts.
             return [d for d, on, dim in wanted
-                    if bool(d._state.get("state")) != on
+                    if "state" not in d._state or bool(d._state["state"]) != on
                     or (dim is not None and abs(d._state.get("dim", -99) - dim) > 2)]
 
         reported = asyncio.Event()
