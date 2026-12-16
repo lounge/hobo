@@ -63,6 +63,7 @@ Music is started through Sonos itself (`soco`), using the Spotify account linked
 ## Conversation
 
 - **Follow-up questions.** When a reply ends in a question, the brain marks `speak_end` with `listen`. The satellite plays the reply out, waits a moment for its echo to die, and sends `wake` with `follow_up` and audio again, so the answer needs no wake word. No answer within the usual few seconds ends the turn.
+- **Keep listening.** With `keep_listening` set, every reply is followed by listening in the same way, so commands can follow each other without the wake word. A few seconds of quiet, or a lone "okay" or "thanks", ends it and the wake word is needed again.
 - **Memory of the conversation.** The last 40 messages are kept; when that is reached the oldest half is dropped, at a user message. Three minutes without a word starts a fresh conversation.
 - **Long-term memory.** "Remember that ..." saves a note to `config/memory.json`. The notes are part of every prompt, so there can be at most 50.
 - **Time and rude mode are tools.** A clock in the prompt changed how the model read some commands (it sent "play sleep token" to the bedroom), so the model asks for the time only when it needs it.

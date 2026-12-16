@@ -25,6 +25,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Start a fresh conversation after 3 minutes of quiet
 - [x] Remember the current conversation: the last 40 messages
 - [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
+- [x] Keep listening: after any reply the next command needs no wake word, until nothing is said (`keep_listening`)
 - [x] Rude mode: "activate rude mode" / "normal mode"
 - [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
 - [x] Weather: now, today, tomorrow or the week ahead, at home or in a named place (Open-Meteo)
