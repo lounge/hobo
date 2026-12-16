@@ -14,7 +14,8 @@ from .llm import Assistant
 
 
 # (what is said, actions the home must record). An expected action matches a
-# recorded one when the kind and name agree and its state is a subset.
+# recorded one when the kind and name agree and its state is a subset. Several
+# things said, as a tuple, are one conversation.
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
     """What starting a Spotify item records: one track, play, then the rest."""
     first = item if tracks == 1 else f"{item}#1"
@@ -28,7 +29,12 @@ def plays_musik(room: str) -> list[tuple]:
     return plays(room, "spotify:playlist:musik")
 
 
-CASES: list[tuple[str, list[tuple]]] = [
+def asks(tool: str, arguments: dict | None = None) -> tuple:
+    """An information tool called, with at least these arguments (None: with any)."""
+    return ("info", tool, arguments)
+
+
+CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("turn on the living room lights", [("set_state", "Living Room", {"on": True})]),
     ("turn off the kitchen lights", [("set_state", "Kitchen", {"on": False})]),
     ("lights off in the bedroom please", [("set_state", "Bedroom", {"on": False})]),
@@ -86,6 +92,24 @@ CASES: list[tuple[str, list[tuple]]] = [
     ("good morning", []),
     ("activate rude mode", []),
     ("remember that the spare key is in the blue bowl", []),
+    # Questions about the world outside.
+    ("what's the weather like", [asks("get_weather")]),
+    ("will it rain tomorrow", [asks("get_weather", {"when": "tomorrow"})]),
+    ("how cold is it outside right now", [asks("get_weather")]),
+    ("what's the weather in Paris", [asks("get_weather", {"place": "Paris"})]),
+    ("will it snow on saturday", [asks("get_weather", {"when": "saturday"})]),
+    ("what's in the news", [asks("get_news", {})]),
+    (("give me the headlines", "tell me more about the second one"),
+     [asks("get_news", {}), asks("read_more")]),
+    ("who was ada lovelace", [asks("look_up")]),
+    ("what is 15 percent of 240", [asks("calculate")]),
+    ("what's 1250 divided by 4", [asks("calculate")]),
+    ("what's the weather and what's in the news", [asks("get_weather"), asks("get_news", {})]),
+    # Something to do and something to answer, in one breath.
+    ("turn on the kitchen lights and tell me the weather",
+     [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),
+    ("turn off the bedroom lights and what's in the news",
+     [("set_state", "Bedroom", {"on": False}), asks("get_news", {})]),
 ]
 
 
@@ -111,7 +135,9 @@ async def run(model: str | None, verbose: bool) -> None:
     client = AsyncOpenAI(base_url=cfg.llm.base_url, api_key=cfg.llm.api_key)
     for i, (text, expected) in enumerate(CASES):
         home, actions = fake_home()
-        turn = await Assistant(cfg.llm, home.tools, home.description, client=client).ask(text)
+        assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
+        for said in [text] if isinstance(text, str) else text:
+            turn = await assistant.ask(said)
         ok = len(actions) == len(expected) and all(
             any(_matches(e, a) for a in actions) for e in expected
         )
