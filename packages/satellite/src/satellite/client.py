@@ -16,6 +16,7 @@ log = logging.getLogger("satellite")
 
 RECONNECT_SECONDS = 2
 STUCK_SECONDS = 30  # return to idle if the brain goes quiet mid-turn
+SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
 
 
 class State(Enum):
@@ -66,6 +67,13 @@ class Satellite:
             await self._ws.send(message)
         except Exception:  # noqa: BLE001 - the link task notices and reconnects
             log.debug("send failed")
+
+    async def _listen_for_answer(self) -> None:
+        """The reply asked something: take the answer without the wake word."""
+        await asyncio.sleep(SETTLE_SECONDS)
+        # Announced before the state changes, so no audio can reach the brain first.
+        await self._send(encode(Msg.WAKE, follow_up=True))
+        self._set(State.LISTENING)
 
     def _finish_turn(self) -> None:
         self.wake.reset()
@@ -118,6 +126,9 @@ class Satellite:
                 # Also on idle: the brain sends it when a reply breaks off half-way,
                 # and listening again before that has played would hear itself.
                 await self.audio.drain()
+                if kind is Msg.SPEAK_END and data.get("listen"):
+                    await self._listen_for_answer()
+                    return
             self._finish_turn()
         elif kind is Msg.ERROR:
             log.error("brain: %s", data.get("message"))

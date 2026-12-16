@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -25,11 +26,17 @@ FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay"
            "thank you", "thanks", "bye"}
 
 
-def is_command(text: str) -> bool:
+# A reply whose last sentence is a question, whatever quote or emoji trails it.
+ASKS = re.compile(r"\?[^\w.!?]*$")
+# Not a command by itself, but a real answer to a question the assistant asked.
+ANSWERS = {"okay", "ok"}
+
+
+def is_command(text: str, answering: bool = False) -> bool:
     """False for an empty transcript or a lone filler sound, which Whisper also
-    tends to invent from noise."""
+    tends to invent from noise. `answering` is for the reply to a question."""
     words = "".join(c for c in text.lower() if c.isalpha() or c == " ").strip()
-    return bool(words) and words not in FILLERS
+    return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
 
 
 class SpeechToText(Protocol):
@@ -65,10 +72,14 @@ class Session:
         self.name = name
         self.assistant = engine.new_assistant()
         self._endpointer: Endpointer | None = None
+        self._answering = False  # listening for the answer to a question just asked
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
 
-    async def on_wake(self) -> None:
+    async def on_wake(self, follow_up: bool = False) -> None:
+        """The satellite starts sending a command: after the wake word, or, as a
+        `follow_up`, after playing a reply that asked for an answer."""
+        self._answering = follow_up
         if self._turn and not self._turn.done():
             # A satellite only says the wake word was heard when it is idle, so it
             # has given up on the previous command. Stop answering that one.
@@ -93,7 +104,8 @@ class Session:
             return
         self._endpointer = None
         if result == "timeout":
-            log.info("[%s] wake word but no speech", self.name)
+            log.info("[%s] %s but no speech", self.name,
+                     "a question" if self._answering else "wake word")
             await self.send(encode(Msg.IDLE))
         else:
             self._turn = asyncio.create_task(self._respond(bytes(ep.audio)))
@@ -126,7 +138,7 @@ class Session:
             text = await asyncio.to_thread(e.stt.transcribe, audio)
         stt_ms = since()
         await self.send(encode(Msg.TRANSCRIPT, text=text))
-        if not is_command(text):
+        if not is_command(text, self._answering):
             # Silence, a cough or a false wake word: stay quiet instead of asking "what?".
             await self.send(encode(Msg.IDLE))
             return
@@ -164,7 +176,12 @@ class Session:
             # If the turn failed or was cancelled (the satellite went away), stop
             # talking instead of synthesizing the rest for nobody.
             speaker.cancel()
-        await self.send(encode(Msg.SPEAK_END if first_audio_ms is not None else Msg.IDLE))
+        if first_audio_ms is None:
+            await self.send(encode(Msg.IDLE))
+        else:
+            # A reply that ends in a question is answered without a new wake word.
+            asked = e.cfg.conversation.follow_up and bool(ASKS.search(turn.reply))
+            await self.send(encode(Msg.SPEAK_END, listen=asked))
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000

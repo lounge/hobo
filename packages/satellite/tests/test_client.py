@@ -99,6 +99,43 @@ async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
     assert audio.drained == 1
 
 
+async def test_a_question_is_answered_without_the_wake_word(monkeypatch):
+    monkeypatch.setattr("satellite.client.SETTLE_SECONDS", 0)
+
+    class AskingBrain(FakeBrain):
+        """Asks something back, then is content with the answer."""
+
+        async def send(self, message):
+            self.received.append(message)
+            if isinstance(message, str) and decode(message)[0] is Msg.HELLO:
+                self.outbox.put_nowait(encode(Msg.READY))
+            elif isinstance(message, bytes) and message in (SPEECH, b"answer"):
+                asking = message == SPEECH
+                for m in (encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000),
+                          b"which room?" if asking else b"done",
+                          encode(Msg.SPEAK_END, listen=asking)):
+                    self.outbox.put_nowait(m)
+
+    brain, wake = AskingBrain(), FakeWake()
+    audio = FakeAudio([QUIET] * 20 + [WAKE, SPEECH] + [QUIET] * 20 + [b"answer"] + [QUIET] * 20)
+
+    @asynccontextmanager
+    async def connect():
+        yield brain
+
+    satellite = Satellite(SatelliteConfig(), audio, wake, connect=connect)
+    task = asyncio.create_task(satellite.run())
+    await asyncio.wait_for(satellite.turn_done.wait(), 2)
+    task.cancel()
+
+    wakes = [decode(m)[1] for m in brain.received if isinstance(m, str)
+             and decode(m)[0] is Msg.WAKE]
+    assert wakes == [{}, {"follow_up": True}]
+    assert b"answer" in brain.received and WAKE not in brain.received
+    assert [pcm for pcm, _ in audio.played] == [b"which room?", b"done"]
+    assert audio.drained == 2 and satellite.state is State.IDLE
+
+
 class SilentBrain(FakeBrain):
     """Says it is ready and then never answers."""
 

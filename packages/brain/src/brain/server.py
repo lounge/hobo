@@ -53,7 +53,7 @@ async def handle(ws, engine: Engine) -> None:
             except ValueError:
                 continue
             if kind is Msg.WAKE:
-                await session.on_wake()
+                await session.on_wake(follow_up=bool(data.get("follow_up")))
             elif kind in (Msg.EVENT, Msg.IMAGE):
                 log.info("[%s] %s %s (not handled yet)", name, kind.value, data)
     except ConnectionClosed:

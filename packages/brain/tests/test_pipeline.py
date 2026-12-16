@@ -58,6 +58,50 @@ async def test_full_turn_speaks_each_sentence():
     assert [m for m in sent if isinstance(m, bytes)] == [b"Done.", b"Anything else?"]
 
 
+async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
+    session, sent, assistant = _session("Okay.", "Which room?", ["end", "end", "end"])
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == []  # after the wake word a lone "okay" is noise
+    assert sent[-1] == {"type": "idle"}
+
+    assistant.reply = "Which room?"
+    session.engine.stt.transcribe = lambda pcm: "the lights"
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert sent[-1] == {"type": "speak_end", "listen": True}
+
+    assistant.reply = "Done."
+    session.engine.stt.transcribe = lambda pcm: "Okay."
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["the lights", "Okay."]  # as an answer it counts
+    assert sent[-1] == {"type": "speak_end", "listen": False}
+
+
+async def test_a_question_is_recognised_by_how_the_reply_ends():
+    for reply, asks in [("Which room?", True), ('Did you mean "musik"? ', True),
+                        ("Which one? \U0001f60a", True), ("Done.", False),
+                        ("Why not? It is off now.", False)]:
+        session, sent, _ = _session("the lights", reply, ["end"])
+        await session.on_wake()
+        await session.on_audio(b"a")
+        await session._turn
+        assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
+
+
+async def test_follow_up_listening_can_be_switched_off():
+    session, sent, _ = _session("the lights", "Which room?", ["end"])
+    session.engine.cfg.conversation.follow_up = False
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert sent[-1] == {"type": "speak_end", "listen": False}
+
+
 async def test_nothing_heard_goes_idle_without_asking():
     session, sent, assistant = _session("", "unused", ["end"])
     await session.on_wake()

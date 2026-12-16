@@ -6,6 +6,10 @@ brain to satellite is 16-bit mono PCM at the rate given in `speak_start`.
 
 A turn:  satellite `wake` + audio  ->  brain `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
+
+A `speak_end` with `listen` set means the reply asked the person something. The
+satellite then plays the reply out and sends `wake` with `follow_up` set and
+audio again, as if the wake word had been said.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 class Msg(StrEnum):
     # satellite -> brain
     HELLO = "hello"  # id, token
-    WAKE = "wake"  # wake word heard; audio follows
+    WAKE = "wake"  # follow_up; wake word heard, or a question to answer: audio follows
     EVENT = "event"  # name, data: anything else a satellite notices (e.g. a person at the door)
     IMAGE = "image"  # announces one binary frame holding a JPEG (reserved for the camera)
     # brain -> satellite
@@ -28,7 +32,7 @@ class Msg(StrEnum):
     LISTENING_END = "listening_end"  # stop sending audio
     TRANSCRIPT = "transcript"  # text
     SPEAK_START = "speak_start"  # rate
-    SPEAK_END = "speak_end"
+    SPEAK_END = "speak_end"  # listen
     IDLE = "idle"  # turn over with nothing (more) to play
     ERROR = "error"  # message
 
