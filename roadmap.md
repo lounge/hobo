@@ -64,6 +64,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] TV follows the PS5 (this should probably work out of the box, the tv starts when the ps5 is started)
 - [ ] Camera: "what do you see?" with a local vision model (the protocol already has `image`; Hobo only logs it)
 - [ ] Phone: send things to the phone ("send that to my phone")
+- [-] Controll the Ring camera? - NOPE NO GO!
 
 ## System
 
