@@ -1,16 +1,16 @@
 [project]
-name = "hobo"
+name = "hobo-workspace"
 version = "0.1.0"
-description = "Local voice assistant: satellite + brain"
+description = "Local voice assistant: bindles + Hobo"
 requires-python = ">=3.12"
-dependencies = ["hobo-brain", "hobo-satellite", "hobo-protocol"]
+dependencies = ["hobo", "hobo-bindle", "hobo-protocol"]
 
 [tool.uv.workspace]
 members = ["packages/*"]
 
 [tool.uv.sources]
-hobo-brain = { workspace = true }
-hobo-satellite = { workspace = true }
+hobo = { workspace = true }
+hobo-bindle = { workspace = true }
 hobo-protocol = { workspace = true }
 
 [dependency-groups]
@@ -26,5 +26,5 @@ line-length = 100
 
 [tool.uv]
 # openwakeword asks for tflite-runtime on Linux, which has no wheels for Python 3.12.
-# The satellite uses the ONNX models instead, so leave it out.
+# The bindle uses the ONNX models instead, so leave it out.
 exclude-dependencies = ["tflite-runtime"]

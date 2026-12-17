@@ -1,7 +1,7 @@
 [project]
 name = "hobo-protocol"
 version = "0.1.0"
-description = "Messages exchanged between satellite and brain"
+description = "Messages exchanged between a bindle and Hobo"
 requires-python = ">=3.12"
 dependencies = []
 

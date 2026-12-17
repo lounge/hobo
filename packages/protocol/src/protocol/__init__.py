@@ -1,33 +1,33 @@
-"""Messages between a satellite and the brain, over one WebSocket.
+"""Messages between a bindle and Hobo, over one WebSocket.
 
 Text frames carry JSON control messages (below). Binary frames carry audio, except
 the one right after an `image` message, which is that picture:
-satellite to brain is 16 kHz 16-bit mono PCM while the brain is listening;
-brain to satellite is 16-bit mono PCM at the rate given in `speak_start`.
+bindle to Hobo is 16 kHz 16-bit mono PCM while Hobo is listening;
+Hobo to bindle is 16-bit mono PCM at the rate given in `speak_start`.
 
-A satellite sends no `Origin` header when it connects: the brain refuses one that
+A bindle sends no `Origin` header when it connects: Hobo refuses one that
 does, since that is how a web page in a browser would reach it.
 
-A turn:  satellite `wake` + audio  ->  brain `listening_end`, `transcript`,
+A turn:  bindle `wake` + audio  ->  Hobo `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 
 A `speak_end` with `listen` set means the reply asked the person something, or
-that the brain keeps listening for the next command. The
-satellite then plays the reply out and sends `wake` with `follow_up` set and
+that Hobo keeps listening for the next command. The
+bindle then plays the reply out and sends `wake` with `follow_up` set and
 audio again, as if the wake word had been said.
 
-The assistant can be interrupted while the brain is working or the reply is playing.
-After `listening_end` the satellite goes on sending audio (while the reply plays, only
-if it can take the speaker's sound out of it). It is no part of the command: the brain
+The assistant can be interrupted while Hobo is working or the reply is playing.
+After `listening_end` the bindle goes on sending audio (while the reply plays, only
+if it can take the speaker's sound out of it). It is no part of the command: Hobo
 listens to it for "stop" and the like, and answers that with `stop`, at which the
-satellite silences the speaker; with `listen` set it then sends `wake` with `follow_up`
-and audio, for the command that follows. The wake word interrupts too: the satellite stops the
-speaker itself and sends `wake` with `interrupted` set, and the brain gives up the turn
+bindle silences the speaker; with `listen` set it then sends `wake` with `follow_up`
+and audio, for the command that follows. The wake word interrupts too: the bindle stops the
+speaker itself and sends `wake` with `interrupted` set, and Hobo gives up the turn
 it was on and takes what follows as a new command.
 
-Each `wake` carries a `turn` number, and the brain puts it on everything it sends for
+Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
-one starts; the satellite drops any message whose number is not the current turn's.
+one starts; the bindle drops any message whose number is not the current turn's.
 """
 
 from __future__ import annotations
@@ -40,13 +40,13 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 
 class Msg(StrEnum):
-    # satellite -> brain
+    # bindle -> Hobo
     HELLO = "hello"  # id, token
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
-    EVENT = "event"  # name, data: anything else a satellite notices (e.g. a person at the door)
+    EVENT = "event"  # name, data: anything else a bindle notices (e.g. a person at the door)
     IMAGE = "image"  # announces one binary frame holding a JPEG (reserved for the camera)
-    # brain -> satellite
+    # Hobo -> bindle
     READY = "ready"
     # These carry the `turn` of the wake they belong to, up to `idle`.
     LISTENING_END = "listening_end"  # the command is complete

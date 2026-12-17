@@ -1,0 +1,132 @@
+"""Running on a recording: one turn, and an exit that says how it went."""
+
+import argparse
+import functools
+import sys
+import wave
+
+import pytest
+from bindle import main as bindle_main
+from bindle.client import Bindle
+from bindle.config import BindleConfig
+from bindle.main import one_turn
+from bindle_rig import GONE, SPEECH, WAKE, FakeWake, Rig, command, greet, reply
+from protocol import MIC_FRAME_SAMPLES, Msg, encode
+
+
+async def _outcome(rig, timeout=2.0):
+    rig.start()
+    try:
+        return await one_turn(rig.bindle, timeout)
+    finally:
+        await rig.stop()
+
+
+async def test_a_turn_with_a_reply_went_well():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply())
+
+    assert await _outcome(Rig([WAKE, SPEECH], [hobo])) is None
+
+
+@pytest.mark.parametrize("heard, why", [
+    ("", "Hobo heard no command"),
+    ("Uh.", "Hobo heard 'Uh.', which it did not take as a command"),
+])
+async def test_a_turn_without_a_reply_failed_and_says_why(heard, why):
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.TRANSCRIPT, text=heard),
+                 encode(Msg.IDLE))
+
+    assert await _outcome(Rig([WAKE, SPEECH], [hobo])) == f"the turn failed: {why}"
+
+
+async def test_a_hobo_that_goes_quiet_fails_the_turn(monkeypatch):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+
+    assert (await _outcome(Rig([WAKE, SPEECH], [hobo]))
+            == "the turn failed: Hobo did not answer")
+
+
+async def turned_away(link):
+    await link.until(lambda item: True)
+    link.say(encode(Msg.ERROR, message="not authorized"), GONE)
+
+
+async def silent(link):
+    await greet(link)
+    await command(link)
+
+
+NO_HOBO = "no hobo took the bindle at ws://127.0.0.1:8765"
+
+
+@pytest.mark.parametrize("frames, hobos, why", [
+    ([WAKE], [], NO_HOBO),
+    ([WAKE], [turned_away], f"{NO_HOBO} (not authorized)"),
+    ([SPEECH], [greet], "the wake word in the recording was not heard"),
+    ([WAKE, SPEECH], [silent], "Hobo did not finish the turn"),
+], ids=["no hobo", "turned away", "no wake word", "unfinished"])
+async def test_a_turn_that_never_ends_says_where_it_stopped(frames, hobos, why):
+    assert await _outcome(Rig(frames, hobos), timeout=0.2) == f"timed out: {why}"
+
+
+@pytest.mark.parametrize("heard, problem", [
+    ("lights off", None),
+    ("", "the turn failed: Hobo heard no command"),
+])
+async def test_a_recording_is_played_and_the_reply_saved(tmp_path, monkeypatch, heard, problem):
+    wake, speech = b"\x00\x20" * MIC_FRAME_SAMPLES, b"\x00\x10" * MIC_FRAME_SAMPLES
+    with wave.open(str(tmp_path / "in.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(wake + speech * 3)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        if heard:
+            link.say(encode(Msg.LISTENING_END), encode(Msg.TRANSCRIPT, text=heard),
+                     encode(Msg.SPEAK_START, rate=24000), b"\x01\x00" * 4, encode(Msg.SPEAK_END))
+        else:
+            link.say(encode(Msg.LISTENING_END), encode(Msg.TRANSCRIPT, text=""),
+                     encode(Msg.IDLE))
+
+    rig = Rig(hobos=[hobo])  # only its connection to the scripted hobo is used
+    monkeypatch.setattr("bindle.audio.FRAME_SECONDS", 0.002)
+    monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
+    monkeypatch.setattr(bindle_main, "WakeWord", lambda *_: FakeWake(word=wake))
+    monkeypatch.setattr(bindle_main, "Bindle", functools.partial(Bindle,
+                                                                       connect=rig.connect))
+    args = argparse.Namespace(hobo=None, wav_in=str(tmp_path / "in.wav"),
+                              wav_out=str(tmp_path / "out.wav"), timeout=2)
+    assert await bindle_main._run(args) == problem
+    with wave.open(str(tmp_path / "out.wav"), "rb") as w:
+        assert w.readframes(4) == (b"\x01\x00" * 4 if heard else b"")
+
+
+def test_the_program_exits_with_what_went_wrong(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["bindle", "--wav-in", "command.wav"])
+
+    async def failed(args):
+        return "the turn failed: Hobo heard no command"
+
+    monkeypatch.setattr(bindle_main, "_run", failed)
+    with pytest.raises(SystemExit) as stopped:
+        bindle_main.main()
+    assert stopped.value.code == "the turn failed: Hobo heard no command"
+
+    async def went_well(args):
+        return None
+
+    monkeypatch.setattr(bindle_main, "_run", went_well)
+    bindle_main.main()  # returns, so the exit status is 0

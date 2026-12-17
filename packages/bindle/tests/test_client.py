@@ -1,0 +1,345 @@
+"""The bindle state machine, with a scripted hobo and no audio hardware."""
+
+import asyncio
+
+import pytest
+from bindle.client import State
+from bindle_rig import GONE, QUIET, SPEECH, WAKE, Rig, command, greet, is_audio, is_wake, reply
+from protocol import Msg, encode
+
+
+async def answer_once(link):
+    await greet(link)
+    await command(link)
+    link.say(*reply())
+
+
+async def test_one_turn():
+    rig = Rig([QUIET] * 5 + [WAKE, SPEECH, SPEECH], [answer_once])
+    await rig.turn()
+    received = rig.links[0].received
+    # Nothing is sent before the wake word, nor the wake word itself; then the command.
+    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t"}), (Msg.WAKE, {"turn": 1}),
+                            SPEECH]
+    assert WAKE not in received
+    # The reply is played out before the wake word is listened for again.
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.echoes == 0
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    assert rig.wake.resets == 3  # on ready, once the command is in, and after the turn
+    await rig.stop()
+
+
+@pytest.mark.parametrize("cancels_echo", [False, True])
+async def test_what_is_heard_after_the_command_is_sent_on_unless_it_is_the_reply(cancels_echo):
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1))
+        await asyncio.sleep(0.05)  # working, while the microphone goes on hearing
+        link.say(*reply(turn=1)[1:])
+
+    rig = Rig([WAKE] + [SPEECH] * 300, [hobo], chunk_seconds=0.1, cancels_echo=cancels_echo)
+    await rig.turn()
+    events = rig.links[0].events
+    audio_after = lambda message: [
+        item for what, item in events[events.index(("delivered", message)):]
+        if what == "sent" and is_audio(item)]
+    # While Hobo works, for it to hear a "stop" in.
+    assert audio_after(encode(Msg.LISTENING_END, turn=1))
+    # While the reply plays, only if the reply itself is not in it.
+    assert bool(audio_after(encode(Msg.SPEAK_START, rate=24000, turn=1))) == cancels_echo
+    assert rig.bindle.trouble is None and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_a_question_is_answered_without_the_wake_word(monkeypatch):
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Which room?", listen=True))
+        assert await command(link) == {"turn": 2, "follow_up": True}
+        link.say(*reply("Done.", heard="the kitchen"))
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    await rig.turn()
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "follow_up": True}]
+    assert [pcm for pcm, _ in rig.audio.played] == [b"Which room?", b"Done."]
+    # The answer is listened for only once the question has been played out.
+    assert rig.audio.echoes == 0 and rig.audio.drains == 2
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_listening_on_after_a_reply_ends_when_nothing_more_is_said(monkeypatch):
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply(listen=True))  # as with keep_listening, after every reply
+        await command(link)
+        link.say(encode(Msg.IDLE))  # nothing more was said
+        await command(link)
+        link.say(*reply("Hello again."))
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    await rig.turn()
+    assert rig.bindle.states[-3:] == [State.SPEAKING, State.LISTENING, State.IDLE]
+    assert rig.bindle.trouble is None  # it did reply
+    # The wake word is listened for again.
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "follow_up": True}, {"turn": 3}]
+    assert rig.audio.played[-1] == (b"Hello again.", 24000) and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=16000),
+                 b"half a reply", encode(Msg.ERROR, message="Something went wrong."),
+                 encode(Msg.IDLE))
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    await rig.turn()
+    assert rig.audio.played == [(b"half a reply", 16000)] and rig.audio.echoes == 0
+    assert rig.bindle.state is State.IDLE
+    assert rig.bindle.trouble == "Hobo failed: Something went wrong."
+    await rig.stop()
+
+
+@pytest.mark.parametrize("then", [(), (encode(Msg.LISTENING_END),)], ids=["listening", "waiting"])
+async def test_a_hobo_that_goes_quiet_does_not_leave_the_bindle_stuck(monkeypatch, then):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*then)
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    await rig.turn()
+    assert rig.bindle.state is State.IDLE
+    assert rig.bindle.trouble == "Hobo did not answer"
+    assert (State.WAITING in rig.bindle.states) == bool(then)
+    await rig.stop()
+
+
+async def test_a_reply_that_stops_coming_is_played_out_and_given_up_on(monkeypatch):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        # The first sentence is spoken, and then a tool hangs.
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000),
+                 b"Let me check.")
+
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.2)  # still playing when given up on
+    await rig.turn()
+    assert rig.bindle.state is State.IDLE
+    assert rig.bindle.trouble == "Hobo stopped half-way through its reply"
+    assert rig.audio.played == [(b"Let me check.", 24000)] and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_a_long_reply_that_keeps_coming_is_not_given_up_on(monkeypatch):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.1)
+    sentences = [f"Sentence {i}.".encode() for i in range(8)]
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000))
+        for sentence in sentences:  # 0.16 s of them, longer than STUCK_SECONDS
+            link.say(sentence)
+            await asyncio.sleep(0.02)
+        link.say(encode(Msg.SPEAK_END))
+
+    # Playing it all takes longer still, and waiting for that is no silence of Hobo's.
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.05)
+    await rig.turn()
+    assert [pcm for pcm, _ in rig.audio.played] == sentences
+    assert rig.bindle.trouble is None and rig.audio.echoes == 0
+    await rig.stop()
+
+
+@pytest.mark.parametrize("stale", [
+    (encode(Msg.SPEAK_START, rate=24000), b"old reply"),
+    (encode(Msg.SPEAK_START, rate=24000), b"old reply", encode(Msg.SPEAK_END, listen=True)),
+], ids=["cut-off", "whole"])
+async def test_the_rest_of_an_abandoned_reply_does_not_strand_a_new_command(stale):
+    async def hobo(link):
+        await greet(link)
+        await link.until(is_wake)
+        # What Hobo had sent for an earlier command, given up on by the bindle,
+        # before it heard of this one and stopped answering that.
+        link.say(*stale)
+        for _ in range(5):
+            await link.until(is_audio)  # the new command keeps coming
+        link.say(*reply("New reply."))
+
+    rig = Rig([WAKE] + [SPEECH] * 10, [hobo])
+    await rig.turn()
+    assert rig.audio.played == [(b"New reply.", 24000)]
+    assert rig.bindle.trouble is None and rig.links[0].wakes() == [{"turn": 1}]
+    await rig.stop()
+
+
+@pytest.mark.parametrize("said", [
+    (),
+    (encode(Msg.LISTENING_END),),
+    (encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=24000), b"half a reply"),
+], ids=["listening", "waiting", "speaking"])
+async def test_a_turn_cut_off_by_the_connection_ends_and_the_next_one_works(monkeypatch, said):
+    monkeypatch.setattr("bindle.client.RECONNECT_SECONDS", 0.01)
+
+    async def first(link):
+        await greet(link)
+        await command(link)
+        link.say(*said, GONE)
+
+    async def second(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Back again."))
+
+    rig = Rig([WAKE, SPEECH], [first, second], chunk_seconds=0.1)
+    await rig.turn()
+    assert rig.bindle.trouble == "the connection to Hobo was lost"
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.bindle.trouble is None and rig.audio.played[-1] == (b"Back again.", 24000)
+    # What was playing when the connection went was played out before the wake word was
+    # listened for again.
+    assert rig.audio.echoes == 0
+    assert len(rig.links) == 2 and rig.links[1].wakes() == [{"turn": 2}]
+    await rig.stop()
+
+
+async def test_a_recording_is_not_used_up_before_hobo_is_there(monkeypatch):
+    monkeypatch.setattr("bindle.client.RECONNECT_SECONDS", 0.02)
+    # The wake word comes first in it, while Hobo is still starting.
+    rig = Rig([WAKE, SPEECH], [None, None, answer_once])
+    await rig.turn()
+    assert rig.attempts == 3 and rig.bindle.trouble is None
+    assert rig.audio.played == [(b"Done.", 24000)]
+    await rig.stop()
+
+
+async def test_the_wake_word_during_a_reply_stops_it_and_starts_a_new_command():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1)[:-1])
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        # The rest of the reply that was cut off was already on its way.
+        link.say(b"It lies on fourteen islands.", encode(Msg.SPEAK_END, listen=True, turn=1))
+        for _ in range(5):
+            await link.until(is_audio)  # the new command keeps coming
+        link.say(*reply("Gothenburg is on the west coast.", heard="i meant gothenburg", turn=2))
+
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.5)
+    rig.start()
+    while rig.bindle.state is not State.SPEAKING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, *[SPEECH] * 10)
+    await rig.turn()
+    assert rig.audio.stops == 1  # the speaker was cut off, not played out
+    assert [pcm for pcm, _ in rig.audio.played] == [
+        b"Stockholm is the capital of Sweden.", b"Gothenburg is on the west coast."]
+    assert rig.bindle.states[2:] == [
+        State.LISTENING, State.WAITING, State.SPEAKING,
+        State.LISTENING, State.WAITING, State.SPEAKING, State.IDLE]
+    assert rig.bindle.trouble is None and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_the_wake_word_while_hobo_works_starts_a_new_command():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1))
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        # The first command turned out to be noise, as Hobo said before it heard of
+        # the second. That must not end the second.
+        link.say(encode(Msg.TRANSCRIPT, text="", turn=1), encode(Msg.IDLE, turn=1))
+        for _ in range(5):
+            await link.until(is_audio)
+        link.say(*reply("Done.", turn=2))
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    rig.start()
+    while rig.bindle.state is not State.WAITING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, *[SPEECH] * 10)
+    await rig.turn()
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_a_reply_that_is_stopped_ends_the_turn_quietly():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", listen=True, turn=1))
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        link.say(encode(Msg.LISTENING_END, turn=2), encode(Msg.TRANSCRIPT, text="Stop.", turn=2),
+                 encode(Msg.IDLE, turn=2))
+
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.5)
+    rig.start()
+    while not rig.audio.drains:  # the whole reply has arrived and is playing out
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    # Stopped, and not listened on after as the reply's end had asked for.
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "interrupted": True}]
+    assert rig.audio.stops == 1 and rig.bindle.state is State.IDLE
+    await rig.stop()
+
+
+async def test_interrupting_can_be_switched_off():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("A long reply."))
+
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.1)
+    rig.bindle.cfg.interrupt = False
+    rig.start()
+    while rig.bindle.state is not State.SPEAKING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.audio.stops == 0 and rig.links[0].wakes() == [{"turn": 1}]
+    await rig.stop()
+
+
+@pytest.mark.parametrize("listen", [False, True])
+async def test_hobo_can_stop_a_reply_that_is_playing(listen):
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        # All of a long reply has arrived.
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
+        while not link.audio.drains:
+            await asyncio.sleep(0.001)
+        await link.until(is_audio)  # Hobo hears "stop" in this
+        link.say(encode(Msg.STOP, turn=1, listen=listen))
+        if listen:  # "no, ...": the rest is listened for, now that it is quiet
+            link.audio.chunk_seconds = 0.01
+            assert await command(link) == {"turn": 2, "follow_up": True}
+            link.say(*reply("Gothenburg.", heard="I meant Gothenburg", turn=2))
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo], chunk_seconds=5.0, cancels_echo=True)
+    rig.start()
+    await asyncio.wait_for(rig.bindle.turn_done.wait(), 2)  # not after five seconds
+    assert rig.audio.stops == 1 and rig.bindle.state is State.IDLE
+    assert rig.bindle.trouble is None and len(rig.links[0].wakes()) == 1 + listen
+    assert [pcm for pcm, _ in rig.audio.played][1:] == ([b"Gothenburg."] if listen else [])
+    await rig.stop()

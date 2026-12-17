@@ -1,0 +1,39 @@
+[project]
+name = "hobo"
+version = "0.1.0"
+description = "Hobo: speech, LLM and home control"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohue>=4.7",
+    "soco>=0.30",
+    "openai>=1.50",
+    "zeroconf>=0.130",
+    "hobo-protocol",
+    "faster-whisper>=1.1",
+    "kokoro-onnx>=0.4",
+    "numpy>=1.26",
+    "pyplejd>=0.22",
+    "bleak>=1.0",  # the Bluetooth scan for Plejd devices
+    "cryptography>=42",  # pyplejd imports it without declaring it
+    "pysilero-vad>=2.0",
+    "requests>=2.31",
+    "websockets>=13",
+]
+
+[project.scripts]
+hobo-cli = "hobo.cli:main"
+hobo-hue-pair = "hobo.cli:pair_main"
+hobo-spotify-link = "hobo.cli:spotify_link_main"
+hobo-plejd-login = "hobo.cli:plejd_login_main"
+hobo-eval = "hobo.evaluate:main"
+hobo = "hobo.server:main"
+
+[tool.uv.sources]
+hobo-protocol = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hobo"]

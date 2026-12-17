@@ -10,9 +10,9 @@ resolution-markers = [
 [manifest]
 members = [
     "hobo",
-    "hobo-brain",
+    "hobo-bindle",
     "hobo-protocol",
-    "hobo-satellite",
+    "hobo-workspace",
 ]
 excludes = ["tflite-runtime"]
 
@@ -955,38 +955,7 @@ wheels = [
 [[package]]
 name = "hobo"
 version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "hobo-brain" },
-    { name = "hobo-protocol" },
-    { name = "hobo-satellite" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "hobo-brain", editable = "packages/brain" },
-    { name = "hobo-protocol", editable = "packages/protocol" },
-    { name = "hobo-satellite", editable = "packages/satellite" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-]
-
-[[package]]
-name = "hobo-brain"
-version = "0.1.0"
-source = { editable = "packages/brain" }
+source = { editable = "packages/hobo" }
 dependencies = [
     { name = "aiohue" },
     { name = "bleak" },
@@ -1023,14 +992,9 @@ requires-dist = [
 ]
 
 [[package]]
-name = "hobo-protocol"
+name = "hobo-bindle"
 version = "0.1.0"
-source = { editable = "packages/protocol" }
-
-[[package]]
-name = "hobo-satellite"
-version = "0.1.0"
-source = { editable = "packages/satellite" }
+source = { editable = "packages/bindle" }
 dependencies = [
     { name = "hobo-protocol" },
     { name = "livekit" },
@@ -1050,6 +1014,42 @@ requires-dist = [
     { name = "openwakeword", specifier = ">=0.6" },
     { name = "sounddevice", specifier = ">=0.5" },
     { name = "websockets", specifier = ">=13" },
+]
+
+[[package]]
+name = "hobo-protocol"
+version = "0.1.0"
+source = { editable = "packages/protocol" }
+
+[[package]]
+name = "hobo-workspace"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "hobo" },
+    { name = "hobo-bindle" },
+    { name = "hobo-protocol" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hobo", editable = "packages/hobo" },
+    { name = "hobo-bindle", editable = "packages/bindle" },
+    { name = "hobo-protocol", editable = "packages/protocol" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "ruff", specifier = ">=0.8" },
 ]
 
 [[package]]

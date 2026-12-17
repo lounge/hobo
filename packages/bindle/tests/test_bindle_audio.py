@@ -1,0 +1,199 @@
+"""Speaker and microphone access, with a stand-in for the sounddevice module."""
+
+import asyncio
+import sys
+import threading
+import time
+import wave
+from contextlib import suppress
+
+import pytest
+from bindle.audio import SoundDeviceAudio, WavAudio
+
+
+class PortAudioError(Exception):
+    pass
+
+
+class FakeOutput:
+    def __init__(self, sd, samplerate, **_):
+        self.sd, self.samplerate = sd, samplerate
+        self.written, self.stopped, self.closed = [], False, False
+
+    def start(self):
+        pass
+
+    def write(self, pcm):
+        if self.sd.hang:
+            self.sd.hang.wait()
+        time.sleep(self.sd.write_seconds)
+        if self.sd.failing_writes:
+            self.sd.failing_writes -= 1
+            raise PortAudioError("Unanticipated host error")
+        self.written.append(pcm)
+
+    def stop(self):
+        self.stopped = True
+
+    def close(self):
+        self.closed = True
+
+
+class FakeInput:
+    def __init__(self, sd, callback, **_):
+        self.sd, self.callback, self.closed = sd, callback, False
+
+    def __enter__(self):
+        def hear():
+            for chunk in self.sd.heard:
+                self.callback(chunk, len(chunk) // 2, None, None)
+
+        self.thread = threading.Thread(target=hear)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.thread.join()
+        self.closed = True
+
+
+class FakeSoundDevice:
+    """Stands in for the sounddevice module: what it is told to do, it does."""
+
+    def __init__(self):
+        self.outputs, self.input = [], None
+        self.refusals = 0  # opening the speaker fails this many times
+        self.failing_writes = 0  # this many writes fail
+        self.hang = None  # writes wait for this event, if set
+        self.write_seconds = 0.0  # how long each write takes to play
+        self.heard = []  # what the microphone hears
+
+    def RawOutputStream(self, **kwargs):
+        if self.refusals:
+            self.refusals -= 1
+            raise ValueError("No output device matching 'USB Speaker'")
+        self.outputs.append(FakeOutput(self, **kwargs))
+        return self.outputs[-1]
+
+    def RawInputStream(self, **kwargs):
+        self.input = FakeInput(self, **kwargs)
+        return self.input
+
+
+@pytest.fixture
+def sd(monkeypatch):
+    fake = FakeSoundDevice()
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    yield fake
+    if fake.hang:
+        fake.hang.set()
+
+
+@pytest.fixture
+def speaker(sd):
+    audio = SoundDeviceAudio(output_device="USB Speaker")
+    yield audio
+    audio.close()
+
+
+async def test_a_reply_is_played_in_order_and_drain_waits_for_the_device(sd, speaker):
+    sd.write_seconds = 0.05
+    speaker.play(b"one", 24000)
+    speaker.play(b"two", 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    [stream] = sd.outputs
+    assert stream.written == [b"one", b"two"] and stream.stopped and stream.closed
+
+
+async def test_a_missing_speaker_loses_a_reply_but_not_the_bindle(sd, speaker, caplog):
+    sd.refusals = 1
+    speaker.play(b"lost", 24000)
+    speaker.play(b"lost too", 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    speaker.play(b"heard", 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    assert [stream.written for stream in sd.outputs] == [[b"heard"]]
+    assert caplog.text.count("cannot play the reply") == 1  # once a reply, not every chunk
+
+
+async def test_a_speaker_that_fails_mid_reply_loses_the_rest_of_that_reply(sd, speaker):
+    sd.failing_writes = 1
+    for chunk in (b"a", b"b", b"c"):
+        speaker.play(chunk, 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    speaker.play(b"next reply", 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    assert [stream.written for stream in sd.outputs] == [[], [b"next reply"]]
+
+
+async def test_a_speaker_that_hangs_is_waited_for_only_so_long(sd, speaker, monkeypatch):
+    monkeypatch.setattr("bindle.audio.DRAIN_SPARE_SECONDS", 0.1)
+    monkeypatch.setattr("bindle.audio.CLOSE_SECONDS", 0.1)
+    sd.hang = threading.Event()
+    speaker.play(bytes(4800), 24000)  # 0.1 s of audio
+    started = time.monotonic()
+    await asyncio.wait_for(speaker.drain(), 2)
+    assert 0.15 < time.monotonic() - started < 1
+    started = time.monotonic()
+    speaker.close()  # the program can still end
+    assert time.monotonic() - started < 0.5
+    sd.hang.set()
+
+
+def test_stopping_mid_reply_is_prompt(sd):
+    sd.write_seconds = 0.05  # each chunk takes as long to play as it lasts
+    speaker = SoundDeviceAudio()
+
+    async def interrupted_reply():
+        for _ in range(40):  # two seconds of reply
+            speaker.play(bytes(2400), 24000)
+        with suppress(TimeoutError):
+            await asyncio.wait_for(speaker.drain(), 0.1)  # Ctrl-C comes mid-reply
+
+    started = time.monotonic()
+    asyncio.run(interrupted_reply())
+    speaker.close()
+    assert time.monotonic() - started < 0.5
+    assert not speaker._player.is_alive() and len(sd.outputs[0].written) < 10
+
+
+async def test_microphone_audio_arrives_from_the_audio_thread_in_order(sd, speaker):
+    sd.heard = [bytes([i]) * 2560 for i in range(3)]
+    frames = speaker.frames()
+    assert [await anext(frames) for _ in range(3)] == sd.heard
+    await frames.aclose()
+    assert sd.input.closed
+
+
+def _wav(path, pcm, rate=16000):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return str(path)
+
+
+async def test_a_recording_stands_in_for_the_microphone(tmp_path, monkeypatch):
+    monkeypatch.setattr("bindle.audio.FRAME_SECONDS", 0)
+    first, second = b"\x01\x00" * 1280, b"\x02\x00" * 1280
+    audio = WavAudio(_wav(tmp_path / "in.wav", first + second + b"\x03\x00" * 100))
+    frames = audio.frames()
+    # A frame's worth is taken at a time; the part left over, and all after, is silence.
+    assert [await anext(frames) for _ in range(4)] == [first, second, bytes(2560), bytes(2560)]
+
+
+def test_only_a_16_khz_recording_is_taken(tmp_path):
+    with pytest.raises(ValueError):
+        WavAudio(_wav(tmp_path / "in.wav", bytes(2560), rate=8000))
+
+
+async def test_what_would_be_spoken_is_written_out(tmp_path):
+    audio = WavAudio(_wav(tmp_path / "in.wav", bytes(2560)), str(tmp_path / "out.wav"))
+    audio.play(b"\x01\x00" * 10, 24000)
+    audio.play(b"\x02\x00" * 10, 24000)
+    await audio.drain()
+    audio.close()
+    with wave.open(str(tmp_path / "out.wav"), "rb") as w:
+        assert w.getframerate() == 24000
+        assert w.readframes(20) == b"\x01\x00" * 10 + b"\x02\x00" * 10

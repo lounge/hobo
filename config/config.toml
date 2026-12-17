@@ -1,4 +1,4 @@
-# Settings for the brain. Keys and tokens go in secrets.toml (not in git).
+# Settings for Hobo. Keys and tokens go in secrets.toml (not in git).
 
 [hue]
 host = "192.168.0.6"
@@ -31,12 +31,12 @@ keep_listening_limit = 8  # at most this many commands in a row that way, so a T
                           # keep it answering; then the wake word again (0: no limit)
 
 [server]
-host = "127.0.0.1"      # use "0.0.0.0" to accept satellites on the LAN (needs a token)
+host = "127.0.0.1"      # use "0.0.0.0" to accept bindles on the LAN (needs a token)
 port = 8765
 
-[satellite]
+[bindle]
 id = "mac"
-brain_url = "ws://127.0.0.1:8765"
+hobo_url = "ws://127.0.0.1:8765"
 wake_word = "hey_jarvis"
 wake_threshold = 0.5
 interrupt = true        # "stop" cuts a reply off; so does the wake word, for a new command
