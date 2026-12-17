@@ -11,6 +11,7 @@ So far, with a bindle and Hobo on one machine:
 - Hue and Plejd lights, and Sonos playing Spotify, by voice or text.
 - Weather, news headlines, Wikipedia and sums.
 - Timers, alarms and reminders, which it says by itself when they run out.
+- Sight: "what do you see?" is answered from a picture the bindle's camera takes.
 - A conversation: it remembers what was said, takes the answer to its own
   question without the wake word, and can keep listening for the next command.
 
@@ -82,6 +83,26 @@ connected, is said as soon as one is. Nothing rings until it is stopped: it is
 said once. The chime before it is `chime` under `[timers]`: `false` for the
 words alone, or the path of a 16-bit WAV file of your own, of which at most
 five seconds are played.
+
+"What do you see?", "what am I holding?" and "is there anyone at the door?" are
+answered from a picture, taken at that moment by the camera of the bindle you
+are talking to. It needs `camera` under `[bindle]` and a model that takes
+pictures as `model` under `[vision]`. The camera is named by its number, and
+macOS asks once, when the bindle starts, whether the terminal may use it. A Mac
+numbers a nearby iPhone before its own camera: the Mac's is `1` while the phone
+offers itself (Continuity Camera) and `0` once that is switched off on the
+phone. A picture that comes out black is not sent; the assistant says it could
+not look.
+
+The model that sees is a second one on the same server as the one that talks.
+It only ever gets the picture and the question, so the one that talks can stay
+small and fast, and its answer is spoken as it is, while it is being written.
+Keep both loaded: LM Studio by default unloads one to load the other, and a
+look then takes ten seconds, not three. `lms load` with the vision model's name
+loads it to stay, until LM Studio is restarted. Most of what is left is the
+camera, which needs a second or two to open and find its exposure, longer in a
+dim room. A picture is taken only when a command asks for one, it goes to Hobo
+and that model and nowhere else, and it is not kept.
 
 Replies can be spoken by a Sonos speaker in place of the bindle's own: name the
 room as `sonos_room` under `[bindle]`. The reply plays over the music there,
