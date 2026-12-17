@@ -22,6 +22,7 @@ class Home:
     tools: list[Tool] = field(default_factory=list)
     description: str = ""
     notes: list[str] = field(default_factory=list)  # what could not be connected
+    sonos: Sonos | None = None  # the real speakers, for replies spoken through them
     _clients: list = field(default_factory=list)  # connections to close
 
     async def close(self) -> None:
@@ -81,6 +82,7 @@ async def connect_home(cfg: Config) -> Home:
         if not s.speakers:
             home.notes.append("Sonos: no speakers found.")
             return
+        home.sonos = s
         home.tools += s.tools()
         parts.append(s.describe())
 

@@ -42,7 +42,7 @@ async def handle(ws, engine: Engine) -> None:
         return
 
     name = str(hello.get("id", "bindle"))
-    session = Session(engine, ws.send, name)
+    session = Session(engine, ws.send, name, await _voice(engine, hello.get("sonos"), name))
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected", name)
     image_next = False  # the next binary frame is the picture an `image` announced
@@ -76,7 +76,22 @@ async def handle(ws, engine: Engine) -> None:
         log.info("[%s] disconnected", name)
 
 
+async def _voice(engine: Engine, room, name: str):
+    """The Sonos room a bindle wants its replies spoken in, if they can be. If not, the
+    bindle is still served: it speaks them itself."""
+    if not room or not isinstance(room, str):
+        return None
+    if engine.voice is None:
+        log.warning("[%s] wants its replies in %r, but there are no Sonos speakers", name, room)
+        return None
+    voice = await engine.voice.room(room)
+    if voice:
+        log.info("[%s] replies are spoken in %s", name, voice.name)
+    return voice
+
+
 async def build_engine(cfg: Config, dry_run: bool = False):
+    from .clips import SonosVoice
     from .stt import WhisperSTT
     from .tts import KokoroTTS
     from .vad import silero_endpointer
@@ -105,6 +120,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         new_endpointer=lambda: silero_endpointer(cfg.vad),
         new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
                                         conversation=cfg.conversation, memory=memory),
+        voice=SonosVoice(home.sonos.speakers, cfg.server.audio_port) if home.sonos else None,
     )
     return engine, home
 
@@ -147,6 +163,8 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             finally:
                 warm.cancel()
     finally:
+        if engine.voice:
+            await engine.voice.close()
         await home.close()
 
 

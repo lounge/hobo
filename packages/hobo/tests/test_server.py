@@ -159,3 +159,27 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
         serving.cancel()
         await asyncio.gather(serving, return_exceptions=True)
     assert closed == [True]
+
+
+async def test_a_bindle_that_names_a_sonos_room_has_its_replies_spoken_there(monkeypatch, caplog):
+    sessions = []
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice: sessions.append(
+        voice) or NS(close=lambda: asyncio.sleep(0)))
+    kitchen = NS(name="Kitchen")
+
+    async def room(name):
+        return kitchen if name == "kitchen" else None
+
+    engine = _engine()
+    engine.voice = NS(room=room)
+    for hello in ({"sonos": "kitchen"}, {"sonos": "garage"}, {}, {"sonos": 7}):
+        ws = FakeSocket(encode(Msg.HELLO, id="mac", **hello))
+        await handle(ws, engine)
+        assert ws.sent == [{"type": "ready"}]  # served either way: the bindle can speak
+    assert sessions == [kitchen, None, None, None]
+
+    # A pretend home, or one without Sonos: said in the log, and the bindle speaks.
+    ws = FakeSocket(encode(Msg.HELLO, id="mac", sonos="kitchen"))
+    await handle(ws, _engine())
+    assert ws.sent == [{"type": "ready"}] and sessions[-1] is None
+    assert "there are no Sonos speakers" in caplog.text
