@@ -1,8 +1,10 @@
 # Settings for Hobo. Keys and tokens go in secrets.toml (not in git).
 
 [hue]
-host = "192.168.0.6"
-bridge_id = "0000000000000000"   # used to find the bridge by mDNS if its address changes
+# The bridge's address and id. Either here or, to keep them out of git, under
+# [hue] in secrets.toml, where `hobo-hue-pair` also puts the key.
+# host = "192.168.0.2"
+# bridge_id = "001788fffe000000"   # used to find the bridge by mDNS if its address changes
 
 [llm]
 # Any OpenAI-compatible server: LM Studio (1234), Ollama (11434/v1), llama.cpp.
