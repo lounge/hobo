@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Hobo is a local voice assistant. A **bindle** (microphone, wake word, speaker) streams audio over a WebSocket to **Hobo** (speech-to-text, LLM, home control, text-to-speech). `README.md` describes usage and `roadmap.md` lists what is done and what is open.
+
+## Commands
+
+A uv workspace on Python 3.12; one virtual environment at the root.
+
+```sh
+uv sync
+uv run pytest                                             # all tests, about 12 s, no hardware or network
+uv run pytest packages/hobo/tests/test_pipeline.py        # one file
+uv run pytest packages/hobo/tests/test_llm.py -k rude_mode  # tests whose name contains this
+uv run ruff check                                         # line length 100
+
+uv run hobo --dry-run            # the server with a pretend home; needs the LLM server and speech models
+uv run bindle                    # the microphone client; start Hobo first
+uv run bindle --wav-in command.wav --wav-out reply.wav   # one turn without a microphone
+uv run hobo-cli --dry-run -v "turn off the kitchen lights"   # text straight to the LLM and tools
+uv run hobo-eval --model A --model B                     # score models on sample commands
+```
+
+`hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server (LM Studio or Ollama) at `[llm] base_url` in `config/config.toml`. The tests do not.
+
+Test files have no `__init__.py`, so their basenames must be unique across packages (hence `test_bindle_config.py`). Async tests need no marker (`asyncio_mode = "auto"`).
+
+## Architecture
+
+Three packages under `packages/`:
+
+- `protocol`: the message types shared by both sides. Its module docstring is the specification of a turn, of interruption and of turn numbers. Read it before changing either side.
+- `bindle`: the client. `client.py` is a state machine (`IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. `audio.py` holds the real and the file-based microphone and speaker, `echo.py` the WebRTC echo canceller, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`.
+- `hobo`: the server, in layers:
+  - `server.py`: one WebSocket per bindle. `build_engine` loads the models and the home once; each connection gets a `Session`.
+  - `pipeline.py`: `Session` runs one bindle's turns: endpointing (VAD), transcription, the LLM, and speech synthesized sentence by sentence while the LLM is still writing. It also listens for "stop" over a reply. `Engine` holds what all bindles share; `exclusive` runs each blocking model call in a thread, one at a time per model.
+  - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply and starts each tool the moment its arguments are complete. Works with any OpenAI-compatible server.
+  - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carries on without any that fail, and returns a `Home`: the tools plus a description of rooms and devices that goes into the system prompt. `fake_home` builds the pretend home.
+  - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`).
+
+### Things that span files
+
+- **Interruption.** The bindle keeps sending audio after `listening_end`. `Session` transcribes it every 300 ms for "stop" (`cuts_in`, `is_stop`), cancels the turn's task and sends `stop`. `Assistant._cut_short` then repairs the history, because a tool call left without its result makes the model server refuse every later request. Each `wake` carries a turn number that Hobo echoes; the bindle drops messages from an earlier turn.
+- **Tools.** A handler is an async function that returns a string for the LLM. It raises `ToolError` for a failure the LLM should explain; `final=True` also stops further tool calls that turn. `match_name` in `tools/base.py` resolves spoken names to devices. The `utterance` context variable holds what the user actually said, for tools that must not rely on the LLM's paraphrase.
+- **Adding a tool** costs the LLM speed and accuracy. Add a stand-in to `fakes.py` and cases to `CASES` in `evaluate.py`, and run `uv run hobo-eval`. Prompt changes in `llm.py` (`SYSTEM`) are judged the same way: the roadmap records rewordings that fixed one case and broke others.
+- **Prompt order.** `Assistant.system` puts what rarely changes first so the model server's prompt cache survives. The time is a tool and not a prompt line for the same reason.
+- **Tests use stand-ins, not mocks of libraries.** `hobo/fakes.py` is the pretend home, also used by `--dry-run` and `hobo-eval`; it records actions in a log that tests and eval cases assert on. `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo. `test_bindle_with_hobo.py` runs the real bindle against the real `server.handle` and `Session` over an in-memory connection.
+
+## Configuration and files
+
+- `config/config.toml` is in git. `config/secrets.toml`, `sonos_tokens.json`, `plejd_site.json` and `memory.json` are not; the setup commands write them. `HOBO_CONFIG_DIR` moves the folder, which otherwise is `config/` under the current directory, so run commands from the repository root.
+- `models/` (voice model, wake word training data) and `rec/` are not in git.
+- `tools/train_wake_word.py` is a standalone uv script with its own dependencies, not part of the workspace. It downloads about 28 GB and runs for an hour or two; do not run it casually.
+- Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket connections that send an `Origin` header (a browser).
+
+## Style
+
+Python code follows [PEP 8](https://peps.python.org/pep-0008/), except that lines may be up to 100 characters (`[tool.ruff]` in `pyproject.toml`).
+
+Comments and docstrings say why, in plain words, and the code relies on them: keep that up when changing behaviour. Commit messages follow Conventional Commits with the package as scope (`feat(bindle): ...`).
