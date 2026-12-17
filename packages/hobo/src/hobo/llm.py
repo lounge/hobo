@@ -41,6 +41,32 @@ Words only, no emoji, and never end on a question.
 Example: "Kitchen lights are off. Even you could have reached that switch.\""""
 
 MODES = ("normal", "rude")
+# A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
+# Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
+GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
+
+
+def part_of_day(now: datetime) -> str:
+    if 5 <= now.hour < 12:
+        return "morning"
+    if 12 <= now.hour < 18:
+        return "afternoon"
+    return "evening" if 18 <= now.hour < 23 else "night"
+
+
+def with_the_hour(text: str, now: datetime) -> str:
+    """What the user said, as the model is given it. A bare greeting gets the part of the
+    day added, so that "hello" at seven is answered "good morning".
+
+    Here and not in the prompt: there the clock would be read with every command and
+    change how the model takes some of them, and to ask for the time with a tool first
+    made the greeting half a second slower."""
+    words = re.sub(r"[^\w\s]", " ", text).split()
+    if not GREETING.fullmatch(" ".join(words)):
+        return text
+    part = part_of_day(now)
+    wish = "Good evening" if part == "night" else f"Good {part}"
+    return f"{text} (It is {part} now: greet me with \"{wish}\".)"
 # A reply whose last sentence is a question, whatever quote or emoji trails it.
 ASKS = re.compile(r"\?[^\w.!?]*$")
 
@@ -266,7 +292,8 @@ class Assistant:
         utterance.set(self._said)
         before = len(self.history)
         self._used = 0
-        self.history.append({"role": "user", "content": text})
+        heard = with_the_hour(text, self.now())
+        self.history.append({"role": "user", "content": heard})
         try:
             try:
                 return await self._answer(turn, start, on_text)
@@ -278,7 +305,7 @@ class Assistant:
                     raise
                 log.warning("the conversation no longer fits the model's context (%s); "
                             "starting a fresh one", e)
-                self.history[:] = [{"role": "user", "content": text}]
+                self.history[:] = [{"role": "user", "content": heard}]
                 before = 0
                 return await self._answer(turn, start, on_text)
         except asyncio.CancelledError:

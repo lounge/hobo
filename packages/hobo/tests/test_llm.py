@@ -8,7 +8,7 @@ import openai
 import pytest
 from hobo.config import ConversationConfig, LLMConfig
 from hobo.devices import fake_home
-from hobo.llm import MAX_ROUNDS, RUDE, Assistant, new_client
+from hobo.llm import MAX_ROUNDS, RUDE, Assistant, new_client, part_of_day, with_the_hour
 from hobo.memory import Memory
 
 
@@ -153,18 +153,18 @@ async def test_rude_mode_is_switched_on_and_off_by_the_model():
         [_chunk("Fine, genius.")],
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "b")])],
         [_chunk("Back to normal.")],
-        [_chunk("Hello.")],
+        [_chunk("You are welcome.")],
     )
     assistant, actions = _assistant(client)
     await assistant.ask("activate rude mode")
     await assistant.ask("normal mode")
-    await assistant.ask("hello")
+    await assistant.ask("thanks")
     system = [r["messages"][0]["content"] for r in client.requests]
     # In force from the confirmation of the very turn that switched it.
     assert [RUDE in s for s in system] == [False, True, True, False, False] and actions == []
     # And once it is off, the roasting is not left in the conversation as an example.
     assert _said(client.requests[3]) == ["activate rude mode", "normal mode"]
-    assert _said(client.requests[4]) == ["hello"]
+    assert _said(client.requests[4]) == ["thanks"]
 
 
 async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_path):
@@ -457,3 +457,34 @@ async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(cap
     assert client.requests[2]["stream_options"] == {"include_usage": True}
     await assistant.ask("fourth")  # 400: room enough, nothing more is dropped
     assert _said(client.requests[3]) == ["second", "third", "fourth"]
+
+
+@pytest.mark.parametrize("hour, wish", [(7, "morning"), (11, "morning"), (12, "afternoon"),
+                                        (17, "afternoon"), (18, "evening"), (22, "evening"),
+                                        (23, "night"), (4, "night"), (5, "morning")])
+def test_the_part_of_the_day(hour, wish):
+    assert part_of_day(datetime(2026, 12, 6, hour, 30)) == wish
+
+
+def test_a_bare_greeting_is_given_the_part_of_the_day():
+    seven, two = datetime(2026, 12, 6, 7, 5), datetime(2026, 12, 6, 2, 0)
+    for text in ("Hello.", "hi", "Hey, Hobo.", "Hi there!", "Hello there, Hobo."):
+        assert with_the_hour(text, seven) == (
+            f'{text} (It is morning now: greet me with "Good morning".)')
+    # "Good night" would send them off: in the small hours it is still an evening's greeting.
+    assert with_the_hour("Hello.", two).endswith('greet me with "Good evening".)')
+    # One that says the time of day itself, and anything more than a greeting, is left alone.
+    for text in ("Good morning.", "Hello, turn off the kitchen lights.", "Hi, what time is it?",
+                 "Hello hello hello.", "High five.", ""):
+        assert with_the_hour(text, seven) == text
+
+
+async def test_the_model_is_told_the_part_of_the_day_with_a_greeting_and_only_then():
+    client = ScriptedClient([_chunk("Good morning.")], [_chunk("Off.")])
+    assistant, _ = _assistant(client)  # at five past seven
+    await assistant.ask("Hello.")
+    await assistant.ask("turn off the kitchen lights")
+    assert _said(client.requests[1]) == [
+        'Hello. (It is morning now: greet me with "Good morning".)',
+        "turn off the kitchen lights"]
+    assert "morning" not in client.requests[1]["messages"][0]["content"]  # nor in the prompt
