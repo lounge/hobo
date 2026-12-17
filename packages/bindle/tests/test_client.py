@@ -343,3 +343,54 @@ async def test_hobo_can_stop_a_reply_that_is_playing(listen):
     assert rig.bindle.trouble is None and len(rig.links[0].wakes()) == 1 + listen
     assert [pcm for pcm, _ in rig.audio.played][1:] == ([b"Gothenburg."] if listen else [])
     await rig.stop()
+
+
+async def test_a_bindle_names_its_sonos_room_when_it_connects():
+    rig = Rig([WAKE, SPEECH], [answer_once])
+    rig.bindle.cfg.sonos_room = "Kitchen"
+    await rig.turn()
+    assert rig.links[0].received[0] == (
+        Msg.HELLO, {"id": "mac", "token": "t", "sonos": "Kitchen"})
+    await rig.stop()
+
+
+async def test_a_reply_spoken_by_a_sonos_room_is_waited_out_in_silence(monkeypatch):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+    speak_start = encode(Msg.SPEAK_START, rate=24000, remote=True, turn=1)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1), speak_start)
+        # Nothing comes while the room speaks, for longer than a reply sent here may
+        # go quiet. That is no silence of Hobo's.
+        await asyncio.sleep(0.2)
+        link.say(encode(Msg.SPEAK_END, listen=True, turn=1))
+        assert (await command(link)) == {"turn": 2, "follow_up": True}
+        link.say(encode(Msg.IDLE, turn=2))
+
+    # It could take its own speaker's sound out of the microphone's, but not the room's.
+    rig = Rig([WAKE] + [SPEECH] * 400, [hobo], cancels_echo=True)
+    await rig.turn()
+    events = rig.links[0].events
+    spoken = events[events.index(("delivered", speak_start)):
+                    events.index(("delivered", encode(Msg.SPEAK_END, listen=True, turn=1)))]
+    assert not [item for what, item in spoken if what == "sent"]
+    assert rig.audio.played == [] and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_the_wake_word_interrupts_a_reply_spoken_by_a_sonos_room():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1),
+                 encode(Msg.SPEAK_START, rate=24000, remote=True, turn=1))
+        assert (await command(link)) == {"turn": 2, "interrupted": True}
+        link.say(*reply(turn=2))  # this one the bindle speaks: the mark does not stick
+
+    rig = Rig([WAKE] + [SPEECH] * 20 + [WAKE] + [SPEECH] * 20, [hobo])
+    await rig.turn()
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.bindle.trouble is None
+    await rig.stop()

@@ -73,9 +73,9 @@ def _kinds(messages):
     return ["audio" if isinstance(m, bytes) else decode(m) for m in messages]
 
 
-def _rig(heard, keep_listening=False, **audio):
+def _rig(heard, keep_listening=False, voice=None, **audio):
     """A bindle and a hobo joined in memory. Hobo hears `heard`, one text for
-    each command in turn."""
+    each command in turn. `voice` is the Sonos rooms it can speak in."""
     cfg = Config()
     cfg.conversation.keep_listening = keep_listening
     assistant = Assistant()
@@ -88,6 +88,7 @@ def _rig(heard, keep_listening=False, **audio):
         new_endpointer=lambda: Endpointer(cfg.vad, lambda chunk: float(any(chunk)),
                                           len(SILENCE)),
         new_assistant=lambda: assistant,
+        voice=voice,
     )
     ends = []
 
@@ -193,3 +194,56 @@ async def test_after_a_stop_the_next_command_needs_no_wake_word_with_keep_listen
         await asyncio.sleep(0.001)
     assert assistant.asked == ["what is stockholm", "lights off"]
     await rig.stop()
+
+
+async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
+    # All of it real but the speaker: the bindle, Hobo's session, and the server the
+    # speaker fetches the reply from.
+    import aiohttp
+    from hobo import clips
+
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr(clips, "PLAYED_SPARE_SECONDS", 0.0)
+    fetched = []
+
+    class Speaker:
+        """Takes a clip as a Sonos speaker does: by fetching it."""
+
+        async def get_player_id(self):
+            return "RINCON_1"
+
+        async def play_clip(self, uri):
+            fetched.append(asyncio.create_task(self._fetch(uri)))
+            return [{"success": True}, {"id": "clip-1"}]
+
+        async def _fetch(self, uri):
+            async with aiohttp.ClientSession() as http, http.get(uri) as response:
+                return await response.read()
+
+        async def close(self):
+            pass
+
+    server = clips.ClipServer("127.0.0.1", 0)
+    voice = clips.SonosVoice([NS(player_name="Kitchen", uid="1", ip_address="127.0.0.1")],
+                             0, server=server, connect=lambda speaker: Speaker())
+    rig, assistant, ends = _rig(["lights off"], keep_listening=True, voice=voice)
+    rig.bindle.cfg.sonos_room = "kitchen"
+    try:
+        await rig.turn(timeout=5)
+        [(to_bindle, to_hobo)] = ends
+
+        assert assistant.asked == ["lights off"]
+        assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
+                                                      "sonos": "kitchen"})
+        assert _kinds(to_bindle.got) == [
+            (Msg.READY, {}), (Msg.LISTENING_END, {"turn": 1}),
+            (Msg.TRANSCRIPT, {"text": "lights off", "turn": 1}),
+            (Msg.SPEAK_START, {"rate": 24000, "remote": True, "turn": 1}),  # and no audio
+            (Msg.SPEAK_END, {"listen": True, "turn": 1}),
+            (Msg.IDLE, {"turn": 2}),
+        ]
+        assert (await fetched[0])[44:] == VOICE  # the room got it, after a WAV header
+        assert rig.audio.played == [] and rig.bindle.trouble is None
+        await rig.stop()
+    finally:
+        await voice.close()

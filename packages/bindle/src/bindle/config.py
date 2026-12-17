@@ -21,6 +21,10 @@ class BindleConfig:
     # Take the speaker's sound out of the microphone's. Without it, only the wake word
     # can interrupt a reply that is playing.
     echo_cancel: bool = True
+    # A Sonos room to speak the replies in, in place of this bindle's own speaker. Over
+    # a reply there only the wake word interrupts: its sound cannot be taken out of the
+    # microphone's.
+    sonos_room: str = ""
     input_device: str | int | None = None  # None is the system default
     output_device: str | int | None = None
 

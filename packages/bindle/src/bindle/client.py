@@ -42,6 +42,7 @@ class Bindle:
         self._since = time.monotonic()
         self._ws = None
         self._rate = 24000  # of the reply being played; Hobo says it in speak_start
+        self._remote = False  # the reply being given is spoken elsewhere, by a Sonos room
         self.ready = asyncio.Event()  # Hobo has accepted the bindle at least once
         self.turn_done = asyncio.Event()
         # Counts the wakes sent. Hobo marks what it sends with the number of the
@@ -87,9 +88,11 @@ class Bindle:
                     self._hush()
                     self._start_turn()
                     await self._send(encode(Msg.WAKE, turn=self._turn, interrupted=True))
-                elif self.state is State.WAITING or self.audio.cancels_echo:
+                elif self.state is State.WAITING or (
+                        self.audio.cancels_echo and not self._remote):
                     # For Hobo to hear a "stop" in. Over a reply that needs the
-                    # speaker's sound taken out, or Hobo would hear only itself.
+                    # speaker's sound taken out, or Hobo would hear only itself; of a
+                    # reply spoken by a Sonos room it cannot be.
                     await self._send(frame)
             if (self.state in (State.LISTENING, State.WAITING)
                     and time.monotonic() - self._since > STUCK_SECONDS):
@@ -158,7 +161,9 @@ class Bindle:
         while True:
             try:
                 async with connect() as ws:
-                    await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token))
+                    room = {"sonos": self.cfg.sonos_room} if self.cfg.sonos_room else {}
+                    await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token,
+                                         **room))
                     self._ws = ws
                     while True:
                         await self._on_message(await self._receive(ws))
@@ -175,8 +180,9 @@ class Bindle:
         command is when Hobo goes quiet before replying."""
         while True:
             playing_out = self._ending and not self._ending.done()
-            if self.state is not State.SPEAKING or playing_out:
+            if self.state is not State.SPEAKING or playing_out or self._remote:
                 # A reply that has ended is not waited on for more, only played out.
+                # Nor is one spoken by a Sonos room: nothing comes until it is over.
                 return await ws.recv()
             try:
                 async with asyncio.timeout(STUCK_SECONDS):
@@ -237,6 +243,7 @@ class Bindle:
                 log.debug("ignoring the rest of an earlier reply")
                 return
             self._rate = int(data.get("rate", 24000))
+            self._remote = bool(data.get("remote"))
             self._set(State.SPEAKING)
         elif kind in (Msg.SPEAK_END, Msg.IDLE):
             if self.state is State.SPEAKING:
