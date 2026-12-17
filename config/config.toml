@@ -13,6 +13,8 @@ model = "qwen/qwen3-8b"
 temperature = 0.0
 extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
 timeout_s = 30          # longest wait for the server to start or go on answering
+# context = 16384       # tokens the model is loaded with room for; the conversation is cut
+                        # back before it fills them. Not needed with LM Studio, which is asked
 
 [stt]
 model = "distil-large-v3"

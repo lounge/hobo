@@ -162,11 +162,38 @@ def listen(engine: Engine, host: str, port: int):
                             origins=[None])
 
 
+def _loaded_context(url: str, model: str) -> int | None:
+    """How many tokens of context LM Studio has loaded the model with. None if the
+    server is another kind or does not say."""
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url.rstrip("/").removesuffix("/v1") + "/api/v0/models",
+                                    timeout=3) as answer:
+            models = json.load(answer)["data"]
+        return next(int(m["loaded_context_length"]) for m in models
+                    if m["id"] == model and m.get("state") == "loaded")
+    except Exception:  # noqa: BLE001 - only LM Studio has this, and it is only a warning
+        return None
+
+
 async def _warm_up(engine: Engine, url: str) -> None:
     try:
-        await engine.new_assistant().warm_up()
+        prompt = await engine.new_assistant().warm_up()
     except Exception as e:  # noqa: BLE001 - report and keep serving
         log.warning("LLM at %s did not answer (not running, or still loading?): %s", url, e)
+        return
+    room = await asyncio.to_thread(_loaded_context, url, engine.cfg.llm.model) if prompt else None
+    if room and not engine.cfg.llm.context:
+        engine.cfg.llm.context = room  # the assistants cut their conversations back by it
+    # LM Studio loads a model with 4096 tokens unless told otherwise, and shares them
+    # among the requests it runs at once: the prompt and the tools alone are most of that.
+    if room and room < 3 * prompt:
+        log.warning("%s is loaded with a context of %d tokens, and the prompt with the tools "
+                    "takes %d: a conversation will soon not fit. Load it with more, e.g. "
+                    "`lms load %s --context-length 16384`",
+                    engine.cfg.llm.model, room, prompt, engine.cfg.llm.model)
 
 
 async def serve(cfg: Config, dry_run: bool) -> None:

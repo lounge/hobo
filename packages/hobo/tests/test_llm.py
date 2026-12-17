@@ -406,3 +406,54 @@ async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
     spoken = []
     turn = await assistant.ask("what do you see", on_text=spoken.append)
     assert spoken == ["I cannot see right now."] == [turn.reply]
+
+
+class Refusing(ScriptedClient):
+    """A model server that refuses any prompt of more than `fits` messages."""
+
+    def __init__(self, fits, *responses):
+        super().__init__(*responses)
+        self.fits = fits
+
+    async def _create(self, **kwargs):
+        if len(kwargs["messages"]) > self.fits:
+            self.requests.append(kwargs)
+            raise RuntimeError("Context size has been exceeded.")
+        return await super()._create(**kwargs)
+
+
+async def test_a_conversation_that_outgrew_the_context_is_started_afresh(caplog):
+    client = Refusing(3, [_chunk("One.")], [_chunk("Two.")])  # the prompt, and one exchange
+    assistant, _ = _assistant(client)
+    await assistant.ask("first")
+    turn = await assistant.ask("second")  # with the first it no longer fits
+    assert turn.reply == "Two." and "starting a fresh one" in caplog.text
+    assert _said(client.requests[-1]) == ["second"]
+    assert [m["content"] for m in assistant.history] == ["second", "Two."]
+
+
+async def test_a_command_that_does_not_fit_by_itself_fails_and_leaves_no_trace():
+    assistant, _ = _assistant(Refusing(1))
+    with pytest.raises(RuntimeError, match="Context size"):
+        await assistant.ask("first")
+    assert assistant.history == []
+
+
+async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(caplog):
+    def answer(text, used):  # with the server's count of the tokens, as the last chunk
+        return [_chunk(text), NS(choices=[], usage=NS(total_tokens=used))]
+
+    client = ScriptedClient(answer("One.", 300), answer("Two.", 700), answer("Three.", 400),
+                            answer("Four.", 500))
+    assistant, _ = _assistant(client)
+    assistant.cfg.context = 1000
+    assert client.requests == [] and assistant._used == 0
+    await assistant.ask("first")
+    await assistant.ask("second")  # 700 of 1000 tokens: more than may be taken
+    with caplog.at_level("INFO"):
+        await assistant.ask("third")
+    assert "700 of the model's 1000 tokens" in caplog.text
+    assert _said(client.requests[2]) == ["second", "third"]  # the oldest half is gone
+    assert client.requests[2]["stream_options"] == {"include_usage": True}
+    await assistant.ask("fourth")  # 400: room enough, nothing more is dropped
+    assert _said(client.requests[3]) == ["second", "third", "fourth"]

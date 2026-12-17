@@ -67,6 +67,18 @@ def new_client(cfg: LLMConfig):
                        max_retries=1)
 
 
+# The share of the model's context a conversation may take before its oldest half is
+# dropped. Well short of all of it: the next command and its answer must fit too, and
+# LM Studio shares the context among the requests it runs at once.
+FULL = 0.6
+
+
+def _too_long(error: Exception) -> bool:
+    """True for a model server's refusal of a prompt longer than its context: "Context
+    size has been exceeded" from LM Studio, "maximum context length" from others."""
+    return bool(re.search(r"context (size|length|window)", str(error), re.IGNORECASE))
+
+
 @dataclass
 class ToolCall:
     name: str
@@ -106,6 +118,7 @@ class Assistant:
         self.now = now
         self.rude = False
         self._start_over = False
+        self._used = 0  # tokens the last request took, prompt and answer, by the server's count
         own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
         self.tools = {t.name: t for t in [*tools, *own]}
         self._base = SYSTEM.format(devices=devices)
@@ -162,13 +175,20 @@ class Assistant:
             self._start_over = False
             self.history.clear()
         limit = self.conversation.max_messages
-        if len(self.history) < limit:
+        # By the model's own count of the last request: a few long answers (a look-up,
+        # the news) fill the context well before there are many messages.
+        full = self.cfg.context and self._used > FULL * self.cfg.context
+        if full:
+            log.info("the conversation takes %d of the model's %d tokens; dropping its "
+                     "oldest half", self._used, self.cfg.context)
+        elif len(self.history) < limit:
             return
         # Cut back to half, not to just under the limit: after a cut the model
         # server has to read the whole conversation again, so cut seldom. And
         # cut only at a user message, so a tool result keeps the call it answers.
+        size = min(limit, len(self.history)) // 2
         starts = [i for i, m in enumerate(self.history) if m["role"] == "user"]
-        keep = next((i for i in starts if len(self.history) - i <= limit // 2), len(self.history))
+        keep = next((i for i in starts if len(self.history) - i <= size), len(self.history))
         del self.history[:keep]
 
     async def _run_tool(self, name: str, raw_args: str,
@@ -221,15 +241,17 @@ class Assistant:
             "extra_body": self.cfg.extra_body or None,
         }
 
-    async def warm_up(self) -> None:
+    async def warm_up(self) -> int | None:
         """Load the model and cache the prompt, so the first real command is fast.
 
         Sends the same system prompt and tools as a real turn but stops after
-        one token, so nothing is acted on.
+        one token, so nothing is acted on. Returns how many tokens the prompt and
+        the tools take, if the server says.
         """
         request = self._request()
         request["messages"] = [*request["messages"], {"role": "user", "content": "hello"}]
-        await self.client.chat.completions.create(**request, max_tokens=1)
+        answer = await self.client.chat.completions.create(**request, max_tokens=1)
+        return getattr(getattr(answer, "usage", None), "prompt_tokens", None)
 
     async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Turn:
         """Handle one user request. `on_text` receives reply text as it is generated."""
@@ -243,9 +265,22 @@ class Assistant:
         self._said = f"{self._said} {text}" if answering else text
         utterance.set(self._said)
         before = len(self.history)
+        self._used = 0
         self.history.append({"role": "user", "content": text})
         try:
-            return await self._answer(turn, start, on_text)
+            try:
+                return await self._answer(turn, start, on_text)
+            except Exception as e:
+                # The conversation has outgrown the model's context. Every later
+                # command would fail the same way, so it is started afresh and this
+                # one asked again: unless something of it was done or said already.
+                if not (before and _too_long(e) and not turn.calls and not turn.partial):
+                    raise
+                log.warning("the conversation no longer fits the model's context (%s); "
+                            "starting a fresh one", e)
+                self.history[:] = [{"role": "user", "content": text}]
+                before = 0
+                return await self._answer(turn, start, on_text)
         except asyncio.CancelledError:
             self._cut_short(before, turn.partial)
             raise
@@ -288,7 +323,8 @@ class Assistant:
         allow_tools = True
         for _ in range(MAX_ROUNDS):
             stream = await self.client.chat.completions.create(
-                **self._request(allow_tools), stream=True
+                **self._request(allow_tools), stream=True,
+                stream_options={"include_usage": True},  # for `_forget_old`
             )
             content = turn.partial = ""
             pending: dict[int, dict] = {}  # tool calls being streamed, by index
@@ -305,6 +341,10 @@ class Assistant:
                 )
 
             async for chunk in stream:
+                if usage := getattr(chunk, "usage", None):
+                    # The most of the turn's requests: one made without the tools,
+                    # after a final error, is counted without them too.
+                    self._used = max(self._used, usage.total_tokens)
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
