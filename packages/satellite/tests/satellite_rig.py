@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 
 from protocol import Msg, decode, encode
-from satellite.client import Satellite
+from satellite.client import Satellite, State
 from satellite.config import SatelliteConfig
 
 WAKE, SPEECH, QUIET = b"wake", b"speech", b"quiet"
@@ -15,13 +15,16 @@ GONE = object()  # among what a brain says: the connection drops there
 
 class FakeAudio:
     """A microphone that hears its frames and then quiet, and a speaker that takes time to
-    play. Microphone audio used while the speaker plays is the satellite hearing its own
-    reply, and is counted in `echoes`."""
+    play. Microphone audio sent to the brain while the speaker plays, or the wake word
+    listened for over a reply the satellite is no longer in, is the satellite hearing its
+    own reply, and is counted in `echoes`."""
 
-    def __init__(self, frames=(), chunk_seconds=0.03, frame_seconds=0.002, quiet=QUIET):
+    def __init__(self, frames=(), chunk_seconds=0.03, frame_seconds=0.002, quiet=QUIET,
+                 cancels_echo=False):
+        self.cancels_echo = cancels_echo
         self._frames = list(frames)
         self.chunk_seconds, self.frame_seconds, self.quiet = chunk_seconds, frame_seconds, quiet
-        self.played, self.drains, self.echoes = [], 0, 0
+        self.played, self.drains, self.echoes, self.stops = [], 0, 0, 0
         self.quiet_at = 0.0  # when the speaker falls silent
         self.opened_at = None  # when the microphone was opened
 
@@ -45,8 +48,12 @@ class FakeAudio:
 
     async def drain(self):
         self.drains += 1
-        await asyncio.sleep(max(0.0, self.quiet_at - time.monotonic()))
-        self.quiet_at = min(self.quiet_at, time.monotonic())
+        while (left := self.quiet_at - time.monotonic()) > 0:  # stop() can cut it short
+            await asyncio.sleep(min(left, 0.002))
+
+    def stop(self):
+        self.stops += 1
+        self.quiet_at = 0.0
 
     def close(self):
         self.quiet_at = 0.0
@@ -55,9 +62,12 @@ class FakeAudio:
 class FakeWake:
     def __init__(self, audio=None, word=WAKE):
         self.audio, self.word, self.resets = audio, word, 0
+        self.satellite = None  # set by the Rig
 
     def detect(self, frame):
-        if getattr(self.audio, "playing", False):
+        # During the reply the wake word is listened for on purpose: it interrupts.
+        speaking = self.satellite and self.satellite.state is State.SPEAKING
+        if getattr(self.audio, "playing", False) and not speaking:
             self.audio.echoes += 1
         return frame == self.word
 
@@ -83,7 +93,7 @@ class Link:
         self._up, self._down = asyncio.Queue(), asyncio.Queue()
 
     async def send(self, message):
-        if isinstance(message, bytes) and self.audio.playing:
+        if isinstance(message, bytes) and self.audio.playing and not self.audio.cancels_echo:
             self.audio.echoes += 1
         item = message if isinstance(message, bytes) else decode(message)
         self.received.append(item)
@@ -125,10 +135,11 @@ async def command(link):
     return data
 
 
-def reply(text="Done.", listen=False, heard="lights off"):
-    return (encode(Msg.LISTENING_END), encode(Msg.TRANSCRIPT, text=heard),
-            encode(Msg.SPEAK_START, rate=24000), text.encode(),
-            encode(Msg.SPEAK_END, listen=listen))
+def reply(text="Done.", listen=False, heard="lights off", **turn):
+    """What a brain sends for a command; with `turn=`, marked as for that turn."""
+    return (encode(Msg.LISTENING_END, **turn), encode(Msg.TRANSCRIPT, text=heard, **turn),
+            encode(Msg.SPEAK_START, rate=24000, **turn), text.encode(),
+            encode(Msg.SPEAK_END, listen=listen, **turn))
 
 
 class Recording(Satellite):
@@ -172,6 +183,7 @@ class Rig:
         self.connect = connect or connect_to_brain
         self.satellite = Recording(SatelliteConfig(token="t"), self.audio, self.wake,
                                    connect=self.connect)
+        self.wake.satellite = self.satellite
         self.task = None
 
     def start(self):

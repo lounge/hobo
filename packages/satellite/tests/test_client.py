@@ -19,29 +19,36 @@ async def test_one_turn():
     await rig.turn()
     received = rig.links[0].received
     # Nothing is sent before the wake word, nor the wake word itself; then the command.
-    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t"}), (Msg.WAKE, {}), SPEECH]
+    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t"}), (Msg.WAKE, {"turn": 1}),
+                            SPEECH]
     assert WAKE not in received
     # The reply is played out before the wake word is listened for again.
     assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.echoes == 0
     assert rig.satellite.state is State.IDLE and rig.satellite.trouble is None
-    assert rig.wake.resets == 2  # on ready and after the turn
+    assert rig.wake.resets == 3  # on ready, once the command is in, and after the turn
     await rig.stop()
 
 
-async def test_no_audio_is_sent_once_the_brain_has_heard_enough():
+@pytest.mark.parametrize("cancels_echo", [False, True])
+async def test_what_is_heard_after_the_command_is_sent_on_unless_it_is_the_reply(cancels_echo):
     async def brain(link):
         await greet(link)
         await command(link)
-        link.say(encode(Msg.LISTENING_END))
-        await asyncio.sleep(0.05)  # transcribing, while the microphone goes on hearing
-        link.say(*reply()[1:])
+        link.say(encode(Msg.LISTENING_END, turn=1))
+        await asyncio.sleep(0.05)  # working, while the microphone goes on hearing
+        link.say(*reply(turn=1)[1:])
 
-    rig = Rig([WAKE] + [SPEECH] * 50, [brain])
+    rig = Rig([WAKE] + [SPEECH] * 300, [brain], chunk_seconds=0.1, cancels_echo=cancels_echo)
     await rig.turn()
     events = rig.links[0].events
-    after = events[events.index(("delivered", encode(Msg.LISTENING_END))):]
-    assert not [item for what, item in after if what == "sent" and is_audio(item)]
-    assert rig.satellite.trouble is None
+    audio_after = lambda message: [
+        item for what, item in events[events.index(("delivered", message)):]
+        if what == "sent" and is_audio(item)]
+    # While the brain works, for it to hear a "stop" in.
+    assert audio_after(encode(Msg.LISTENING_END, turn=1))
+    # While the reply plays, only if the reply itself is not in it.
+    assert bool(audio_after(encode(Msg.SPEAK_START, rate=24000, turn=1))) == cancels_echo
+    assert rig.satellite.trouble is None and rig.audio.echoes == 0
     await rig.stop()
 
 
@@ -52,12 +59,12 @@ async def test_a_question_is_answered_without_the_wake_word(monkeypatch):
         await greet(link)
         await command(link)
         link.say(*reply("Which room?", listen=True))
-        assert await command(link) == {"follow_up": True}
+        assert await command(link) == {"turn": 2, "follow_up": True}
         link.say(*reply("Done.", heard="the kitchen"))
 
     rig = Rig([WAKE, SPEECH], [brain])
     await rig.turn()
-    assert rig.links[0].wakes() == [{}, {"follow_up": True}]
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "follow_up": True}]
     assert [pcm for pcm, _ in rig.audio.played] == [b"Which room?", b"Done."]
     # The answer is listened for only once the question has been played out.
     assert rig.audio.echoes == 0 and rig.audio.drains == 2
@@ -84,7 +91,7 @@ async def test_listening_on_after_a_reply_ends_when_nothing_more_is_said(monkeyp
     # The wake word is listened for again.
     rig.audio.say(WAKE, SPEECH)
     await rig.turn()
-    assert rig.links[0].wakes() == [{}, {"follow_up": True}, {}]
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "follow_up": True}, {"turn": 3}]
     assert rig.audio.played[-1] == (b"Hello again.", 24000) and rig.audio.echoes == 0
     await rig.stop()
 
@@ -179,7 +186,7 @@ async def test_the_rest_of_an_abandoned_reply_does_not_strand_a_new_command(stal
     rig = Rig([WAKE] + [SPEECH] * 10, [brain])
     await rig.turn()
     assert rig.audio.played == [(b"New reply.", 24000)]
-    assert rig.satellite.trouble is None and rig.links[0].wakes() == [{}]
+    assert rig.satellite.trouble is None and rig.links[0].wakes() == [{"turn": 1}]
     await rig.stop()
 
 
@@ -210,7 +217,7 @@ async def test_a_turn_cut_off_by_the_connection_ends_and_the_next_one_works(monk
     # What was playing when the connection went was played out before the wake word was
     # listened for again.
     assert rig.audio.echoes == 0
-    assert len(rig.links) == 2 and rig.links[1].wakes() == [{}]
+    assert len(rig.links) == 2 and rig.links[1].wakes() == [{"turn": 2}]
     await rig.stop()
 
 
@@ -221,4 +228,118 @@ async def test_a_recording_is_not_used_up_before_the_brain_is_there(monkeypatch)
     await rig.turn()
     assert rig.attempts == 3 and rig.satellite.trouble is None
     assert rig.audio.played == [(b"Done.", 24000)]
+    await rig.stop()
+
+
+async def test_the_wake_word_during_a_reply_stops_it_and_starts_a_new_command():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1)[:-1])
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        # The rest of the reply that was cut off was already on its way.
+        link.say(b"It lies on fourteen islands.", encode(Msg.SPEAK_END, listen=True, turn=1))
+        for _ in range(5):
+            await link.until(is_audio)  # the new command keeps coming
+        link.say(*reply("Gothenburg is on the west coast.", heard="i meant gothenburg", turn=2))
+
+    rig = Rig([WAKE, SPEECH], [brain], chunk_seconds=0.5)
+    rig.start()
+    while rig.satellite.state is not State.SPEAKING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, *[SPEECH] * 10)
+    await rig.turn()
+    assert rig.audio.stops == 1  # the speaker was cut off, not played out
+    assert [pcm for pcm, _ in rig.audio.played] == [
+        b"Stockholm is the capital of Sweden.", b"Gothenburg is on the west coast."]
+    assert rig.satellite.states[2:] == [
+        State.LISTENING, State.WAITING, State.SPEAKING,
+        State.LISTENING, State.WAITING, State.SPEAKING, State.IDLE]
+    assert rig.satellite.trouble is None and rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_the_wake_word_while_the_brain_works_starts_a_new_command():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1))
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        # The first command turned out to be noise, as the brain said before it heard of
+        # the second. That must not end the second.
+        link.say(encode(Msg.TRANSCRIPT, text="", turn=1), encode(Msg.IDLE, turn=1))
+        for _ in range(5):
+            await link.until(is_audio)
+        link.say(*reply("Done.", turn=2))
+
+    rig = Rig([WAKE, SPEECH], [brain])
+    rig.start()
+    while rig.satellite.state is not State.WAITING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, *[SPEECH] * 10)
+    await rig.turn()
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.satellite.trouble is None
+    await rig.stop()
+
+
+async def test_a_reply_that_is_stopped_ends_the_turn_quietly():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", listen=True, turn=1))
+        assert await command(link) == {"turn": 2, "interrupted": True}
+        link.say(encode(Msg.LISTENING_END, turn=2), encode(Msg.TRANSCRIPT, text="Stop.", turn=2),
+                 encode(Msg.IDLE, turn=2))
+
+    rig = Rig([WAKE, SPEECH], [brain], chunk_seconds=0.5)
+    rig.start()
+    while not rig.audio.drains:  # the whole reply has arrived and is playing out
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    # Stopped, and not listened on after as the reply's end had asked for.
+    assert rig.links[0].wakes() == [{"turn": 1}, {"turn": 2, "interrupted": True}]
+    assert rig.audio.stops == 1 and rig.satellite.state is State.IDLE
+    await rig.stop()
+
+
+async def test_interrupting_can_be_switched_off():
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("A long reply."))
+
+    rig = Rig([WAKE, SPEECH], [brain], chunk_seconds=0.1)
+    rig.satellite.cfg.interrupt = False
+    rig.start()
+    while rig.satellite.state is not State.SPEAKING:
+        await asyncio.sleep(0.001)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.audio.stops == 0 and rig.links[0].wakes() == [{"turn": 1}]
+    await rig.stop()
+
+
+@pytest.mark.parametrize("listen", [False, True])
+async def test_the_brain_can_stop_a_reply_that_is_playing(listen):
+    async def brain(link):
+        await greet(link)
+        await command(link)
+        # All of a long reply has arrived.
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
+        while not link.audio.drains:
+            await asyncio.sleep(0.001)
+        await link.until(is_audio)  # the brain hears "stop" in this
+        link.say(encode(Msg.STOP, turn=1, listen=listen))
+        if listen:  # "no, ...": the rest is listened for, now that it is quiet
+            link.audio.chunk_seconds = 0.01
+            assert await command(link) == {"turn": 2, "follow_up": True}
+            link.say(*reply("Gothenburg.", heard="I meant Gothenburg", turn=2))
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [brain], chunk_seconds=5.0, cancels_echo=True)
+    rig.start()
+    await asyncio.wait_for(rig.satellite.turn_done.wait(), 2)  # not after five seconds
+    assert rig.audio.stops == 1 and rig.satellite.state is State.IDLE
+    assert rig.satellite.trouble is None and len(rig.links[0].wakes()) == 1 + listen
+    assert [pcm for pcm, _ in rig.audio.played][1:] == ([b"Gothenburg."] if listen else [])
     await rig.stop()

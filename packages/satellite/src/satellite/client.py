@@ -1,4 +1,9 @@
-"""The satellite's loop: wait for the wake word, send the command, play the reply."""
+"""The satellite's loop: wait for the wake word, send the command, play the reply.
+
+During the brain's work and the reply the satellite goes on listening. The wake word
+there interrupts, and what follows it is the next command. The rest of what is heard is
+sent to the brain, which listens to it for "stop"; while a reply plays, only if the
+speaker's own sound is taken out of it (`Audio.cancels_echo`)."""
 
 from __future__ import annotations
 
@@ -25,8 +30,8 @@ class State(Enum):
     OFFLINE = "offline"
     IDLE = "idle"  # waiting for the wake word
     LISTENING = "listening"  # streaming the command to the brain
-    WAITING = "waiting"  # brain is working
-    SPEAKING = "speaking"  # playing the reply; microphone ignored
+    WAITING = "waiting"  # brain is working; listening for the wake word or "stop"
+    SPEAKING = "speaking"  # playing the reply; listening for the wake word or "stop"
 
 
 class Satellite:
@@ -39,6 +44,10 @@ class Satellite:
         self._rate = 24000  # of the reply being played; the brain says it in speak_start
         self.ready = asyncio.Event()  # the brain has accepted the satellite at least once
         self.turn_done = asyncio.Event()
+        # Counts the wakes sent. The brain marks what it sends with the number of the
+        # wake it answers, so what is left of an interrupted turn can be told apart.
+        self._turn = 0
+        self._ending: asyncio.Task | None = None  # waits for the reply to have played
         self.woke = False  # the wake word has been heard at least once
         self.trouble: str | None = None  # why the last turn went wrong, if it did
         self.last_error: str | None = None  # the brain's last error message
@@ -67,9 +76,21 @@ class Satellite:
             if self.state is State.IDLE:
                 if self.wake.detect(frame):
                     self._start_turn()
-                    await self._send(encode(Msg.WAKE))
+                    await self._send(encode(Msg.WAKE, turn=self._turn))
             elif self.state is State.LISTENING:
                 await self._send(frame)
+            elif self.cfg.interrupt and self.state in (State.WAITING, State.SPEAKING):
+                if self.wake.detect(frame):
+                    # The wake word over the brain's work or its reply: another command
+                    # in place of the one being answered.
+                    log.info("interrupted")
+                    self._hush()
+                    self._start_turn()
+                    await self._send(encode(Msg.WAKE, turn=self._turn, interrupted=True))
+                elif self.state is State.WAITING or self.audio.cancels_echo:
+                    # For the brain to hear a "stop" in. Over a reply that needs the
+                    # speaker's sound taken out, or the brain would hear only itself.
+                    await self._send(frame)
             if (self.state in (State.LISTENING, State.WAITING)
                     and time.monotonic() - self._since > STUCK_SECONDS):
                 log.warning("no answer from the brain; giving up on this turn")
@@ -83,17 +104,30 @@ class Satellite:
 
     def _start_turn(self) -> None:
         self.woke = True
+        self._turn += 1
         self._replied, self._error, self._heard = False, None, ""
         self._set(State.LISTENING)
+
+    def _hush(self) -> None:
+        """Stop the speaker at once, and stop waiting for it to finish."""
+        if self._ending:
+            self._ending.cancel()
+            self._ending = None  # at once: the next reply's end must not be taken for it
+        self.audio.stop()
 
     async def _end_reply(self, listen: bool, trouble: str | None = None) -> None:
         """Let the reply play out, then listen for the answer or for the wake word. The
         microphone counts only once the speaker is quiet, or it would hear the reply."""
+        turn = self._turn
         await self.audio.drain()
-        if listen:
+        if listen and turn == self._turn:
             await asyncio.sleep(SETTLE_SECONDS)
+        if turn != self._turn:
+            return  # interrupted meanwhile: the next command is already being heard
+        if listen:
+            self._turn += 1
             # Announced before the state changes, so no audio can reach the brain first.
-            await self._send(encode(Msg.WAKE, follow_up=True))
+            await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
             self._set(State.LISTENING)
         else:
             self._finish_turn(trouble)
@@ -140,7 +174,9 @@ class Satellite:
         """The brain's next message. A reply that stops coming is given up on, as a
         command is when the brain goes quiet before replying."""
         while True:
-            if self.state is not State.SPEAKING:
+            playing_out = self._ending and not self._ending.done()
+            if self.state is not State.SPEAKING or playing_out:
+                # A reply that has ended is not waited on for more, only played out.
                 return await ws.recv()
             try:
                 async with asyncio.timeout(STUCK_SECONDS):
@@ -153,6 +189,9 @@ class Satellite:
     async def _lost(self) -> None:
         """The connection has gone, perhaps in the middle of a turn."""
         mid_turn = self.state in (State.LISTENING, State.WAITING, State.SPEAKING)
+        if self._ending:
+            self._ending.cancel()
+            self._ending = None  # at once: the next reply's end must not be taken for it
         self._set(State.OFFLINE)
         # What had arrived of a reply is still playing, and the wake word must not be
         # listened for over it once the brain is back.
@@ -172,12 +211,20 @@ class Satellite:
             kind, data = decode(message)
         except ValueError:
             return
+        if data.get("turn") not in (None, self._turn):
+            # Left over from a turn that was interrupted or given up on. Its audio is
+            # not played either: only a `speak_start` let through leads to speaking.
+            log.debug("ignoring %s from an earlier turn", kind.value)
+            return
         if kind is Msg.READY:
             self.wake.reset()
             self._set(State.IDLE)
             self.ready.set()
         elif kind is Msg.LISTENING_END:
             if self.state is State.LISTENING:  # not once the command has been given up on
+                # The wake word that started this command is still in the model's ears,
+                # and must not be taken for an interruption of it.
+                self.wake.reset()
                 self._set(State.WAITING)
         elif kind is Msg.TRANSCRIPT:
             self._heard = data.get("text") or ""
@@ -195,14 +242,32 @@ class Satellite:
             if self.state is State.SPEAKING:
                 # Also on idle: the brain sends it when a reply breaks off half-way,
                 # and listening again before that has played would hear itself.
+                if self._ending and not self._ending.done():
+                    return  # the reply has ended already and is playing out
                 if kind is Msg.SPEAK_END:
                     self._replied = True
-                await self._end_reply(listen=kind is Msg.SPEAK_END and bool(data.get("listen")))
+                # Not waited for here: a reply is sent faster than it is said, and a
+                # `stop` from the brain must get through while the rest of it plays.
+                self._ending = asyncio.create_task(self._end_reply(
+                    listen=kind is Msg.SPEAK_END and bool(data.get("listen"))))
             elif self.state is State.WAITING or (
                     kind is Msg.IDLE and self.state is State.LISTENING):
                 # Idle while listening means nothing was said. The end of a reply while
                 # listening is what is left of an earlier one, as above.
                 self._finish_turn()
+        elif kind is Msg.STOP:
+            if self.state in (State.WAITING, State.SPEAKING):
+                # The brain heard "stop". With `listen`, more than that: it wants the
+                # rest said again, now that it is quiet.
+                log.info("stopped")
+                self._hush()
+                self._replied = True  # it did answer; being cut off is no trouble
+                if data.get("listen"):
+                    self._turn += 1
+                    await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
+                    self._set(State.LISTENING)
+                else:
+                    self._finish_turn()
         elif kind is Msg.ERROR:
             self._error = self.last_error = str(data.get("message"))
             log.error("brain: %s", data.get("message"))
