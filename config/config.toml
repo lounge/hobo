@@ -2,7 +2,7 @@
 
 [hue]
 # The bridge's address and id. Either here or, to keep them out of git, under
-# [hue] in secrets.toml, where `hobo-hue-pair` also puts the key.
+# [hue] in secrets.toml, where `hobo-hue-setup` also puts the key.
 # host = "192.168.0.2"
 # bridge_id = "001788fffe000000"   # used to find the bridge by mDNS if its address changes
 

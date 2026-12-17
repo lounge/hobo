@@ -17,13 +17,13 @@ So far, with a bindle and Hobo on one machine:
 
 ```sh
 uv sync
-uv run hobo-hue-pair                 # once: press the bridge button when asked
-uv run hobo-spotify-link             # once: lets Hobo play your Spotify music on Sonos
-uv run hobo-plejd-login              # once, if you have Plejd lights: fetches the mesh key
+uv run hobo-hue-setup                # once: press the bridge button when asked
+uv run hobo-spotify-setup            # once: lets Hobo play your Spotify music on Sonos
+uv run hobo-plejd-setup              # once, if you have Plejd lights: fetches the mesh key
 ```
 
 Plejd lights are controlled over Bluetooth, so Hobo's machine must be within
-Bluetooth range of at least one Plejd device. Run `hobo-plejd-login` again after
+Bluetooth range of at least one Plejd device. Run `hobo-plejd-setup` again after
 adding or renaming devices in the Plejd app.
 
 An OpenAI-compatible LLM server must be running (LM Studio or Ollama); set its

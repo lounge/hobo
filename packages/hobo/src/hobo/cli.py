@@ -74,7 +74,7 @@ def main() -> None:
         sys.exit(_chat(args, runner.run))
 
 
-async def _pair() -> int:
+async def _hue_setup() -> int:
     from aiohue import create_app_key
     from aiohue.errors import LinkButtonNotPressed
 
@@ -99,11 +99,11 @@ async def _pair() -> int:
     return 1
 
 
-def pair_main() -> None:
-    sys.exit(asyncio.run(_pair()))
+def hue_setup_main() -> None:
+    sys.exit(asyncio.run(_hue_setup()))
 
 
-def spotify_link_main() -> None:
+def spotify_setup_main() -> None:
     """One-time: let Hobo browse Spotify through Sonos, as the Sonos app does."""
     from .config import config_dir
     from .tools.sonos import discover
@@ -133,7 +133,7 @@ def spotify_link_main() -> None:
     print(f"Linked. Test search returned {len(found)} result(s).")
 
 
-async def _plejd_login() -> int:
+async def _plejd_setup() -> int:
     import getpass
     import json
 
@@ -175,5 +175,5 @@ async def _plejd_login() -> int:
     return 0
 
 
-def plejd_login_main() -> None:
-    sys.exit(asyncio.run(_plejd_login()))
+def plejd_setup_main() -> None:
+    sys.exit(asyncio.run(_plejd_setup()))

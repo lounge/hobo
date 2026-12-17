@@ -48,7 +48,7 @@ async def connect_home(cfg: Config) -> Home:
 
     async def hue() -> None:
         if not cfg.hue.app_key:
-            home.notes.append("Hue: not paired yet, run `uv run hobo-hue-pair`.")
+            home.notes.append("Hue: not paired yet, run `uv run hobo-hue-setup`.")
             return
         try:
             systems["hue"] = await _connect_hue(cfg)
@@ -60,10 +60,10 @@ async def connect_home(cfg: Config) -> Home:
             site = load_site(config_dir())
         except (OSError, ValueError) as e:  # e.g. cut off half-way: carry on without Plejd
             home.notes.append(f"Plejd: the saved site cannot be read ({e}); "
-                              "run `uv run hobo-plejd-login` again.")
+                              "run `uv run hobo-plejd-setup` again.")
             return
         if not site:
-            return  # not set up; `uv run hobo-plejd-login` does that
+            return  # not set up; `uv run hobo-plejd-setup` does that
         try:
             client = systems["plejd"] = await PlejdClient.connect(site)
         except Exception as e:  # noqa: BLE001 - carry on without Plejd

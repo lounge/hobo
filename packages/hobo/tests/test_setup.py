@@ -5,7 +5,7 @@ import stat
 import tomllib
 
 import pytest
-from hobo.cli import spotify_link_main
+from hobo.cli import spotify_setup_main
 from hobo.config import Config, save_secret, write_private
 from hobo.devices import connect_home
 from hobo.memory import Memory
@@ -84,7 +84,7 @@ def test_the_spotify_token_is_private_even_when_linking_fails(tmp_path, monkeypa
     mask = os.umask(0o022)  # the usual one, under which a new file is readable by all
     try:
         with pytest.raises(SystemExit, match="Linking failed"):
-            spotify_link_main()
+            spotify_setup_main()
     finally:
         os.umask(mask)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600

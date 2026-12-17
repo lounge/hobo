@@ -1,7 +1,7 @@
 """Plejd lights over their Bluetooth mesh.
 
 Plejd has no local pairing. The mesh key comes from the Plejd account once
-(`hobo-plejd-login`) and is kept in config/plejd_site.json; after that the
+(`hobo-plejd-setup`) and is kept in config/plejd_site.json; after that the
 lights are controlled over Bluetooth only, through whichever Plejd device has
 the strongest signal. This machine therefore has to be within Bluetooth range
 of at least one of them.

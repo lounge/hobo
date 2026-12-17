@@ -35,13 +35,13 @@ class Item:
         return f"the {'song' if self.kind == 'track' else self.kind} {self.title}{by}"
 
 
-TOKENS_FILE = "sonos_tokens.json"  # written by `hobo-spotify-link`
+TOKENS_FILE = "sonos_tokens.json"  # written by `hobo-spotify-setup`
 
 
 def spotify_service(speaker):
     """The Spotify service as linked to this Sonos system.
 
-    Needs a one-time approval (`hobo-spotify-link`); the token is kept in the
+    Needs a one-time approval (`hobo-spotify-setup`); the token is kept in the
     config directory.
     """
     from soco.music_services import MusicService
@@ -67,7 +67,7 @@ class SpotifyLibrary:
             library = cls(spotify_service(speaker))
             library.playlists()
         except Exception as e:  # noqa: BLE001 - any failure means: carry on without it
-            log.warning("Spotify is not available (%s). Run `uv run hobo-spotify-link`.", e)
+            log.warning("Spotify is not available (%s). Run `uv run hobo-spotify-setup`.", e)
             return None
         return library
 
