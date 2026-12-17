@@ -31,13 +31,14 @@ address and model under `[llm]` in `config/config.toml`. A request that gets no
 answer is given up on after `timeout_s` (30 seconds); raise it for a model that
 takes longer than that to load. Speech models download
 themselves on first run: the voice into `models/`, Whisper into the Hugging Face
-cache, and the wake word into the installed `openwakeword` package.
+cache, and the two models openWakeWord needs for any wake word into the
+installed `openwakeword` package.
 
 ## Voice
 
 ```sh
 uv run hobo                          # terminal 1; add --dry-run for a pretend home
-uv run bindle                        # terminal 2; then say "hey jarvis, ..."
+uv run bindle                        # terminal 2; then say "hey hobo, ..."
 ```
 
 Hobo prints one timing line per command. Start Hobo first: the
@@ -54,11 +55,31 @@ are still talking, and listens on, so "stop, stop, what's Africa?" is answered
 with Africa. A "stop" that lands on a loud word of the reply can be lost, so it
 may take a second one. "No, ..." silences it once you have finished saying it;
 say what you meant again when it is quiet. The wake word
-interrupts too, and what follows it is the new command: "hey jarvis, what is
+interrupts too, and what follows it is the new command: "hey hobo, what is
 Gothenburg". This relies on echo cancellation, which takes the assistant's own
 voice out of what the microphone hears; with `echo_cancel = false` under
 `[bindle]` only the wake word interrupts a reply, and `interrupt = false`
 switches it all off.
+
+The wake word is "hey hobo". Its model comes with the bindle
+(`packages/bindle/src/bindle/hey_hobo.onnx`), so a new machine needs nothing
+more. `wake_threshold` under `[bindle]` trades missed calls against false ones,
+and `wake_word` can be the path of another openWakeWord `.onnx` model instead.
+
+The model was trained with `tools/train_wake_word.py`:
+
+```sh
+uv run tools/train_wake_word.py all --recordings me.m4a \
+    --out packages/bindle/src/bindle/hey_hobo.onnx
+```
+
+It downloads about 28 GB into `models/wake-word-training/`, has some thousand
+synthetic voices say the phrase, and takes an hour or two on the Mac. A
+recording is optional and helps a great deal: one file of you saying the phrase
+fifty times, with a pause after each. Give one for each person who will talk to
+it. It ends with a test on voices, takes of the recording and ten hours of talk
+that had no part in the training. The model may not be used commercially: the
+2000 hours of other speech it is trained against are licensed CC BY-NC-SA.
 
 To test without a microphone,
 `uv run bindle --wav-in command.wav --wav-out reply.wav` plays a 16 kHz mono
