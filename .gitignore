@@ -12,3 +12,4 @@ config/memory.json
 config/memory.json.damaged-*
 config/.*.tmp
 docs/plan.md
+rec/
