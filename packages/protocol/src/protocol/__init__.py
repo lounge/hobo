@@ -31,6 +31,15 @@ If Hobo can speak there, `speak_start` has `remote` set and no audio follows it:
 bindle sends no audio while such a reply plays, as it could not take the reply's sound
 out of it, so only the wake word interrupts one. Without `remote` the bindle speaks.
 
+Hobo can have the bindle hold a reply while someone talks over it (`pause_on_speech`
+in Hobo's config): `pause` when what they begin to say may be for it ("no, ...", "Hobo, ..."), at
+which the bindle stops playing
+but keeps what it has and what still comes, and goes on sending the microphone's audio,
+now without its own voice in it. Then either `resume`, if what was said was not for
+Hobo, and the bindle plays on from where it stopped; or `stop` as above. A `pause` can
+come before the reply does, while Hobo is still working: the reply is then held from
+its start. Anything that ends the turn or starts another ends the hold as well.
+
 Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
 one starts; the bindle drops any message whose number is not the current turn's.
@@ -69,6 +78,8 @@ class Msg(StrEnum):
     SPEAK_START = "speak_start"  # rate, remote; without `turn` if nobody asked (a timer)
     SPEAK_END = "speak_end"  # listen
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
+    PAUSE = "pause"  # hold the reply: someone is talking over it
+    RESUME = "resume"  # play on: it was not for Hobo
     IDLE = "idle"  # turn over with nothing (more) to play
     ERROR = "error"  # message
 
