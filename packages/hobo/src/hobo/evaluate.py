@@ -145,7 +145,7 @@ def _matches(expected: tuple, actual: tuple) -> bool:
     return True
 
 
-async def run(model: str | None, verbose: bool) -> None:
+async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
     cfg = load_config()
     if model:
         cfg.llm.model = model
@@ -154,6 +154,9 @@ async def run(model: str | None, verbose: bool) -> None:
     for i, (text, expected) in enumerate(CASES):
         home, actions = fake_home()
         assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
+        # The insults must not cost a command: rude mode is a longer prompt, and one
+        # that asks for more than the confirmation.
+        assistant.rude = rude
         for said in [text] if isinstance(text, str) else text:
             turn = await assistant.ask(said)
         ok = len(actions) == len(expected) and all(
@@ -169,18 +172,20 @@ async def run(model: str | None, verbose: bool) -> None:
                   f"       reply {turn.reply!r}  [{turn.timing()}]")
     await client.close()
     ms = lambda xs: f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
-    print(f"\n{cfg.llm.model}: {passed}/{len(CASES)} correct, "
+    print(f"\n{cfg.llm.model}{' in rude mode' if rude else ''}: {passed}/{len(CASES)} correct, "
           f"median time to tool call {ms(tool_times)}, median full turn {ms(totals)}")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", action="append", help="model to test; repeat to compare several")
+    p.add_argument("--rude", action="store_true",
+                   help="with rude mode on: the commands must be done all the same")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()
 
     async def all_models() -> None:
         for model in args.model or [None]:
-            await run(model, args.verbose)
+            await run(model, args.verbose, args.rude)
 
     asyncio.run(all_models())
