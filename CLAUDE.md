@@ -10,7 +10,7 @@ A uv workspace on Python 3.12; one virtual environment at the root.
 
 ```sh
 uv sync
-uv run pytest                                             # all tests, about 12 s, no hardware or network
+uv run pytest                                             # all tests, about 20 s, no hardware or network
 uv run pytest packages/hobo/tests/test_pipeline.py        # one file
 uv run pytest packages/hobo/tests/test_llm.py -k rude_mode  # tests whose name contains this
 uv run ruff check                                         # line length 100
@@ -31,7 +31,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 Three packages under `packages/`:
 
 - `protocol`: the message types shared by both sides. Its module docstring is the specification of a turn, of interruption and of turn numbers. Read it before changing either side.
-- `bindle`: the client. `client.py` is a state machine (`IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. `audio.py` holds the real and the file-based microphone and speaker, `echo.py` the WebRTC echo canceller, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`.
+- `bindle`: the client. `client.py` is a state machine (`IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. `audio.py` holds the real and the file-based microphone and speaker (which can be paused and played on), `echo.py` the WebRTC echo canceller, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`.
 - `hobo`: the server, in layers:
   - `server.py`: one WebSocket per bindle. `build_engine` loads the models and the home once; each connection gets a `Session`.
   - `pipeline.py`: `Session` runs one bindle's turns: endpointing (VAD), transcription, the LLM, and speech synthesized sentence by sentence while the LLM is still writing. It also listens for "stop" over a reply. `Engine` holds what all bindles share; `exclusive` runs each blocking model call in a thread, one at a time per model.
@@ -43,7 +43,7 @@ Three packages under `packages/`:
 
 ### Things that span files
 
-- **Interruption.** The bindle keeps sending audio after `listening_end`. `Session` transcribes it every 300 ms for "stop" (`cuts_in`, `is_stop`), cancels the turn's task and sends `stop`. `Assistant._cut_short` then repairs the history, because a tool call left without its result makes the model server refuse every later request. Each `wake` carries a turn number that Hobo echoes; the bindle drops messages from an earlier turn.
+- **Interruption.** The bindle keeps sending audio after `listening_end`. `Session` transcribes it every 300 ms for "stop" (`cuts_in`, `is_stop`), cancels the turn's task and sends `stop`. `Assistant._cut_short` then repairs the history, because a tool call left without its result makes the model server refuse every later request. Each `wake` carries a turn number that Hobo echoes; the bindle drops messages from an earlier turn. With `pause_on_speech`, `Session._hold` sends `pause` when what has been overheard so far begins with a word that may interrupt (`may_cut_in`: "no", "wait", the name "hobo"), and when the person has finished either `stop`, or `resume` if it was not for Hobo. It does not hold at the first sound of a voice: music in the room then held every reply. A whole command heard over a held reply is kept (`_carry`) and answered at the bindle's next `wake` without being listened for again.
 - **Speaking unasked.** `Session.announce` is how Hobo says something no command asked for; a timer that runs out reaches it through `Engine._ring`. It waits until no command is being heard or answered and, by Hobo's own count of the audio it sent (`_quiet_at`), the bindle's speaker is quiet, then runs as the turn so that "stop" and the wake word cut it off like a reply. Its messages carry no turn number. The bindle needed no change for it, and the protocol's docstring says what a bindle must do.
 - **Tools.** A handler is an async function that returns a string for the LLM. It raises `ToolError` for a failure the LLM should explain; `final=True` also stops further tool calls that turn. `match_name` in `tools/base.py` resolves spoken names to devices. The `utterance` context variable holds what the user actually said, for tools that must not rely on the LLM's paraphrase, and `asker` which bindle they said it to.
 - **Adding a tool** costs the LLM speed and accuracy. Add a stand-in to `fakes.py` and cases to `CASES` in `evaluate.py`, and run `uv run hobo-eval`. Prompt changes in `llm.py` (`SYSTEM`) are judged the same way: the roadmap records rewordings that fixed one case and broke others.

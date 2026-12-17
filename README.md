@@ -55,7 +55,13 @@ To interrupt it while it is working or talking, just say "stop" (or "shut up",
 are still talking, and listens on, so "stop, stop, what's Africa?" is answered
 with Africa. A "stop" that lands on a loud word of the reply can be lost, so it
 may take a second one. "No, ..." silences it once you have finished saying it;
-say what you meant again when it is quiet. The wake word
+say what you meant again when it is quiet. With `pause_on_speech` under
+`[conversation]` the reply is held as soon as you are heard to begin with "no",
+"wait" or its name, so that the rest of what you say is heard without its voice
+on top of yours, and "no, turn on the kitchen lights" or "Hobo, what's the
+time" is done without being said again. If you were talking to someone else
+("nobody knows"), it plays on from where it stopped when you have finished.
+Other talk and music in the room do not hold it. The wake word
 interrupts too, and what follows it is the new command: "hey hobo, what is
 Gothenburg". This relies on echo cancellation, which takes the assistant's own
 voice out of what the microphone hears; with `echo_cancel = false` under
