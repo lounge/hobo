@@ -5,6 +5,9 @@
 #     "piper-tts", "kokoro-onnx", "torch", "huggingface_hub",
 # ]
 # ///
+# What this script needs is listed above and installed by `uv run` in a place of its
+# own, not in the workspace's .venv, where an editor looks for it.
+# pyright: reportMissingImports=false
 """Train an openWakeWord model for a wake phrase from synthetic speech.
 
     uv run tools/train_wake_word.py all --recordings me.m4a
@@ -437,7 +440,7 @@ def _windows(job: tuple) -> np.ndarray:
     rng = np.random.default_rng(seed)
     if leads is None:  # recordings of one person: said faster and slower, higher and lower
         from scipy.signal import resample
-        clips = [resample(c, int(len(c) * rng.uniform(0.8, 1.25))).astype(np.int16)
+        clips = [np.asarray(resample(c, int(len(c) * rng.uniform(0.8, 1.25)))).astype(np.int16)
                  for c in clips]
         leads = [None] * len(clips)
     audio = np.stack([
@@ -646,9 +649,9 @@ def train(cfg: argparse.Namespace) -> None:
                *((n.weight.detach().cpu().numpy(), n.bias.detach().cpu().numpy())
                  if n else (None, None)))
               for lin, n in zip(linear, [*norms, None])]
-    # The threshold that kept it quiet enough through those hours becomes a score of
+    # The threshold that keeps it quiet enough through those hours becomes a score of
     # 0.5. The test counts false wakes on other hours than these.
-    layers[-1][1][:] -= at
+    layers[-1][1][:] -= quiet_threshold(logits(val), cfg.max_false_per_hour * hours)
     export(layers, cfg.out)
     print("saved", cfg.out, flush=True)
 
@@ -666,7 +669,11 @@ def _listen(job: tuple) -> list[float]:
     for clip in clips:
         audio = in_a_room(clip, rng, _sound(work, "noise_test"), _rooms(work), 38 * FRAME,
                           int(2.2 * SR))
-        got = [max(m.predict(audio[k:k + FRAME]).values()) for k in range(0, len(audio), FRAME)]
+        got = []
+        for k in range(0, len(audio), FRAME):
+            scores = m.predict(audio[k:k + FRAME])
+            assert isinstance(scores, dict)  # a pair only with `timing=True`
+            got.append(max(scores.values()))
         best.append(float(max(got[12:])))  # the first second may still be the last clip
     return best
 
@@ -683,7 +690,8 @@ def evaluate(cfg: argparse.Namespace) -> None:
     for k in range(0, len(held_out), 64):
         windows = np.lib.stride_tricks.sliding_window_view(
             held_out[k:k + 64].astype(np.float32), 16, axis=1).transpose(0, 1, 3, 2)
-        scores = session.run(None, {"x": np.ascontiguousarray(windows.reshape(-1, 16, 96))})[0]
+        scores = np.asarray(
+            session.run(None, {"x": np.ascontiguousarray(windows.reshape(-1, 16, 96))})[0])
         quiet += list(scores.reshape(len(windows), -1))
     hours = sum(map(len, quiet)) * 0.08 / 3600
 
@@ -718,7 +726,7 @@ STEPS = {"fetch": fetch, "synth": synth, "features": features, "train": train, "
 
 def main() -> None:
     models = Path(os.environ.get("HOBO_MODELS_DIR", "models"))  # where Hobo keeps its own
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     p.add_argument("step", choices=[*STEPS, "all"])
     p.add_argument("--phrase", default="hey hobo")
     p.add_argument("--soundalikes", type=Path,
