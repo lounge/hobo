@@ -31,7 +31,15 @@ adding or renaming devices in the Plejd app.
 An OpenAI-compatible LLM server must be running (LM Studio or Ollama); set its
 address and model under `[llm]` in `config/config.toml`. A request that gets no
 answer is given up on after `timeout_s` (30 seconds); raise it for a model that
-takes longer than that to load. Speech models download
+takes longer than that to load. Give the model room: the prompt with the tools
+is about 2600 tokens, and LM Studio loads a model with a context of 4096 unless
+told otherwise, shared by the requests it runs at once. `lms load` with the
+model's name and `--context-length 16384` is enough. Hobo warns at startup when
+there is too little. It drops the oldest half of a conversation once that
+takes more than six tenths of the context, by the model server's own count;
+LM Studio is asked how much there is, and for another server it is `context`
+under `[llm]`. Should a conversation outgrow the context all the same, it is
+started afresh rather than failing. Speech models download
 themselves on first run: the voice into `models/`, Whisper into the Hugging Face
 cache, and the two models openWakeWord needs for any wake word into the
 installed `openwakeword` package.
@@ -71,8 +79,12 @@ switches it all off.
 
 "Set a timer for ten minutes", "set a pasta timer for eight minutes", "remind me
 at seven to call mom" and "wake me at 6:30 tomorrow" set a timer, and
-"how long is left?" and "cancel the pasta timer" ask about one and end it. When
-it runs out the bindle it was set from chimes and says so, without the wake
+"how long is left?" and "cancel the pasta timer" ask about one and end it.
+"Turn off the bedroom lights in ten minutes" and "play some music at nine" are
+put off the same way, and done then without a word; only if it could not be
+done does the assistant say so.
+
+When a timer runs out the bindle it was set from chimes and says so, without the wake
 word: after the command or reply that is under way, never into it. "Stop" over
 it silences it. The wake word does too, and it is then said once more after
 your command, in case it was cut off before you heard what it was. "At seven"
