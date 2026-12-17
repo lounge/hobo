@@ -42,6 +42,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The chime before a timer can be switched off or be a WAV file of one's own (`chime` under `[timers]`)
 - [x] A reply is held when someone begins with "no", "wait" or "hobo" over it, and plays on if it was not for the assistant (`pause_on_speech`; `pause` and `resume` in the protocol). Holding at the first sound of a voice was tried first: music in the room then held every reply
 - [x] A command said over a reply without the wake word ("no, turn on the kitchen lights", "Hobo, what's the time") is done without being said again, the reply having been held for it
+- [x] Camera: "what do you see?" is answered from a picture the bindle takes when Hobo asks (`look` and `image` in the protocol, `camera` under `[bindle]`), by a vision model of its own (`[vision] model`) so the one that talks stays small
+- [x] A look went from 11 s to about 3 s: both models kept loaded, a smaller picture (768 pixels), the picture taken when the exposure has nearly settled, and the vision model's answer spoken as it is written, not reworded by the model that talks
 
 ## Talking
 
@@ -72,7 +74,11 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] PS5: wake from rest mode, say whether it is on, resting or off
 - [ ] TV follows the PS5 (this should probably work out of the box, the tv starts when the ps5 is started)
-- [ ] Camera: "what do you see?" with a local vision model (the protocol already has `image`; Hobo only logs it)
+- [ ] Keep the vision model loaded beside the one that talks without a hand: LM Studio unloads one to load the other, and a look took 11 s. `lms load qwen/qwen3.5-9b` keeps it, but only until LM Studio restarts. One model for both is the other way, but `qwen3.5-9b` scored 68/74 against 72/74 and was three times slower to a tool call
+- [ ] A look still takes about 3 s: 1.3 s of it is the camera opening and finding its exposure (2.5 s in a dim room), 0.8 s the vision model reading the picture. Warming the camera at the wake word would save most of the first, at the price of its light coming on with every command
+- [ ] A reply the vision model gives is in its own words: rude mode does not colour it
+- [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not
+- [ ] A picture nobody asked for (motion, a doorbell): Hobo logs it and does nothing
 - [ ] Phone: send things to the phone ("send that to my phone")
 - [-] Controll the Ring camera? - NOPE NO GO!
 
