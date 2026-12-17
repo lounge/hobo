@@ -40,6 +40,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Hobo speaks without being asked: a timer that runs out is said, after a chime, by the bindle it was set from, once no command is being heard or answered (no `turn` on those messages in the protocol)
 - [x] "Stop" silences a timer being said; the wake word does too, and it is then said once more after the command
 - [x] The chime before a timer can be switched off or be a WAV file of one's own (`chime` under `[timers]`)
+- [x] A reply is held when someone begins with "no", "wait" or "hobo" over it, and plays on if it was not for the assistant (`pause_on_speech`; `pause` and `resume` in the protocol). Holding at the first sound of a voice was tried first: music in the room then held every reply
+- [x] A command said over a reply without the wake word ("no, turn on the kitchen lights", "Hobo, what's the time") is done without being said again, the reply having been held for it
 
 ## Talking
 
@@ -78,7 +80,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Hobo Web dashboard
 
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
-- [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
+- [ ] A command said over a reply with nothing before it ("turn on the kitchen lights"): only "stop", or one that begins "no", "wait" or "hobo", is taken as meant for the assistant; anything else could be talk in the room or the music
 
 - [ ] A better "hey hobo": it hears the one recorded voice nine times in ten, strangers eight in ten. Retrain with a recording from each person who will talk to it, and with TV and music among what it must stay quiet through (`models/hey_hobo.retrain-poc.onnx` is a first retraining, no better than the one in use)
 - [ ] Hobo on the PC
