@@ -25,6 +25,9 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Remember the current conversation: the last 40 messages
 - [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
 - [x] Keep listening: after any reply the next command needs no wake word, until nothing is said or `keep_listening_limit` commands have followed each other (`keep_listening`)
+- [x] Interrupt: "stop" or "shut up" said over a reply, or while it is working, cuts it off, with no wake word; so does the wake word, and what follows it is the new command
+- [x] Echo cancellation on the satellite, so that it hears a person over its own voice
+- [x] A turn number in the protocol, so a message left over from an interrupted turn cannot end the next one
 - [x] Rude mode: "activate rude mode" / "normal mode"
 - [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
 - [x] Weather: now, today, tomorrow or the week ahead, at home or in a named place (Open-Meteo)
@@ -61,7 +64,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 ## System
 
-- [ ] A turn number in the protocol, so a message left over from an abandoned turn cannot end the next one
+- [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
+- [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
 
 - [ ] Brain on the PC
 - [ ] Raspberry Pi satellite

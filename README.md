@@ -48,6 +48,18 @@ After a reply the assistant listens on, so the next command needs no wake word
 (`keep_listening` under `[conversation]`). A few seconds of quiet, or a lone
 "okay" or "thanks", ends that; so do `keep_listening_limit` commands in a row.
 
+To interrupt it while it is working or talking, just say "stop" (or "shut up",
+"never mind", "be quiet"): it falls silent at the first one it hears, while you
+are still talking, and listens on, so "stop, stop, what's Africa?" is answered
+with Africa. A "stop" that lands on a loud word of the reply can be lost, so it
+may take a second one. "No, ..." silences it once you have finished saying it;
+say what you meant again when it is quiet. The wake word
+interrupts too, and what follows it is the new command: "hey jarvis, what is
+Gothenburg". This relies on echo cancellation, which takes the assistant's own
+voice out of what the microphone hears; with `echo_cancel = false` under
+`[satellite]` only the wake word interrupts a reply, and `interrupt = false`
+switches it all off.
+
 To test without a microphone,
 `uv run satellite --wav-in command.wav --wav-out reply.wav` plays a 16 kHz mono
 recording as if it were spoken and saves the reply. It exits with an error and
