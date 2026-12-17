@@ -481,3 +481,67 @@ async def test_a_hold_ends_with_the_turn_or_the_connection():
     assert rig.audio.held is None  # played out, not kept for a hobo that is not there
     assert rig.bindle.trouble == "the connection to Hobo was lost"
     await rig.stop()
+
+
+class Camera:
+    def __init__(self, picture=b"\xff\xd8 a picture"):
+        self.picture, self.snaps = picture, 0
+
+    def snap(self):
+        self.snaps += 1
+        if isinstance(self.picture, Exception):
+            raise self.picture
+        return self.picture
+
+
+async def test_a_bindle_with_a_camera_says_so_and_sends_a_picture_when_asked():
+    async def hobo(link):
+        kind, hello = await link.until(lambda item: True)
+        assert kind is Msg.HELLO and hello["camera"] is True
+        link.say(encode(Msg.READY))
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.LOOK, turn=1))
+        await link.until(lambda item: not is_audio(item) and item[0] is Msg.IMAGE)
+        link.say(*reply("A red mug.", turn=1)[2:])
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo])
+    rig.bindle.camera = camera = Camera()
+    await rig.turn()
+    got = rig.links[0].received
+    at = got.index((Msg.IMAGE, {"turn": 1}))
+    # The picture comes right after its message, though audio is sent all the while.
+    assert got[at + 1] == camera.picture and camera.snaps == 1
+    assert rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_a_camera_that_fails_is_told_to_hobo_and_no_picture_follows(caplog):
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.LOOK, turn=1))
+        _, said = await link.until(lambda item: not is_audio(item) and item[0] is Msg.IMAGE)
+        assert said == {"failed": "the camera could not be opened", "turn": 1}
+        link.say(*reply("I cannot see.", turn=1)[2:])
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo])
+    rig.bindle.camera = Camera(RuntimeError("the camera could not be opened"))
+    await rig.turn()
+    assert "could not take a picture" in caplog.text
+    await rig.stop()
+
+
+async def test_a_bindle_without_a_camera_does_not_offer_one():
+    async def hobo(link):
+        _, hello = await link.until(lambda item: True)
+        assert "camera" not in hello
+        link.say(encode(Msg.READY))
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.LOOK, turn=1))  # asked all the same
+        _, said = await link.until(lambda item: not is_audio(item) and item[0] is Msg.IMAGE)
+        assert said == {"failed": "this bindle has no camera", "turn": 1}
+        link.say(*reply(turn=1)[2:])
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo])
+    await rig.turn()
+    await rig.stop()

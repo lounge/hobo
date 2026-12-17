@@ -25,6 +25,9 @@ class BindleConfig:
     # a reply there only the wake word interrupts: its sound cannot be taken out of the
     # microphone's.
     sonos_room: str = ""
+    # The camera Hobo may look through when asked what it sees: its number (0 is the
+    # first), or the path of a picture to send in its place. None: no camera.
+    camera: int | str | None = None
     input_device: str | int | None = None  # None is the system default
     output_device: str | int | None = None
 

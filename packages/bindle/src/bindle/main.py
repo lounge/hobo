@@ -6,6 +6,7 @@ import logging
 import sys
 
 from .audio import SoundDeviceAudio, WavAudio
+from .camera import open_camera
 from .client import Bindle
 from .config import load_config
 from .wakeword import WakeWord, phrase
@@ -22,7 +23,10 @@ async def _run(args: argparse.Namespace) -> str | None:
     else:
         audio = SoundDeviceAudio(cfg.input_device, cfg.output_device,
                                  _echo_canceller() if cfg.echo_cancel else None)
-    bindle = Bindle(cfg, audio, wake)
+    camera = open_camera(cfg.camera)
+    if hasattr(camera, "allow"):
+        camera.allow()  # here, on the main thread, where macOS can ask for permission
+    bindle = Bindle(cfg, audio, wake, camera=camera)
     logging.getLogger("bindle").info('say "%s" (hobo: %s)', phrase(cfg.wake_word),
                                      cfg.hobo_url)
     task = asyncio.create_task(bindle.run())

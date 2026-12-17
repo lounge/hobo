@@ -35,9 +35,15 @@ class State(Enum):
 
 
 class Bindle:
-    def __init__(self, cfg: BindleConfig, audio: Audio, wake, connect=None) -> None:
+    def __init__(self, cfg: BindleConfig, audio: Audio, wake, connect=None,
+                 camera=None) -> None:
         self.cfg, self.audio, self.wake = cfg, audio, wake
+        self.camera = camera  # a `Camera`, or None: Hobo is then not offered one
         self._connect = connect
+        # A picture is two messages that must arrive together, and the microphone's
+        # audio is sent all the while: one sender at a time.
+        self._sending = asyncio.Lock()
+        self._looks: set[asyncio.Task] = set()
         self.state = State.OFFLINE
         self._since = time.monotonic()
         self._ws = None
@@ -99,11 +105,31 @@ class Bindle:
                 log.warning("no answer from Hobo; giving up on this turn")
                 self._finish_turn("Hobo did not answer")
 
-    async def _send(self, message: str | bytes) -> None:
+    async def _send(self, message: str | bytes, then: bytes | None = None) -> None:
+        """Send a message, and `then` right after it with nothing in between."""
         try:
-            await self._ws.send(message)
+            async with self._sending:
+                await self._ws.send(message)
+                if then is not None:
+                    await self._ws.send(then)
         except Exception:  # noqa: BLE001 - the link task notices and reconnects
             log.debug("send failed")
+
+    async def _look(self, turn: int | None) -> None:
+        """Take a picture for Hobo, which asked for one, or tell it why not."""
+        mark = {} if turn is None else {"turn": turn}
+        try:
+            if self.camera is None:
+                raise RuntimeError("this bindle has no camera")
+            # In a thread: a camera takes a moment to open, and the microphone's audio
+            # and Hobo's messages must go on meanwhile.
+            picture = await asyncio.to_thread(self.camera.snap)
+        except Exception as e:  # noqa: BLE001 - whatever the camera made of it, Hobo is told
+            log.warning("could not take a picture: %s", e)
+            await self._send(encode(Msg.IMAGE, failed=str(e) or type(e).__name__, **mark))
+            return
+        log.info("took a picture")
+        await self._send(encode(Msg.IMAGE, **mark), then=picture)
 
     def _start_turn(self) -> None:
         self.woke = True
@@ -162,9 +188,11 @@ class Bindle:
         while True:
             try:
                 async with connect() as ws:
-                    room = {"sonos": self.cfg.sonos_room} if self.cfg.sonos_room else {}
+                    has = {"sonos": self.cfg.sonos_room} if self.cfg.sonos_room else {}
+                    if self.camera:
+                        has["camera"] = True
                     await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token,
-                                         **room))
+                                         **has))
                     self._ws = ws
                     while True:
                         await self._on_message(await self._receive(ws))
@@ -277,6 +305,11 @@ class Bindle:
                     self._set(State.LISTENING)
                 else:
                     self._finish_turn()
+        elif kind is Msg.LOOK:
+            # Not waited for here: Hobo may have more to say meanwhile, such as `stop`.
+            look = asyncio.create_task(self._look(data.get("turn")))
+            self._looks.add(look)
+            look.add_done_callback(self._looks.discard)
         elif kind is Msg.PAUSE:
             if self.state in (State.WAITING, State.SPEAKING):
                 # Someone is talking over the reply, or over Hobo's work on it. It is

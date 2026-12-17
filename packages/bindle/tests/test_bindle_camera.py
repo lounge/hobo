@@ -1,0 +1,92 @@
+"""The camera, with a stand-in for OpenCV."""
+
+import sys
+
+import numpy as np
+import pytest
+from bindle.camera import FileCamera, WebCamera, open_camera
+
+
+class FakeCV:
+    """Stands in for the cv2 module: a camera that gives `frames`, then nothing."""
+
+    INTER_AREA, IMWRITE_JPEG_QUALITY = 3, 1
+
+    def __init__(self, frames=(), opens=True):
+        self.frames, self.opens = list(frames), opens
+        self.opened, self.released, self.encoded = [], 0, []
+
+    def VideoCapture(self, index):
+        self.opened.append(index)
+        return self
+
+    def isOpened(self):
+        return self.opens
+
+    def read(self):
+        return (True, self.frames.pop(0)) if self.frames else (False, None)
+
+    def release(self):
+        self.released += 1
+
+    def resize(self, frame, size, interpolation):
+        return np.zeros((size[1], size[0], 3), np.uint8)
+
+    def imencode(self, kind, frame, options):
+        self.encoded.append((kind, frame.shape, options))
+        return True, np.frombuffer(b"\xff\xd8 jpeg", np.uint8)
+
+
+def _frame(width, height, value=0):
+    return np.full((height, width, 3), value, np.uint8)
+
+
+def test_a_picture_is_taken_once_the_camera_has_found_its_light_and_made_smaller(monkeypatch):
+    # The early frames are black and brighten; the camera is wider than a model needs.
+    light = [0, 0, 0, 10, 30, 50, 60, 66, 70, 72, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73]
+    cv = FakeCV([_frame(1920, 1080, value=v) for v in light])
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    assert WebCamera(1).snap() == b"\xff\xd8 jpeg"
+    assert cv.opened == [1] and cv.released == 1  # closed again: its light goes out
+    assert cv.encoded == [(".jpg", (432, 768, 3), [1, 80])]
+    assert len(cv.frames) == 6  # read until it was steady, and no longer
+
+
+def test_a_black_picture_is_not_sent(monkeypatch):
+    cv = FakeCV([_frame(640, 480) for _ in range(200)])
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    with pytest.raises(RuntimeError, match="camera 0 gave a black picture"):
+        WebCamera().snap()
+    assert cv.released == 1 and len(cv.frames) == 110 and not cv.encoded
+
+
+def test_the_camera_is_opened_once_to_be_allowed(monkeypatch):
+    cv = FakeCV()
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    WebCamera(1).allow()
+    assert cv.opened == [1] and cv.released == 1
+
+
+def test_a_small_picture_is_left_as_it_is(monkeypatch):
+    cv = FakeCV([_frame(640, 480, value=90)])
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    WebCamera().snap()
+    assert cv.encoded[0][1] == (480, 640, 3)
+
+
+@pytest.mark.parametrize("cv, why", [(FakeCV(opens=False), "could not be opened"),
+                                     (FakeCV(), "gave no picture")])
+def test_a_camera_that_gives_nothing_says_so_and_is_closed(monkeypatch, cv, why):
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    with pytest.raises(RuntimeError, match=why):
+        WebCamera().snap()
+    assert cv.released == 1
+
+
+def test_the_camera_is_what_the_config_names(tmp_path):
+    assert open_camera(None) is None and open_camera("") is None
+    assert isinstance(open_camera(0), WebCamera) and open_camera(2).index == 2
+    picture = tmp_path / "door.jpg"
+    picture.write_bytes(b"\xff\xd8 a file")
+    camera = open_camera(str(picture))
+    assert isinstance(camera, FileCamera) and camera.snap() == b"\xff\xd8 a file"
