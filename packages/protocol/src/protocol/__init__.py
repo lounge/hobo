@@ -1,7 +1,8 @@
 """Messages between a bindle and Hobo, over one WebSocket.
 
 Text frames carry JSON control messages (below). Binary frames carry audio, except
-the one right after an `image` message, which is that picture:
+the one right after an `image` message, which is that picture (the two are sent
+together, with no audio between them):
 bindle to Hobo is 16 kHz 16-bit mono PCM while Hobo is listening;
 Hobo to bindle is 16-bit mono PCM at the rate given in `speak_start`.
 
@@ -40,6 +41,13 @@ Hobo, and the bindle plays on from where it stopped; or `stop` as above. A `paus
 come before the reply does, while Hobo is still working: the reply is then held from
 its start. Anything that ends the turn or starts another ends the hold as well.
 
+A bindle with a camera says so with `camera` in `hello`. Hobo then asks it for a
+picture with `look`, when a command needs one ("what do you see?"), and the bindle
+answers with `image` and, as the next binary frame, the picture as a JPEG, under a thousand
+pixels on its longer side. If it cannot take one, it answers with `image` that
+has `failed` set to the reason, and no frame follows. A bindle without a camera is not
+asked.
+
 Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
 one starts; the bindle drops any message whose number is not the current turn's.
@@ -65,11 +73,12 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 class Msg(StrEnum):
     # bindle -> Hobo
-    HELLO = "hello"  # id, token, sonos
+    HELLO = "hello"  # id, token, sonos, camera
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
     EVENT = "event"  # name, data: anything else a bindle notices (e.g. a person at the door)
-    IMAGE = "image"  # announces one binary frame holding a JPEG (reserved for the camera)
+    # Announces one binary frame holding a JPEG: the answer to `look`. Or `failed`: no picture.
+    IMAGE = "image"
     # Hobo -> bindle
     READY = "ready"
     # These carry the `turn` of the wake they belong to, up to `idle`.
@@ -78,6 +87,7 @@ class Msg(StrEnum):
     SPEAK_START = "speak_start"  # rate, remote; without `turn` if nobody asked (a timer)
     SPEAK_END = "speak_end"  # listen
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
+    LOOK = "look"  # take a picture and send it as `image`
     PAUSE = "pause"  # hold the reply: someone is talking over it
     RESUME = "resume"  # play on: it was not for Hobo
     IDLE = "idle"  # turn over with nothing (more) to play
