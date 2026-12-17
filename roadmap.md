@@ -3,7 +3,7 @@
 What the assistant can do and what is still to come, tracked as a checklist.
 
 Every tool added to the prompt costs the LLM some speed and accuracy, so run
-`uv run brain-eval` when adding one.
+`uv run hobo-eval` when adding one.
 
 ## Done
 
@@ -19,14 +19,14 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Music: say what is playing
 - [x] Music: group and ungroup Sonos rooms
 - [x] Music: volume, pause and new music in all rooms at once, or in one room "only"
-- [x] Pretend home (`--dry-run`) and model comparison (`brain-eval`)
+- [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
 - [x] Know the time, date and weekday
 - [x] Start a fresh conversation after 3 minutes of quiet
 - [x] Remember the current conversation: the last 40 messages
 - [x] Follow-up questions: after a reply that asks something, listen for the answer without a new wake word
 - [x] Keep listening: after any reply the next command needs no wake word, until nothing is said or `keep_listening_limit` commands have followed each other (`keep_listening`)
 - [x] Interrupt: "stop" or "shut up" said over a reply, or while it is working, cuts it off, with no wake word; so does the wake word, and what follows it is the new command
-- [x] Echo cancellation on the satellite, so that it hears a person over its own voice
+- [x] Echo cancellation on the bindle, so that it hears a person over its own voice
 - [x] A turn number in the protocol, so a message left over from an interrupted turn cannot end the next one
 - [x] Rude mode: "activate rude mode" / "normal mode"
 - [x] Long-term memory: "remember that ..." / "forget ...", kept in `config/memory.json`
@@ -41,9 +41,9 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
 
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
-- [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `brain-eval`; try a larger model)
+- [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `hobo-eval`; try a larger model)
 - [ ] Remember things without being asked
-- [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `brain-eval`, where the larger models tried score lower overall)
+- [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `hobo-eval`, where the larger models tried score lower overall)
 
 ## Music
 
@@ -59,7 +59,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] PS5: wake from rest mode, say whether it is on, resting or off
 - [ ] TV follows the PS5 (this should probably work out of the box, the tv starts when the ps5 is started)
-- [ ] Camera: "what do you see?" with a local vision model (the protocol already has `image`; the brain only logs it)
+- [ ] Camera: "what do you see?" with a local vision model (the protocol already has `image`; Hobo only logs it)
 - [ ] Phone: send things to the phone ("send that to my phone")
 
 ## System
@@ -67,7 +67,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
 
-- [ ] Brain on the PC
-- [ ] Raspberry Pi satellite
+- [ ] Hobo on the PC
+- [ ] Raspberry Pi bindle
 - [ ] The Pi wakes the PC from sleep
 - [ ] Door camera greeting

@@ -2,11 +2,11 @@
 
 # Hobo
 
-Local voice assistant: a satellite (mic, wake word, speaker) talks to a brain
+Local voice assistant: a bindle (mic, wake word, speaker) talks to Hobo
 (speech, LLM, home control). What it can do and what is still to come:
 [roadmap.md](roadmap.md).
 
-So far, with satellite and brain on one machine:
+So far, with a bindle and Hobo on one machine:
 
 - Hue and Plejd lights, and Sonos playing Spotify, by voice or text.
 - Weather, news headlines, Wikipedia and sums.
@@ -17,13 +17,13 @@ So far, with satellite and brain on one machine:
 
 ```sh
 uv sync
-uv run brain-hue-pair                 # once: press the bridge button when asked
-uv run brain-spotify-link             # once: lets the brain play your Spotify music on Sonos
-uv run brain-plejd-login              # once, if you have Plejd lights: fetches the mesh key
+uv run hobo-hue-pair                 # once: press the bridge button when asked
+uv run hobo-spotify-link             # once: lets Hobo play your Spotify music on Sonos
+uv run hobo-plejd-login              # once, if you have Plejd lights: fetches the mesh key
 ```
 
-Plejd lights are controlled over Bluetooth, so the brain's machine must be within
-Bluetooth range of at least one Plejd device. Run `brain-plejd-login` again after
+Plejd lights are controlled over Bluetooth, so Hobo's machine must be within
+Bluetooth range of at least one Plejd device. Run `hobo-plejd-login` again after
 adding or renaming devices in the Plejd app.
 
 An OpenAI-compatible LLM server must be running (LM Studio or Ollama); set its
@@ -36,12 +36,12 @@ cache, and the wake word into the installed `openwakeword` package.
 ## Voice
 
 ```sh
-uv run brain                          # terminal 1; add --dry-run for a pretend home
-uv run satellite                      # terminal 2; then say "hey jarvis, ..."
+uv run hobo                          # terminal 1; add --dry-run for a pretend home
+uv run bindle                        # terminal 2; then say "hey jarvis, ..."
 ```
 
-The brain prints one timing line per command. Start the brain first: the
-satellite opens the microphone once the brain has accepted it, and keeps trying
+Hobo prints one timing line per command. Start Hobo first: the
+bindle opens the microphone once Hobo has accepted it, and keeps trying
 until then.
 
 After a reply the assistant listens on, so the next command needs no wake word
@@ -57,21 +57,21 @@ say what you meant again when it is quiet. The wake word
 interrupts too, and what follows it is the new command: "hey jarvis, what is
 Gothenburg". This relies on echo cancellation, which takes the assistant's own
 voice out of what the microphone hears; with `echo_cancel = false` under
-`[satellite]` only the wake word interrupts a reply, and `interrupt = false`
+`[bindle]` only the wake word interrupts a reply, and `interrupt = false`
 switches it all off.
 
 To test without a microphone,
-`uv run satellite --wav-in command.wav --wav-out reply.wav` plays a 16 kHz mono
+`uv run bindle --wav-in command.wav --wav-out reply.wav` plays a 16 kHz mono
 recording as if it were spoken and saves the reply. It exits with an error and
 says why if the turn did not finish.
 
 ## Text
 
 ```sh
-uv run brain-cli "turn off the kitchen lights"
-uv run brain-cli                      # interactive prompt
-uv run brain-cli --dry-run -v "..."   # pretend home, nothing real changes
-uv run brain-eval --model A --model B # compare models: accuracy and speed
+uv run hobo-cli "turn off the kitchen lights"
+uv run hobo-cli                      # interactive prompt
+uv run hobo-cli --dry-run -v "..."   # pretend home, nothing real changes
+uv run hobo-eval --model A --model B # compare models: accuracy and speed
 uv run pytest
 ```
 
