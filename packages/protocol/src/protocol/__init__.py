@@ -25,6 +25,12 @@ and audio, for the command that follows. The wake word interrupts too: the bindl
 speaker itself and sends `wake` with `interrupted` set, and Hobo gives up the turn
 it was on and takes what follows as a new command.
 
+A bindle can leave the speaking to a Sonos room, which it names as `sonos` in `hello`.
+If Hobo can speak there, `speak_start` has `remote` set and no audio follows it:
+`speak_end` comes when the room has heard the reply, not when it has been made. The
+bindle sends no audio while such a reply plays, as it could not take the reply's sound
+out of it, so only the wake word interrupts one. Without `remote` the bindle speaks.
+
 Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
 one starts; the bindle drops any message whose number is not the current turn's.
@@ -41,7 +47,7 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 class Msg(StrEnum):
     # bindle -> Hobo
-    HELLO = "hello"  # id, token
+    HELLO = "hello"  # id, token, sonos
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
     EVENT = "event"  # name, data: anything else a bindle notices (e.g. a person at the door)
@@ -51,7 +57,7 @@ class Msg(StrEnum):
     # These carry the `turn` of the wake they belong to, up to `idle`.
     LISTENING_END = "listening_end"  # the command is complete
     TRANSCRIPT = "transcript"  # text
-    SPEAK_START = "speak_start"  # rate
+    SPEAK_START = "speak_start"  # rate, remote
     SPEAK_END = "speak_end"  # listen
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
     IDLE = "idle"  # turn over with nothing (more) to play
