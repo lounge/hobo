@@ -15,6 +15,10 @@ class Tool:
     description: str
     parameters: dict  # JSON schema for the arguments
     handler: Callable[..., Awaitable[str]]
+    # Its result is the reply, in words fit to be spoken: when it is the one thing a
+    # command asked for, it is said as it is, and while it is being made (`say`). The
+    # LLM is then not asked to put it in its own words, which took a second more.
+    speaks: bool = False
 
     def schema(self) -> dict:
         return {
@@ -33,6 +37,9 @@ utterance: ContextVar[str] = ContextVar("utterance", default="")
 # Which bindle the user is talking to, for tools whose effect comes back to it later:
 # a timer is said to have run out where it was set.
 asker: ContextVar[str] = ContextVar("asker", default="")
+# Set while a tool that `speaks` runs as the one thing asked for: give it the result
+# piece by piece as it is made, and it is spoken then, before the tool has returned.
+say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)
 
 
 class ToolError(Exception):

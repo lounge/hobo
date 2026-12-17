@@ -18,7 +18,7 @@ from datetime import datetime
 
 from .config import ConversationConfig, LLMConfig
 from .memory import Memory
-from .tools.base import Tool, ToolError, utterance
+from .tools.base import Tool, ToolError, say, utterance
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,7 @@ class ToolCall:
     result: str
     ok: bool
     final: bool = False  # failed with nothing else worth trying
+    spoken: bool = False  # the result was said as it is: it is the reply
 
 
 @dataclass
@@ -170,7 +171,10 @@ class Assistant:
         keep = next((i for i in starts if len(self.history) - i <= limit // 2), len(self.history))
         del self.history[:keep]
 
-    async def _run_tool(self, name: str, raw_args: str) -> ToolCall:
+    async def _run_tool(self, name: str, raw_args: str,
+                        speak: Callable[[str], None] | None = None) -> ToolCall:
+        """`speak` is given when the tool is the one thing asked for: if it is a tool
+        that speaks, what it passes there is said, and its result is the reply."""
         try:
             args = json.loads(raw_args or "{}")
         except json.JSONDecodeError:
@@ -178,6 +182,16 @@ class Assistant:
         tool = self.tools.get(name)
         if not tool:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
+        speaks = bool(tool.speaks and speak)
+        if speaks:
+            said: list[str] = []
+
+            def aloud(text: str) -> None:
+                if text := speakable(text):
+                    said.append(text)
+                    speak(text)
+
+            say.set(aloud)  # in this call's own task, so for this tool alone
         try:
             # Only the call itself: a TypeError from inside the tool is a bug, not
             # the model's wrong or missing argument names.
@@ -188,7 +202,9 @@ class Assistant:
             started = time.perf_counter()
             result = await running
             log.debug("tool %s took %.0fms", name, (time.perf_counter() - started) * 1000)
-            return ToolCall(name, args, result, True)
+            if speaks and not said:  # a tool that did not say it piece by piece
+                aloud(result)
+            return ToolCall(name, args, result, True, spoken=speaks)
         except ToolError as e:
             return ToolCall(name, args, f"Error: {e}", False, e.final)
         except Exception as e:
@@ -278,14 +294,14 @@ class Assistant:
             pending: dict[int, dict] = {}  # tool calls being streamed, by index
             running: dict[int, asyncio.Task] = {}
 
-            def launch(index: int, pending=pending, running=running) -> None:
+            def launch(index: int, pending=pending, running=running, alone=False) -> None:
                 # Start the tool the moment its arguments are complete, so the
                 # lights change before the model has finished talking.
                 call = pending[index]
                 if turn.first_tool_at is None:
                     turn.first_tool_at = time.perf_counter() - start
                 running[index] = asyncio.create_task(
-                    self._run_tool(call["name"], call["arguments"])
+                    self._run_tool(call["name"], call["arguments"], on_text if alone else None)
                 )
 
             async for chunk in stream:
@@ -318,7 +334,10 @@ class Assistant:
                         call["arguments"] += tc.function.arguments
             for index in pending:
                 if index not in running:
-                    launch(index)
+                    # The one thing asked for, with nothing said before it: a tool
+                    # that speaks may then give the reply itself.
+                    launch(index, alone=len(pending) == 1 and not content.strip()
+                           and on_text is not None)
 
             if not pending:
                 turn.reply = content.strip()
@@ -343,6 +362,14 @@ class Assistant:
                 self.history.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": result.result}
                 )
+            if turn.calls and turn.calls[-1].spoken:
+                # Said already, as the tool gave it: kept as the reply, so the model
+                # knows what it told the user.
+                turn.reply = turn.partial = speakable(turn.calls[-1].result).strip()
+                if turn.first_text_at is None:
+                    turn.first_text_at = time.perf_counter() - start
+                self.history.append({"role": "assistant", "content": turn.reply})
+                break
         else:
             turn.reply = "Sorry, I got stuck on that."
             if on_text:  # said aloud too; otherwise the turn ends in silence
