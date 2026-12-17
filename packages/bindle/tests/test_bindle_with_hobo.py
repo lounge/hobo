@@ -11,6 +11,8 @@ from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine
 from hobo.server import handle
+from hobo.timers import Timers
+from hobo.tools.base import asker
 from hobo.vad import Endpointer
 from protocol import MIC_FRAME_SAMPLES, Msg, decode
 from websockets.exceptions import ConnectionClosedOK
@@ -73,7 +75,7 @@ def _kinds(messages):
     return ["audio" if isinstance(m, bytes) else decode(m) for m in messages]
 
 
-def _rig(heard, keep_listening=False, voice=None, **audio):
+def _rig(heard, keep_listening=False, voice=None, timers=None, **audio):
     """A bindle and a hobo joined in memory. Hobo hears `heard`, one text for
     each command in turn. `voice` is the Sonos rooms it can speak in."""
     cfg = Config()
@@ -89,6 +91,7 @@ def _rig(heard, keep_listening=False, voice=None, **audio):
                                           len(SILENCE)),
         new_assistant=lambda: assistant,
         voice=voice,
+        timers=timers,
     )
     ends = []
 
@@ -104,6 +107,7 @@ def _rig(heard, keep_listening=False, voice=None, **audio):
             server.cancel()
 
     rig = Rig([WAKE] + [SPEECH] * 3, connect=connect, word=WAKE, quiet=SILENCE, **audio)
+    rig.engine = engine
     return rig, assistant, ends
 
 
@@ -247,3 +251,105 @@ async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
         await rig.stop()
     finally:
         await voice.close()
+
+
+CHIME = b"\x02\x00" * 1200
+
+
+def _runs(messages):
+    """As `_kinds`, with audio that came in several pieces as one."""
+    kinds = _kinds(messages)
+    return [k for i, k in enumerate(kinds) if k != "audio" or kinds[i - 1:i] != ["audio"]]
+
+
+def _played(rig):
+    return b"".join(pcm for pcm, _ in rig.audio.played)
+
+
+async def _state(rig, state):
+    async with asyncio.timeout(5):
+        while rig.bindle.state is not state:
+            await asyncio.sleep(0.001)
+
+
+async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.05)
+    monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: CHIME)
+    timers = Timers()
+    rig, assistant, ends = _rig([], timers=timers)
+    rig.audio._frames.clear()  # nobody says a word
+    ticking = asyncio.create_task(timers.run())
+    rig.start()
+    await _state(rig, State.IDLE)
+
+    asker.set("mac")  # as the tool is told when the command comes from this bindle
+    await timers.set_timer(seconds=0.05, name="egg")
+    await _state(rig, State.SPEAKING)
+    await _state(rig, State.IDLE)
+    await asyncio.sleep(0.1)
+    [(to_bindle, to_hobo)] = ends
+
+    # Nobody asked, so nothing is marked as for a turn, and the bindle played it.
+    assert _runs(to_bindle.got) == [
+        (Msg.READY, {}), (Msg.SPEAK_START, {"rate": 24000}), "audio",
+        (Msg.SPEAK_END, {"listen": False})]
+    assert _played(rig) == CHIME + VOICE and rig.audio.echoes == 0
+    assert rig.bindle.states == [State.OFFLINE, State.IDLE, State.SPEAKING, State.IDLE]
+    assert timers.timers == [] and assistant.asked == []
+    assert [m for m in _kinds(to_hobo.got) if m != "audio"] == [
+        (Msg.HELLO, {"id": "mac", "token": "t"})]  # and it did not listen on afterwards
+    ticking.cancel()
+    await rig.stop()
+
+
+async def test_a_timer_that_runs_out_during_a_command_is_said_when_the_talk_is_over(monkeypatch):
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.05)
+    monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: CHIME)
+    rig, assistant, ends = _rig(["lights off"], keep_listening=True)
+    rig.start()
+    await _state(rig, State.SPEAKING)  # the reply to "lights off"
+    [session] = rig.engine.sessions.values()
+    saying = asyncio.create_task(session.announce("Your egg timer is done."))
+    await rig.turn(timeout=5)  # the reply, and the listening on after it, which hears nothing
+    assert await asyncio.wait_for(saying, 5)
+    await _state(rig, State.IDLE)
+    await asyncio.sleep(0.1)
+    [(to_bindle, _)] = ends
+
+    # After all of that, not into the reply nor into the listening.
+    assert _runs(to_bindle.got)[-6:] == [
+        "audio", (Msg.SPEAK_END, {"listen": True, "turn": 1}), (Msg.IDLE, {"turn": 2}),
+        (Msg.SPEAK_START, {"rate": 24000}), "audio", (Msg.SPEAK_END, {"listen": False})]
+    assert _played(rig) == VOICE + CHIME + VOICE
+    assert rig.audio.echoes == 0 and rig.bindle.state is State.IDLE
+    assert assistant.asked == ["lights off"]
+    await rig.stop()
+
+
+async def test_the_wake_word_over_a_timer_being_said_gives_a_command_and_it_is_said_again(
+        monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.05)
+    # A chime that takes the bindle's speaker a second to play.
+    monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: bytes(48000))
+    rig, assistant, ends = _rig(["lights off"], chunk_seconds=0.1)
+    rig.audio._frames.clear()
+    rig.start()
+    await _state(rig, State.IDLE)
+    [session] = rig.engine.sessions.values()
+    saying = asyncio.create_task(session.announce("Your egg timer is done."))
+    await _state(rig, State.SPEAKING)
+    rig.audio.say(WAKE, *[SPEECH] * 3)
+    await _state(rig, State.LISTENING)
+    assert rig.audio.stops == 1 and not saying.done()  # silenced for the command
+    rig.audio.chunk_seconds = 0.001
+    assert await asyncio.wait_for(saying, 5)
+    await _state(rig, State.IDLE)
+
+    assert assistant.asked == ["lights off"]
+    starts = [m for m in _kinds(ends[0][0].got) if m != "audio" and m[0] is Msg.SPEAK_START]
+    assert starts == [(Msg.SPEAK_START, {"rate": 24000}),  # the timer, cut off
+                      (Msg.SPEAK_START, {"rate": 24000, "turn": 1}),  # the reply
+                      (Msg.SPEAK_START, {"rate": 24000})]  # the timer again
+    assert rig.audio.echoes == 0
+    await rig.stop()
