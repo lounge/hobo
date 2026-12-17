@@ -42,6 +42,8 @@ class WakeWord:
     def detect(self, frame: bytes) -> bool:
         """`frame` is 80 ms of 16 kHz 16-bit mono audio."""
         scores = self._model.predict(np.frombuffer(frame, dtype=np.int16))
+        # Only with `timing=True` does it return a pair; said for the type checker.
+        assert isinstance(scores, dict)
         return max(scores.values()) >= self.threshold
 
     def reset(self) -> None:
