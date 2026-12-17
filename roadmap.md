@@ -40,6 +40,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Hobo speaks without being asked: a timer that runs out is said, after a chime, by the bindle it was set from, once no command is being heard or answered (no `turn` on those messages in the protocol)
 - [x] "Stop" silences a timer being said; the wake word does too, and it is then said once more after the command
 - [x] The chime before a timer can be switched off or be a WAV file of one's own (`chime` under `[timers]`)
+- [x] Something to do later: "turn off the bedroom lights in ten minutes", "play music at nine". Kept as a timer with the command, which is done when it runs out, without a word unless it fails
+- [x] A conversation that outgrows the model's context no longer fails every command after it ("Context size has been exceeded"): it is started afresh and the command asked again. Before that, its oldest half is dropped once it takes six tenths of the context, by the model server's count of tokens. At startup Hobo warns if LM Studio has loaded the model with too little context for the prompt and the tools
 - [x] A reply is held when someone begins with "no", "wait" or "hobo" over it, and plays on if it was not for the assistant (`pause_on_speech`; `pause` and `resume` in the protocol). Holding at the first sound of a voice was tried first: music in the room then held every reply
 - [x] A command said over a reply without the wake word ("no, turn on the kitchen lights", "Hobo, what's the time") is done without being said again, the reply having been held for it
 - [x] Camera: "what do you see?" is answered from a picture the bindle takes when Hobo asks (`look` and `image` in the protocol, `camera` under `[bindle]`), by a vision model of its own (`[vision] model`) so the one that talks stays small
@@ -64,7 +66,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
-
+- [ ] more than 50 songs in queue for a playlist thats longer
 ## Information
 
 - [ ] Web search (facts come from Wikipedia for now, which answers a name better than a question)
@@ -78,6 +80,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] A look still takes about 3 s: 1.3 s of it is the camera opening and finding its exposure (2.5 s in a dim room), 0.8 s the vision model reading the picture. Warming the camera at the wake word would save most of the first, at the price of its light coming on with every command
 - [ ] A reply the vision model gives is in its own words: rude mode does not colour it
 - [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not
+- [ ] "In ten seconds, turn on the lights" is done at once: `qwen3-8b` puts off minutes and times of day, not seconds. Rewording the tool to fix it made "wake me at 7" into a command
+- [ ] Load the model with enough context without a hand: LM Studio gives it 4096 tokens unless told otherwise, and `lms load qwen/qwen3-8b --context-length 16384` lasts only until LM Studio restarts. Hobo warns at startup, and cuts the conversation back to what there is
 - [ ] A picture nobody asked for (motion, a doorbell): Hobo logs it and does nothing
 - [ ] Phone: send things to the phone ("send that to my phone")
 - [-] Controll the Ring camera? - NOPE NO GO!
