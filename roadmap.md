@@ -68,6 +68,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
 
+- [ ] A better "hey hobo": it hears the one recorded voice nine times in ten, strangers eight in ten. Retrain with a recording from each person who will talk to it, and with TV and music among what it must stay quiet through (`models/hey_hobo.retrain-poc.onnx` is a first retraining, no better than the one in use)
 - [ ] Hobo on the PC
 - [ ] Raspberry Pi bindle
 - [ ] The Pi wakes the PC from sleep
