@@ -37,3 +37,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hobo"]
+
+[tool.basedpyright]
+# The one virtual environment is at the workspace root; an editor that opens this
+# package on its own would otherwise not find the installed packages.
+venvPath = "../.."
+venv = ".venv"
