@@ -52,9 +52,11 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] "Stop" over a reply spoken by a Sonos room: only the wake word interrupts one, as the room's sound cannot be taken out of the microphone's
 - [ ] Replies in a Sonos room whose speaker cannot play clips (S1): pause the music, speak, put it back
 - [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
+- [ ] Music or talk in the room heard as "Yes." after a reply is answered as a command while it keeps listening (`keep_listening`): "yes" is not among the fillers it ignores
 
 - [ ] A timer that rings until it is stopped: it is said once, which someone out of the room misses
 - [ ] Reminders further ahead than tomorrow ("on Friday", "on the 3rd"): a time of day is the next time the clock shows it, or tomorrow if that is said
+- [ ] "In ten seconds, turn on the lights" is done at once: `qwen3-8b` puts off minutes and times of day, not seconds. Rewording the tool to fix it made "wake me at 7" into a command
 - [ ] Announcements from one bindle to another ("tell the kitchen dinner is ready"), over the same unasked speech
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `hobo-eval`; try a larger model)
@@ -67,6 +69,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
 - [ ] more than 50 songs in queue for a playlist thats longer
+
 ## Information
 
 - [ ] Web search (facts come from Wikipedia for now, which answers a name better than a question)
@@ -80,8 +83,6 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] A look still takes about 3 s: 1.3 s of it is the camera opening and finding its exposure (2.5 s in a dim room), 0.8 s the vision model reading the picture. Warming the camera at the wake word would save most of the first, at the price of its light coming on with every command
 - [ ] A reply the vision model gives is in its own words: rude mode does not colour it
 - [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not
-- [ ] "In ten seconds, turn on the lights" is done at once: `qwen3-8b` puts off minutes and times of day, not seconds. Rewording the tool to fix it made "wake me at 7" into a command
-- [ ] Load the model with enough context without a hand: LM Studio gives it 4096 tokens unless told otherwise, and `lms load qwen/qwen3-8b --context-length 16384` lasts only until LM Studio restarts. Hobo warns at startup, and cuts the conversation back to what there is
 - [ ] A picture nobody asked for (motion, a doorbell): Hobo logs it and does nothing
 - [ ] Phone: send things to the phone ("send that to my phone")
 - [-] Controll the Ring camera? - NOPE NO GO!
@@ -94,6 +95,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] A better "hey hobo": it hears the one recorded voice nine times in ten, strangers eight in ten. Retrain with a recording from each person who will talk to it, and with TV and music among what it must stay quiet through (`models/hey_hobo.retrain-poc.onnx` is a first retraining, no better than the one in use)
 - [ ] Hobo on the PC
+- [ ] Load the model with enough context without a hand: LM Studio gives it 4096 tokens unless told otherwise, and `lms load qwen/qwen3-8b --context-length 16384` lasts only until LM Studio restarts. Hobo warns at startup, and cuts the conversation back to what there is
+- [ ] Follow a context length changed in LM Studio without a restart of Hobo: it is asked for once, at startup
 - [ ] Raspberry Pi bindle
 - [ ] ESP32-S3 bindle: a dedicated voice puck instead of a Pi or a spare computer (Waveshare ESP32-S3-Audio-Board, ~$17: ES7210 mic ADC + ES8311 DAC, 8 MB PSRAM, 2.4 GHz Wi-Fi, speaker header sold without the speaker, DVP camera connector). Not the Python bindle running on the board: the firmware is a second client of the protocol, in C on ESP-IDF, reimplementing `client.py`'s state machine. The protocol (JSON + 16 kHz PCM) and Hobo do not change, so the Python bindle stays as the reference and test bench (`--wav-in`/`--wav-out`, `test_bindle_with_hobo.py`). Two parts do not port: the wake word must be retrained for microWakeWord/ESP-SR (`hey_hobo.onnx` cannot run on the chip), and echo cancellation moves to ESP-SR using the ES7210 reference channel (the board is built for this, but expect tuning)
 - [ ] ESP32-S3 bindle camera: snapshot on motion into the `image` message (pairs with "what do you see?" above and "Door camera greeting" below). Add a PIR sensor (~$2) and keep the camera asleep until it fires, rather than frame-diffing video, so motion sensing does not compete with the always-on voice loop; needs a separate OV2640/OV5640 module, and continuous video alongside the voice loop is a stretch on one S3
