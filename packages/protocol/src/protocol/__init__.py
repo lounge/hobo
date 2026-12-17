@@ -34,6 +34,15 @@ out of it, so only the wake word interrupts one. Without `remote` the bindle spe
 Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
 one starts; the bindle drops any message whose number is not the current turn's.
+
+Hobo also speaks without having been asked, when a timer runs out: `speak_start`,
+audio and `speak_end` as for a reply, but with no `turn`, as they answer no command,
+and with `listen` unset. It does so only once no command is being heard or answered
+and the bindle has had time to play the last reply out, so a bindle waiting for the
+wake word plays it at once, and can be interrupted over it as over a reply. A bindle
+that is hearing a command when it arrives ignores it, as it does the rest of an
+earlier reply: the wake word was said just as it was sent. Hobo sees that from the
+`wake` and says it again when that command is over.
 """
 
 from __future__ import annotations
@@ -57,7 +66,7 @@ class Msg(StrEnum):
     # These carry the `turn` of the wake they belong to, up to `idle`.
     LISTENING_END = "listening_end"  # the command is complete
     TRANSCRIPT = "transcript"  # text
-    SPEAK_START = "speak_start"  # rate, remote
+    SPEAK_START = "speak_start"  # rate, remote; without `turn` if nobody asked (a timer)
     SPEAK_END = "speak_end"  # listen
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
     IDLE = "idle"  # turn over with nothing (more) to play
