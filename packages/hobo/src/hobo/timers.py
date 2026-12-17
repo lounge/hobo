@@ -1,5 +1,6 @@
 """Timers, alarms and reminders. They are set by voice, and when one runs out Hobo says
-so without having been asked, on the bindle it was set from."""
+so without having been asked, on the bindle it was set from. One set with a command
+("turn off the bedroom lights in ten minutes") has that done when it runs out."""
 
 from __future__ import annotations
 
@@ -30,9 +31,13 @@ class Timer:
     name: str = ""  # "pasta"
     reminder: str = ""  # "call mom"
     length: int = 0  # seconds, if it was set by its length; 0 if for a time of day
+    # "turn off the bedroom lights": done when it runs out, as if it were said then.
+    command: str = ""
 
     def label(self) -> str:
         """What it is called: in a list of them, and to find the one to cancel."""
+        if self.command:
+            return f"'{self.command}'"
         if self.reminder:
             return f"reminder: {self.reminder}"
         if self.name:
@@ -81,6 +86,7 @@ _CLOCK = re.compile(r"(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?(?::\d{2})?\s*(a|p)?\.?\s*
                     re.IGNORECASE)
 # In what the user said: "7 pm" as Whisper writes it ("7 p.m.", "7PM"), or the part of the day.
 _HALF = re.compile(r"\d\s*(a|p)\.?\s?m\b", re.IGNORECASE)
+_AT = re.compile(r"\bat\s+(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?\b", re.IGNORECASE)  # "at 2110"
 _MORNING = re.compile(r"\b(morning)\b", re.IGNORECASE)
 _EVENING = re.compile(r"\b(afternoon|evening|tonight|night)\b", re.IGNORECASE)
 
@@ -124,8 +130,9 @@ class Timers:
                  now: Callable[[], datetime] = datetime.now) -> None:
         self.path, self.now = path, now
         self.timers: list[Timer] = []
-        # Says that a timer has run out, on its bindle. False: it could not be said yet,
-        # as no bindle is connected. Set by whoever has the bindles (`Engine`).
+        # Says that a timer has run out, on its bindle, or does what it was set to do.
+        # False: it could not be said yet, as no bindle is connected. Set by whoever
+        # has the bindles (`Engine`).
         self.ring: Callable[[Timer], Awaitable[bool]] | None = None
         self._changed = asyncio.Event()
         self._load()
@@ -178,10 +185,15 @@ class Timers:
             return False
 
     async def set_timer(self, hours=0, minutes=0, seconds=0, at: str | None = "",
-                        name: str | None = "", reminder: str | None = "") -> str:
+                        name: str | None = "", reminder: str | None = "",
+                        command: str | None = "") -> str:
         length = _number(hours) * 3600 + _number(minutes) * 60 + _number(seconds)
         at = str(at or "").strip()
         now = self.now()
+        # "At 2110" comes from the model as 21 hours and 10 minutes, as often as not.
+        if not at and (clock := _AT.search(utterance.get())) and length == (
+                int(clock[1]) * 3600 + int(clock[2] or 0) * 60):
+            at, length = clock[0].split(None, 1)[1], 0
         if at and length > 0:
             raise ToolError("Give either how long or a time of day, not both.")
         if at:
@@ -194,15 +206,26 @@ class Timers:
         if len(self.timers) >= MAX_TIMERS:
             raise ToolError("Too many timers are set. Ask the user which to cancel first.",
                             final=True)
+        command = " ".join(str(command or "").split()).rstrip(".")
+        # A model fills in what it was not asked: a command with no word of what the
+        # user said in it ("wake me at 7" with the example's lights to turn off) is not
+        # theirs. Nor is waking or reminding something to do: that is the timer itself.
+        said = set(re.findall(r"[a-z]{4,}", utterance.get().lower()))
+        if (said and not said & set(re.findall(r"[a-z]{4,}", command.lower()))
+                or re.match(r"(wake|remind|alarm)", command, re.IGNORECASE)):
+            command = ""
         timer = Timer(due.timestamp(), asker.get(), " ".join(str(name or "").split()),
                       " ".join(str(reminder or "").split()).rstrip("."),
-                      0 if at else max(1, round(length)))
+                      0 if at else max(1, round(length)), command)
         self.timers.append(timer)
         self._save()
         if not at:
-            return f"OK: {timer.label()} set"
+            return (f"OK: will {timer.command} in {_left(timer.length)}" if timer.command
+                    else f"OK: {timer.label()} set")
         # Said back, since which seven o'clock it is was decided here.
         day = "today" if due.date() == now.date() else "tomorrow"
+        if timer.command:
+            return f"OK: will {timer.command} at {due:%H:%M} {day}"
         return f"OK: {timer.label()} set for {due:%H:%M} {day}"
 
     def _describe(self, timer: Timer) -> str:
@@ -238,7 +261,9 @@ class Timers:
         return [
             Tool(
                 "set_timer",
-                "Set a timer, alarm or reminder. Give how long, or `at` for a time of day.",
+                "Set a timer, alarm or reminder. Also for anything to be done later and "
+                "not now ('lights off in 10 seconds', 'play music at 9'): give `command`. "
+                "Give how long, or `at` for a time of day.",
                 {
                     "type": "object",
                     "properties": {
@@ -251,6 +276,10 @@ class Timers:
                         "reminder": {"type": "string",
                                      "description": "For 'remind me to ...': what to remind "
                                                     "the user of, e.g. 'call mom'"},
+                        "command": {"type": "string",
+                                    "description": "What to do then, in the user's words "
+                                                   "without the time: 'turn off the bedroom "
+                                                   "lights'"},
                     },
                 },
                 self.set_timer,

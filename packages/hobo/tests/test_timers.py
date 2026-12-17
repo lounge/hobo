@@ -275,3 +275,87 @@ def test_the_chime_is_two_notes_none_or_a_sound_of_ones_own(tmp_path, caplog):
     assert caplog.text.count("as the chime") == 2
     chime(24000, str(tmp_path / "missing.wav"))
     assert caplog.text.count("as the chime") == 2  # said once, not at every timer
+
+
+async def test_a_timer_can_be_set_with_something_to_do_when_it_runs_out(tmp_path):
+    timers = Timers(tmp_path / "timers.json", now=lambda: NOON)
+    said = await timers.set_timer(minutes=1, command=" turn off the\nbedroom lights. ")
+    assert said == "OK: will turn off the bedroom lights in 1 minute"
+    utterance.set("turn off the lights in bedroom at 2110")
+    assert await timers.set_timer(at="2110", command="turn off the bedroom lights") == (
+        "OK: will turn off the bedroom lights at 21:10 today")
+    utterance.set("")
+    assert await timers.list_timers() == (
+        "'turn off the bedroom lights', 1 minute left; 'turn off the bedroom lights', at 21:10")
+    # Kept across a restart, and found by what it does.
+    again = Timers(tmp_path / "timers.json", now=lambda: NOON)
+    assert [t.command for t in again.timers] == ["turn off the bedroom lights"] * 2
+    await again.cancel_timer("all")
+
+
+def _doing(reply="Done.", calls=None, error=None):
+    """An engine whose assistants note what they are asked, and a bindle's session that
+    notes what it is to say."""
+    asked, announced = [], []
+    calls = [NS(name="set_lights", ok=True)] if calls is None else calls
+
+    async def ask(text):
+        asked.append((text, asker.get()))
+        if error:
+            raise error
+        return NS(reply=reply, calls=list(calls))
+
+    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
+                    new_assistant=lambda: NS(ask=ask), timers=Timers())
+
+    async def announce(text, wanted):
+        announced.append(text)
+        return True
+
+    return engine, asked, announced, NS(announce=announce)
+
+
+async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_bindle():
+    engine, asked, announced, session = _doing()
+    timer = Timer(0, "kitchen", command="turn off the bedroom lights")
+    assert await engine._ring(timer) is True  # no bindle is connected: done all the same
+    assert asked == [("turn off the bedroom lights", "kitchen")]
+    engine.sessions["kitchen"] = session
+    assert await engine._ring(timer) is True and announced == []
+
+
+@pytest.mark.parametrize("how", [
+    {"calls": [NS(name="set_lights", ok=False)]},  # the lights did not answer
+    {"calls": []},  # the model did nothing
+    {"calls": [NS(name="set_timer", ok=True)]},  # it would put itself off for ever
+    {"error": RuntimeError("no model server")},
+])
+async def test_what_could_not_be_done_is_said_and_not_tried_again(how):
+    engine, _, announced, session = _doing(**how)
+    engine.sessions["kitchen"] = session
+    assert await engine._ring(Timer(0, "kitchen", command="turn off the bedroom lights")) is True
+    assert announced == ["I could not turn off the bedroom lights, as you asked me to do now."]
+
+
+async def test_a_command_the_user_did_not_give_is_not_kept():
+    timers = Timers(now=lambda: NOON)
+    # The model copied the example, or made the waking itself into something to do.
+    for said, command in [("Wake me up at 7.", "turn off the bedroom lights"),
+                          ("Wake me at 6:30 tomorrow.", "remind me to wake up")]:
+        utterance.set(said)
+        assert (await timers.set_timer(at="7", command=command)).startswith("OK: alarm set")
+    utterance.set("Pause the music in half an hour.")
+    assert await timers.set_timer(minutes=30, command="pause the music") == (
+        "OK: will pause the music in 30 minutes")
+    utterance.set("")
+    assert [t.command for t in timers.timers] == ["", "", "pause the music"]
+
+
+async def test_a_time_of_day_the_model_passed_as_a_length_is_still_a_time_of_day():
+    timers = Timers(now=lambda: NOON)
+    utterance.set("turn off the lights in bedroom at 2110.")
+    said = await timers.set_timer(hours=21, minutes=10, command="turn off the bedroom lights")
+    assert said == "OK: will turn off the bedroom lights at 21:10 today"
+    utterance.set("at 9 set a timer for 2 hours")  # a length that is one: not that time
+    assert await timers.set_timer(hours=2) == "OK: 2 hour timer set"
+    utterance.set("")

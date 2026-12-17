@@ -110,6 +110,11 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("remind me in 20 minutes to check the oven", [asks("set_timer", {"minutes": 20})]),
     ("wake me up at 7 tomorrow morning", [asks("set_timer")]),
     ("remind me at 6 pm to call mom", [asks("set_timer")]),
+    # Something to do later is put off, not done now.
+    # One minute comes as `minutes: 1` or as `seconds: 60`.
+    ("turn the lights off in bedroom in one minute", [asks("set_timer")]),
+    ("turn off the lights in bedroom at 21:10", [asks("set_timer")]),
+    ("pause the music in half an hour", [asks("set_timer", {"minutes": 30})]),
     (("set a timer for 5 minutes", "how long is left on the timer"),
      [asks("set_timer", {"minutes": 5}), asks("list_timers")]),
     (("set a timer for 5 minutes", "cancel the timer"),

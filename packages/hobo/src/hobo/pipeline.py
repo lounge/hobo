@@ -216,11 +216,36 @@ class Engine:
         """Say that a timer has run out: on the bindle it was set from, or if that one
         is away on another, rather than not at all. False if none is connected."""
         session = self.sessions.get(timer.bindle) or next(iter(self.sessions.values()), None)
+        if timer.command:
+            # Done whether a bindle is there or not, and without a word: the lights
+            # going out says it. Only what could not be done is said.
+            if (failed := await self._do(timer)) and session:
+                await session.announce(failed, lambda: True)
+            return True
         if session is None:
             return False
         timers = self.timers
         return await session.announce(timer.announcement(),
                                       lambda: timers is not None and timers.has(timer))
+
+
+    async def _do(self, timer: Timer) -> str:
+        """Carry out the command a timer was set with, as if it were said now. Returns
+        what to tell the user if it could not be done, and "" if it was."""
+        asker.set(timer.bindle)
+        try:
+            # By an assistant of its own: it is no part of any bindle's conversation.
+            turn = await self.new_assistant().ask(timer.command)
+        except Exception:  # the model server is away, for one
+            log.exception("could not '%s', set for now", timer.command)
+            return f"I could not {timer.command}, as you asked me to do now."
+        done = [call.name for call in turn.calls if call.ok]
+        # A timer set from here would be the command putting itself off for ever.
+        if done and len(done) == len(turn.calls) and "set_timer" not in done:
+            log.info("did '%s', set for now -> %s | %r", timer.command, done, turn.reply)
+            return ""
+        log.warning("could not '%s', set for now: %r", timer.command, turn.reply)
+        return f"I could not {timer.command}, as you asked me to do now."
 
 
 class Session:
