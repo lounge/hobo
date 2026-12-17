@@ -40,7 +40,7 @@ QUIET = {"shut up", "be quiet", "hush", "stop talking", "never mind", "nevermind
 STOP = QUIET | {"stop", "stop it", "stop that", "cancel", "cancel that", "wait", "no",
                 "not that", "quiet", "silence", "enough", "thats enough"}
 # Dropped from around such a phrase: "okay, just stop please".
-POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "jarvis", "thanks",
+POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "hobo", "thanks",
           "thank", "you"}
 
 
