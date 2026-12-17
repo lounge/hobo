@@ -46,6 +46,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A look went from 11 s to about 3 s: both models kept loaded, a smaller picture (768 pixels), the picture taken when the exposure has nearly settled, and the vision model's answer spoken as it is written, not reworded by the model that talks
 - [x] Something to do later: "turn off the bedroom lights in ten minutes", "play music at nine". Kept as a timer with the command, which is done when it runs out, without a word unless it fails
 - [x] A conversation that outgrows the model's context no longer fails every command after it ("Context size has been exceeded"): it is started afresh and the command asked again. Before that, its oldest half is dropped once it takes six tenths of the context, by the model server's count of tokens. At startup Hobo warns if LM Studio has loaded the model with too little context for the prompt and the tools
+- [x] Greet by time of day: "hello" at seven is answered "good morning". The part of the day is added to a bare greeting before the model sees it, not to the prompt, where the clock would be read with every command
 
 ## Talking
 
@@ -58,7 +59,6 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Reminders further ahead than tomorrow ("on Friday", "on the 3rd"): a time of day is the next time the clock shows it, or tomorrow if that is said
 - [ ] "In ten seconds, turn on the lights" is done at once: `qwen3-8b` puts off minutes and times of day, not seconds. Rewording the tool to fix it made "wake me at 7" into a command
 - [ ] Announcements from one bindle to another ("tell the kitchen dinner is ready"), over the same unasked speech
-- [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `hobo-eval`; try a larger model)
 - [ ] Remember things without being asked
 - [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `hobo-eval`, where the larger models tried score lower overall). The three timer tools cost the other such case, "turn off the bedroom lights and what's in the news", which passed before them
