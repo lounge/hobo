@@ -394,3 +394,90 @@ async def test_the_wake_word_interrupts_a_reply_spoken_by_a_sonos_room():
     await rig.turn()
     assert rig.audio.played == [(b"Done.", 24000)] and rig.bindle.trouble is None
     await rig.stop()
+
+
+async def test_a_reply_is_held_and_played_on_when_hobo_says_so():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
+        while not link.audio.drains:
+            await asyncio.sleep(0.001)
+        link.say(encode(Msg.PAUSE, turn=1))  # someone talks over it
+        while not link.audio.pauses:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.3)  # longer than the reply would have taken to end
+        assert rig.bindle.state is State.SPEAKING  # the turn does not end meanwhile
+        await link.until(is_audio)  # and what they say is sent on
+        link.say(encode(Msg.RESUME, turn=1))  # it was not for Hobo
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo], chunk_seconds=0.1, cancels_echo=True)
+    await rig.turn()
+    assert (rig.audio.pauses, rig.audio.resumes, rig.audio.stops) == (1, 1, 0)
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    assert rig.audio.echoes == 0
+    await rig.stop()
+
+
+async def test_a_held_reply_can_be_stopped():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
+        while not link.audio.drains:
+            await asyncio.sleep(0.001)
+        link.say(encode(Msg.PAUSE, turn=1), encode(Msg.STOP, turn=1))
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo], chunk_seconds=5.0, cancels_echo=True)
+    await rig.turn()
+    assert rig.audio.pauses == 1 and rig.audio.stops == 1 and rig.audio.held is None
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_a_reply_held_before_it_came_waits_for_the_word_to_play():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        # While Hobo is still working, the person says something more.
+        link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.PAUSE, turn=1))
+        while not link.audio.pauses:
+            await asyncio.sleep(0.001)
+        link.say(encode(Msg.SPEAK_START, rate=24000, turn=1), b"Done.",
+                 encode(Msg.SPEAK_END, listen=False, turn=1))
+        await asyncio.sleep(0.1)
+        assert rig.audio.held is not None and rig.bindle.state is State.SPEAKING
+        link.say(encode(Msg.RESUME, turn=1))
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [hobo])
+    await rig.turn()
+    assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.resumes == 1
+    assert rig.bindle.state is State.IDLE
+    await rig.stop()
+
+
+async def test_a_hold_ends_with_the_turn_or_the_connection():
+    async def idle(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.PAUSE, turn=1),
+                 encode(Msg.IDLE, turn=1))  # nothing to say after all
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [idle])
+    await rig.turn()
+    assert rig.audio.held is None and rig.bindle.state is State.IDLE
+    await rig.stop()
+
+    async def gone(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm.", turn=1)[:-1], encode(Msg.PAUSE, turn=1))
+        while not link.audio.pauses:
+            await asyncio.sleep(0.001)
+        link.say(GONE)
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [gone], chunk_seconds=0.05, cancels_echo=True)
+    await rig.turn()
+    assert rig.audio.held is None  # played out, not kept for a hobo that is not there
+    assert rig.bindle.trouble == "the connection to Hobo was lost"
+    await rig.stop()

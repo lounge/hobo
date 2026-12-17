@@ -6,6 +6,7 @@ import asyncio
 import logging
 import queue
 import threading
+import time
 import wave
 from collections.abc import AsyncIterator
 from typing import Protocol
@@ -41,6 +42,12 @@ class Audio(Protocol):
     def stop(self) -> None:
         """Fall silent at once: drop what is queued and what the speaker still holds."""
 
+    def pause(self) -> None:
+        """Fall silent but keep what is queued, and what is queued from now on."""
+
+    def resume(self) -> None:
+        """Play on after pause(), from where it stopped. Nothing if not paused."""
+
     def close(self) -> None:
         """Stop at once, leaving whatever is still queued unplayed."""
 
@@ -74,6 +81,11 @@ class SoundDeviceAudio:
         self.cancels_echo = echo is not None
         self._playback: queue.Queue = queue.Queue()
         self._queued_seconds = 0.0  # audio put in since the last drain()
+        self._go = threading.Event()  # cleared while paused: the player waits on it
+        self._go.set()
+        self._paused_at: float | None = None
+        self._paused_seconds = 0.0  # in all, for a drain() that waits through a pause
+        self._stops = 0  # counts stop(): what the player holds from before one is dropped
         self._player = threading.Thread(target=self._play_loop, daemon=True)
         self._player.start()
 
@@ -112,20 +124,51 @@ class SoundDeviceAudio:
         self._playback.put(drained)
         limit = self._queued_seconds + DRAIN_SPARE_SECONDS
         self._queued_seconds = 0.0
+        paused = self._paused()
         # The player wakes a future, not a waiting thread, so that Ctrl-C ends the wait
         # at once instead of after the reply.
-        try:
-            await asyncio.wait_for(drained.future, limit)
-        except TimeoutError:
-            log.warning("the speaker did not finish playing in time; going on without it")
-            self._discard()
+        while True:
+            try:
+                await asyncio.wait_for(asyncio.shield(drained.future), limit)
+                return
+            except TimeoutError:
+                # Time spent paused is not time the speaker had to play in: wait that
+                # much longer, and again if it was paused meanwhile.
+                limit, paused = self._paused() - paused, self._paused()
+                if limit <= 0:
+                    break
+        drained.future.cancel()
+        log.warning("the speaker did not finish playing in time; going on without it")
+        self._discard()
+
+    def _paused(self) -> float:
+        """Seconds spent paused so far, the pause it is in included."""
+        now = 0.0 if self._paused_at is None else time.monotonic() - self._paused_at
+        return self._paused_seconds + now
+
+    def pause(self) -> None:
+        if self._paused_at is None:
+            self._paused_at = time.monotonic()
+            # The player stops before its next piece. What the device holds, a fraction
+            # of a second, plays out; cutting that too would lose it for resume().
+            self._go.clear()
+
+    def resume(self) -> None:
+        if self._paused_at is not None:
+            self._paused_seconds += time.monotonic() - self._paused_at
+            self._paused_at = None
+            self._go.set()
 
     def stop(self) -> None:
+        self._stops += 1  # before the player is let go, so it drops what it holds
+        self.resume()
         self._discard()
         self._queued_seconds = 0.0
         self._playback.put(_Cut())
 
     def close(self) -> None:
+        self._stops += 1
+        self.resume()
         self._discard()
         self._playback.put(None)
         self._player.join(CLOSE_SECONDS)
@@ -142,7 +185,10 @@ class SoundDeviceAudio:
 
     def _play_loop(self) -> None:
         stream, stream_rate, broken = None, None, False
-        while (item := self._playback.get()) is not None:
+        while True:
+            stops = self._stops
+            if (item := self._playback.get()) is None:
+                break
             if isinstance(item, _Drained):
                 # Stopping returns once the device has played what it holds, so the
                 # reply is really over when drain() wakes.
@@ -166,14 +212,16 @@ class SoundDeviceAudio:
                     stream, stream_rate = _open(rate, self._out), rate
                     if self._echo:
                         self._echo.delay(float(stream.latency))
-                if self._echo:
-                    # In small steps, each told to the canceller as it goes out.
-                    step = int(rate * STEP_SECONDS) * 2
-                    for i in range(0, len(pcm), step):
+                # In small steps: each is told to the canceller as it goes out, and a
+                # pause takes hold between two of them.
+                step = int(rate * STEP_SECONDS) * 2
+                for i in range(0, len(pcm), step):
+                    self._go.wait()
+                    if stops != self._stops:
+                        break  # stopped while paused: the rest is not wanted
+                    if self._echo:
                         self._echo.played(pcm[i:i + step], rate)
-                        stream.write(pcm[i:i + step])
-                else:
-                    stream.write(pcm)
+                    stream.write(pcm[i:i + step])
             except Exception as e:  # noqa: BLE001 - a broken speaker loses a reply, nothing more
                 log.error("cannot play the reply: %s", e)
                 _shut(stream, play_out=False)
@@ -236,6 +284,12 @@ class WavAudio:
         return
 
     def stop(self) -> None:
+        return
+
+    def pause(self) -> None:
+        return  # a file is not talked over
+
+    def resume(self) -> None:
         return
 
     def close(self) -> None:

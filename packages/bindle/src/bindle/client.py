@@ -136,6 +136,7 @@ class Bindle:
             self._finish_turn(trouble)
 
     def _finish_turn(self, trouble: str | None = None) -> None:
+        self.audio.resume()  # a reply held for someone talking, which never came or ended
         self.wake.reset()
         self._set(State.IDLE)
         self._turn_over(trouble)
@@ -199,6 +200,7 @@ class Bindle:
             self._ending.cancel()
             self._ending = None  # at once: the next reply's end must not be taken for it
         self._set(State.OFFLINE)
+        self.audio.resume()  # nobody is left to say so
         # What had arrived of a reply is still playing, and the wake word must not be
         # listened for over it once Hobo is back.
         try:
@@ -275,6 +277,15 @@ class Bindle:
                     self._set(State.LISTENING)
                 else:
                     self._finish_turn()
+        elif kind is Msg.PAUSE:
+            if self.state in (State.WAITING, State.SPEAKING):
+                # Someone is talking over the reply, or over Hobo's work on it. It is
+                # kept, not dropped: Hobo says which it is to be when they have finished.
+                log.info("holding the reply")
+                self.audio.pause()
+        elif kind is Msg.RESUME:
+            log.info("playing on")
+            self.audio.resume()
         elif kind is Msg.ERROR:
             self._error = self.last_error = str(data.get("message"))
             log.error("hobo: %s", data.get("message"))

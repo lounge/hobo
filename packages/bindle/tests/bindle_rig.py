@@ -25,6 +25,8 @@ class FakeAudio:
         self._frames = list(frames)
         self.chunk_seconds, self.frame_seconds, self.quiet = chunk_seconds, frame_seconds, quiet
         self.played, self.drains, self.echoes, self.stops = [], 0, 0, 0
+        self.pauses, self.resumes = 0, 0
+        self.held = None  # while paused: the seconds left to play
         self.quiet_at = 0.0  # when the speaker falls silent
         self.opened_at = None  # when the microphone was opened
 
@@ -44,16 +46,30 @@ class FakeAudio:
 
     def play(self, pcm, rate):
         self.played.append((pcm, rate))
-        self.quiet_at = max(self.quiet_at, time.monotonic()) + self.chunk_seconds
+        if self.held is not None:
+            self.held += self.chunk_seconds
+        else:
+            self.quiet_at = max(self.quiet_at, time.monotonic()) + self.chunk_seconds
 
     async def drain(self):
         self.drains += 1
-        while (left := self.quiet_at - time.monotonic()) > 0:  # stop() can cut it short
-            await asyncio.sleep(min(left, 0.002))
+        # stop() can cut it short, and a pause makes it longer.
+        while self.held is not None or self.quiet_at > time.monotonic():
+            await asyncio.sleep(0.002)
 
     def stop(self):
         self.stops += 1
-        self.quiet_at = 0.0
+        self.quiet_at, self.held = 0.0, None
+
+    def pause(self):
+        if self.held is None:
+            self.pauses += 1
+            self.held, self.quiet_at = max(0.0, self.quiet_at - time.monotonic()), 0.0
+
+    def resume(self):
+        if self.held is not None:
+            self.resumes += 1
+            self.quiet_at, self.held = time.monotonic() + self.held, None
 
     def close(self):
         self.quiet_at = 0.0

@@ -197,3 +197,54 @@ async def test_what_would_be_spoken_is_written_out(tmp_path):
     with wave.open(str(tmp_path / "out.wav"), "rb") as w:
         assert w.getframerate() == 24000
         assert w.readframes(20) == b"\x01\x00" * 10 + b"\x02\x00" * 10
+
+
+STEP = bytes(480)  # as much as the player writes at a time, at 24 kHz
+
+
+def _written(sd):
+    return sum(len(pcm) for stream in sd.outputs for pcm in stream.written)
+
+
+async def test_a_paused_speaker_keeps_what_is_left_and_plays_on_from_there(sd, speaker):
+    sd.write_seconds = 0.01
+    for _ in range(3):
+        speaker.play(STEP * 10, 24000)  # a hundred milliseconds each
+    await asyncio.sleep(0.05)
+    speaker.pause()
+    await asyncio.sleep(0.05)
+    held = _written(sd)
+    assert 0 < held < len(STEP) * 30
+    speaker.play(STEP, 24000)  # what still comes is kept too
+    await asyncio.sleep(0.1)
+    assert _written(sd) == held  # nothing more while paused, however long
+    speaker.resume()
+    await asyncio.wait_for(speaker.drain(), 2)
+    assert _written(sd) == len(STEP) * 31 and len(sd.outputs) == 1
+
+
+async def test_a_pause_is_not_counted_against_a_speaker_that_is_waited_for(
+        sd, speaker, monkeypatch, caplog):
+    monkeypatch.setattr("bindle.audio.DRAIN_SPARE_SECONDS", 0.1)
+    speaker.play(STEP * 2, 24000)
+    speaker.pause()
+    draining = asyncio.create_task(speaker.drain())
+    await asyncio.sleep(0.4)  # far longer than a speaker is otherwise waited for
+    assert not draining.done()
+    speaker.resume()
+    await asyncio.wait_for(draining, 1)
+    assert _written(sd) == len(STEP) * 2 and "did not finish playing" not in caplog.text
+
+
+async def test_stopping_a_paused_speaker_drops_what_it_kept(sd, speaker):
+    sd.write_seconds = 0.01
+    speaker.play(STEP * 10, 24000)
+    speaker.play(STEP * 10, 24000)
+    await asyncio.sleep(0.03)
+    speaker.pause()
+    await asyncio.sleep(0.03)
+    held = _written(sd)
+    speaker.stop()
+    speaker.play(b"next", 24000)  # and it is not left paused for the next reply
+    await asyncio.wait_for(speaker.drain(), 1)
+    assert _written(sd) == held + len(b"next") and held < len(STEP) * 20
