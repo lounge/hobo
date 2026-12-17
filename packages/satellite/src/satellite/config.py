@@ -15,6 +15,12 @@ class SatelliteConfig:
     token: str = ""
     wake_word: str = "hey_jarvis"
     wake_threshold: float = 0.5
+    # While the assistant is working or talking it goes on listening: "stop" cuts it
+    # off, and so does the wake word, which starts a new command.
+    interrupt: bool = True
+    # Take the speaker's sound out of the microphone's. Without it, only the wake word
+    # can interrupt a reply that is playing.
+    echo_cancel: bool = True
     input_device: str | int | None = None  # None is the system default
     output_device: str | int | None = None
 

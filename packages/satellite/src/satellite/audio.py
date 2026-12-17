@@ -12,6 +12,8 @@ from typing import Protocol
 
 from protocol import MIC_FRAME_SAMPLES, MIC_RATE
 
+from .echo import STEP_SECONDS
+
 log = logging.getLogger("satellite")
 
 FRAME_BYTES = MIC_FRAME_SAMPLES * 2
@@ -23,6 +25,10 @@ CLOSE_SECONDS = 1.0  # close() lets the player finish the chunk it is writing, n
 
 
 class Audio(Protocol):
+    # The microphone audio is without the speaker's sound, so it is worth listening to
+    # while a reply plays.
+    cancels_echo: bool
+
     def frames(self) -> AsyncIterator[bytes]:
         """Microphone audio as 80 ms frames of 16 kHz 16-bit mono PCM."""
 
@@ -31,6 +37,9 @@ class Audio(Protocol):
 
     async def drain(self) -> None:
         """Wait until everything queued has been played, or has been given up on."""
+
+    def stop(self) -> None:
+        """Fall silent at once: drop what is queued and what the speaker still holds."""
 
     def close(self) -> None:
         """Stop at once, leaving whatever is still queued unplayed."""
@@ -54,9 +63,15 @@ class _Drained:
             self.future.set_result(None)
 
 
+class _Cut:
+    """Put in the playback queue by stop(): the player drops what the speaker holds."""
+
+
 class SoundDeviceAudio:
-    def __init__(self, input_device=None, output_device=None) -> None:
+    def __init__(self, input_device=None, output_device=None, echo=None) -> None:
         self._in, self._out = input_device, output_device
+        self._echo = echo  # an EchoCanceller, or None
+        self.cancels_echo = echo is not None
         self._playback: queue.Queue = queue.Queue()
         self._queued_seconds = 0.0  # audio put in since the last drain()
         self._player = threading.Thread(target=self._play_loop, daemon=True)
@@ -73,7 +88,15 @@ class SoundDeviceAudio:
                 frames.put_nowait(data)
 
         def callback(indata, n, time, status) -> None:
-            loop.call_soon_threadsafe(put, bytes(indata))
+            data = bytes(indata)
+            if self._echo:
+                # Here, on the microphone's own thread: the canceller needs each side
+                # at the time it happens, not when the rest of the program gets to it.
+                try:
+                    data = self._echo.clean(data)
+                except Exception as e:  # noqa: BLE001 - the audio as it is, then
+                    log.debug("echo cancelling failed: %s", e)
+            loop.call_soon_threadsafe(put, data)
 
         with sd.RawInputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
                                blocksize=MIC_FRAME_SAMPLES, device=self._in, callback=callback):
@@ -96,6 +119,11 @@ class SoundDeviceAudio:
         except TimeoutError:
             log.warning("the speaker did not finish playing in time; going on without it")
             self._discard()
+
+    def stop(self) -> None:
+        self._discard()
+        self._queued_seconds = 0.0
+        self._playback.put(_Cut())
 
     def close(self) -> None:
         self._discard()
@@ -122,6 +150,12 @@ class SoundDeviceAudio:
                 stream, broken = None, False  # the next reply tries the speaker again
                 item.release()
                 continue
+            if isinstance(item, _Cut):
+                # Closing a running stream drops what it holds, where stopping it would
+                # play that out first.
+                _shut(stream, play_out=False)
+                stream, broken = None, False
+                continue
             if broken:
                 continue  # the rest of a reply the speaker has already failed on
             pcm, rate = item
@@ -130,7 +164,16 @@ class SoundDeviceAudio:
                     _shut(stream, play_out=True)
                     stream = None  # in case opening the next one fails
                     stream, stream_rate = _open(rate, self._out), rate
-                stream.write(pcm)
+                    if self._echo:
+                        self._echo.delay(float(stream.latency))
+                if self._echo:
+                    # In small steps, each told to the canceller as it goes out.
+                    step = int(rate * STEP_SECONDS) * 2
+                    for i in range(0, len(pcm), step):
+                        self._echo.played(pcm[i:i + step], rate)
+                        stream.write(pcm[i:i + step])
+                else:
+                    stream.write(pcm)
             except Exception as e:  # noqa: BLE001 - a broken speaker loses a reply, nothing more
                 log.error("cannot play the reply: %s", e)
                 _shut(stream, play_out=False)
@@ -172,6 +215,7 @@ class WavAudio:
                 raise ValueError("input must be 16 kHz, mono, 16-bit")
             self._input = w.readframes(w.getnframes())
         self._wav_out = wav_out
+        self.cancels_echo = False
         self._spoken = bytearray()
         self._rate = 24000
 
@@ -189,6 +233,9 @@ class WavAudio:
         self._rate = rate
 
     async def drain(self) -> None:
+        return
+
+    def stop(self) -> None:
         return
 
     def close(self) -> None:

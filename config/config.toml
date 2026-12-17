@@ -39,6 +39,9 @@ id = "mac"
 brain_url = "ws://127.0.0.1:8765"
 wake_word = "hey_jarvis"
 wake_threshold = 0.5
+interrupt = true        # "stop" cuts a reply off; so does the wake word, for a new command
+echo_cancel = true      # take the speaker's sound out of the microphone's, so that a
+                        # "stop" is heard over a reply; without it only the wake word is
 
 [weather]
 # Where home is, for the forecast. Either here or, to keep it out of git, under
