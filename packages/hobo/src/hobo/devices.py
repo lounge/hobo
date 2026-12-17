@@ -104,12 +104,21 @@ async def connect_home(cfg: Config) -> Home:
 
 def fake_home() -> tuple[Home, list]:
     """A pretend home that records actions instead of performing them."""
-    from .fakes import FAVORITES, FakeHue, FakeSpotify, fake_info, fake_sonos, fake_timers
+    from .fakes import (
+        FAVORITES,
+        FakeHue,
+        FakeSpotify,
+        fake_info,
+        fake_sonos,
+        fake_timers,
+        fake_vision,
+    )
 
     hue = FakeHue()
     lights = Lights(hue)
     sonos = fake_sonos(hue.log, FAVORITES, spotify=FakeSpotify())
     description = f"{lights.describe()}\n{sonos.describe()}"
     timers, timer_tools = fake_timers(hue.log)
-    tools = lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
+    tools = (lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
+             + fake_vision(hue.log))
     return Home(tools=tools, description=description, timers=timers), hue.log

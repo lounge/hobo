@@ -1,0 +1,184 @@
+"""Sight: a picture asked of the bindle, and a vision model's answer about it."""
+
+import asyncio
+import base64
+from types import SimpleNamespace as NS
+
+import pytest
+from hobo.config import Config, VisionConfig
+from hobo.pipeline import Engine, Session
+from hobo.tools.base import ToolError, asker, say, utterance
+from hobo.vision import LookError, Vision, picture_type
+
+JPEG = b"\xff\xd8\xff\xe0 a picture"
+PNG = b"\x89PNG\r\n\x1a\n a picture"
+
+
+class Model:
+    """Stands in for the model server: notes what it is asked, and answers the same."""
+
+    def __init__(self, answer="A red mug on a desk."):
+        self.answer, self.asked = answer, []
+        self.chat = NS(completions=NS(create=self.create))
+
+    async def create(self, **request):
+        self.asked.append(request)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        assert request["stream"]
+
+        async def stream():  # a word at a time, as a model server sends it
+            for word in self.answer.split(" "):
+                yield NS(choices=[NS(delta=NS(content=word + " "))])
+            yield NS(choices=[])
+
+        return stream()
+
+
+def _vision(model, picture=JPEG):
+    vision = Vision(VisionConfig("eyes"), model, {"reasoning_effort": "none"})
+    seen = []
+
+    async def see(bindle):
+        seen.append(bindle)
+        if isinstance(picture, Exception):
+            raise picture
+        return picture
+
+    vision.see = see
+    return vision, seen
+
+
+def test_a_picture_is_told_by_how_it_begins():
+    assert picture_type(JPEG) == "image/jpeg" and picture_type(PNG) == "image/png"
+    assert picture_type(b"GIF89a") is None and picture_type(b"") is None
+
+
+async def test_the_picture_and_the_question_go_to_the_vision_model():
+    model = Model()
+    vision, seen = _vision(model)
+    asker.set("kitchen")
+    assert await vision.look("  What is the user\nholding? ") == "A red mug on a desk."
+    assert seen == ["kitchen"]  # through the camera of the bindle that was asked
+    [request] = model.asked
+    assert request["model"] == "eyes" and request["extra_body"] == {"reasoning_effort": "none"}
+    text, image = request["messages"][1]["content"]
+    assert text == {"type": "text", "text": "What is the user holding?"}
+    assert image["image_url"]["url"] == "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+
+    await vision.look()  # nothing in particular asked
+    assert model.asked[1]["messages"][1]["content"][0]["text"] == "What do you see?"
+
+    utterance.set("What am I holding?")  # what was said, over the model's wording of it
+    await vision.look("what do you see")
+    assert model.asked[2]["messages"][1]["content"][0]["text"] == "What am I holding?"
+    utterance.set("")
+
+
+async def test_the_answer_is_said_while_it_is_being_written():
+    vision, _ = _vision(Model("A red mug. On a desk."))
+    said = []
+    token = say.set(said.append)
+    try:
+        assert await vision.look() == "A red mug. On a desk."
+    finally:
+        say.reset(token)
+    assert said == ["A ", "red ", "mug. ", "On ", "a ", "desk. "]
+
+
+async def test_a_png_is_sent_as_one():
+    model = Model()
+    vision, _ = _vision(model, PNG)
+    await vision.look("What is it?")
+    assert model.asked[0]["messages"][1]["content"][1]["image_url"]["url"].startswith(
+        "data:image/png;base64,")
+
+
+@pytest.mark.parametrize("picture, says", [
+    (LookError("this bindle has no camera"), "Could not look: this bindle has no camera."),
+    (b"not a picture", "not a picture"),
+])
+async def test_without_a_picture_the_model_is_told_why_and_tries_nothing_else(picture, says):
+    model = Model()
+    vision, _ = _vision(model, picture)
+    with pytest.raises(ToolError, match=says) as error:
+        await vision.look("What is it?")
+    assert error.value.final and model.asked == []
+
+
+async def test_a_vision_model_that_does_not_answer_is_said_so(caplog):
+    vision, _ = _vision(Model(RuntimeError("model not found")))
+    with pytest.raises(ToolError, match="did not answer") as error:
+        await vision.look("What is it?")
+    assert error.value.final and "eyes did not answer: model not found" in caplog.text
+
+    vision, _ = _vision(Model(answer=""))
+    assert await vision.look() == "Nothing could be made out."
+
+
+async def test_no_camera_anywhere_is_said_so():
+    vision = Vision(VisionConfig("eyes"), Model())  # nobody has given it bindles to see through
+    with pytest.raises(ToolError, match="no camera"):
+        await vision.look()
+
+
+def _session(camera=True):
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
+                    new_assistant=lambda: None)
+    return Session(engine, send, "kitchen", camera=camera), sent
+
+
+async def test_a_bindle_is_asked_for_a_picture_and_waited_for():
+    session, sent = _session()
+    session._turn_no = 3
+    looking = asyncio.create_task(session.look())
+    also = asyncio.create_task(session.look())  # asked twice at once: one picture for both
+    await asyncio.sleep(0.01)
+    assert sent == ['{"type": "look", "turn": 3}'] and not looking.done()
+    session.on_image(JPEG)
+    assert await looking == JPEG and await also == JPEG
+
+    again = asyncio.create_task(session.look())  # and a new one the next time
+    await asyncio.sleep(0.01)
+    session.on_image(PNG)
+    assert await again == PNG and len(sent) == 2
+
+
+async def test_a_bindle_that_cannot_look_says_why(monkeypatch, caplog):
+    session, sent = _session(camera=False)
+    with pytest.raises(LookError, match="no camera"):
+        await session.look()
+    assert sent == []  # not asked
+
+    session, _ = _session()
+    looking = asyncio.create_task(session.look())
+    await asyncio.sleep(0.01)
+    session.on_image(None, "the camera could not be opened")
+    with pytest.raises(LookError, match="could not be opened"):
+        await looking
+
+    monkeypatch.setattr("hobo.pipeline.LOOK_SECONDS", 0.05)
+    with pytest.raises(LookError, match="did not answer"):
+        await session.look()
+    with caplog.at_level("INFO"):
+        session.on_image(JPEG)  # too late, or never asked for
+    assert "a picture nobody asked for" in caplog.text
+
+
+async def test_hobo_looks_through_the_bindle_that_is_being_talked_to():
+    vision = Vision(VisionConfig("eyes"), Model())
+    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
+                    new_assistant=lambda: None, vision=vision)
+
+    async def look():
+        return JPEG
+
+    engine.sessions["kitchen"] = NS(look=look)
+    assert await vision.see("kitchen") == JPEG
+    with pytest.raises(LookError, match="not connected"):
+        await vision.see("bedroom")

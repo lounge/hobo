@@ -51,6 +51,18 @@ echo_cancel = true      # take the speaker's sound out of the microphone's, so t
                         # "stop" is heard over a reply; without it only the wake word is
 # sonos_room = "Living Room"   # speak the replies in this Sonos room, not on this machine;
                                # over them only the wake word interrupts
+camera = 1              # the camera "what do you see?" looks through: its number, or the
+                        # path of a picture to send in its place. A Mac numbers a nearby
+                        # iPhone before its own camera: 1 is the Mac's while the phone
+                        # offers itself (Continuity Camera), and 0 once that is switched
+                        # off. A picture is taken only when asked for. Remove the line
+                        # for no camera
+
+[vision]
+model = "qwen/qwen3.5-9b"   # the model that looks at the picture, on the same server as
+                            # the one that talks. Without it the assistant cannot see.
+                            # Have the server keep both loaded: swapping them in and out
+                            # takes seconds each time
 
 [timers]
 chime = true            # the sound before a timer is said to have run out. false: just the

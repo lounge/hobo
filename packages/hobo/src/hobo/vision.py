@@ -1,0 +1,104 @@
+"""Sight: a picture from the bindle's camera, and a vision model's answer about it.
+
+The model that takes the commands need not be one that sees, and the ones that do are
+slower at the rest. So the picture goes to a model of its own (`[vision] model`), and
+only its answer, as text, to the one that talks."""
+
+from __future__ import annotations
+
+import base64
+import logging
+from collections.abc import Awaitable, Callable
+
+from .config import VisionConfig
+from .tools.base import Tool, ToolError, asker, say, utterance
+
+log = logging.getLogger(__name__)
+
+SYSTEM = ("You are the eyes of a voice assistant in a home. You are shown a picture its camera "
+          "has just taken. Answer the question about it in one or two short, plain sentences. "
+          "No lists, no markdown. If the picture does not show it, say so.")
+MAX_TOKENS = 200  # it is spoken, so it is short
+
+
+class LookError(Exception):
+    """No picture: there is no camera, or it did not give one."""
+
+
+def picture_type(picture: bytes) -> str | None:
+    """What kind of picture the bytes are, as far as a model is sent it: JPEG or PNG."""
+    if picture[:2] == b"\xff\xd8":
+        return "image/jpeg"
+    if picture[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    return None
+
+
+class Vision:
+    def __init__(self, cfg: VisionConfig, client, extra_body: dict | None = None,
+                 describe: Callable[[bytes, str], Awaitable[str]] | None = None) -> None:
+        self.cfg, self.client, self.extra_body = cfg, client, extra_body
+        # Takes a picture through the bindle of that name; raises LookError. Set by
+        # whoever has the bindles (`Engine`).
+        self.see: Callable[[str], Awaitable[bytes]] | None = None
+        self._describe = describe or self._ask_model  # a stand-in, in the pretend home
+
+    async def _ask_model(self, picture: bytes, question: str) -> str:
+        kind = picture_type(picture)
+        if kind is None:
+            raise ToolError("The camera sent something that is not a picture.", final=True)
+        url = f"data:{kind};base64,{base64.b64encode(picture).decode()}"
+        aloud, answer = say.get(), ""
+        try:
+            # Streamed, so that the first sentence is spoken while the next is written.
+            stream = await self.client.chat.completions.create(
+                model=self.cfg.model, temperature=0.0, max_tokens=MAX_TOKENS,
+                extra_body=self.extra_body or None, stream=True,
+                messages=[
+                    {"role": "system", "content": SYSTEM},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": question},
+                        {"type": "image_url", "image_url": {"url": url}}]},
+                ])
+            async for chunk in stream:
+                piece = chunk.choices[0].delta.content if chunk.choices else None
+                if piece:
+                    answer += piece
+                    if aloud:
+                        aloud(piece)
+        except Exception as e:  # noqa: BLE001 - whatever the model server made of it
+            log.warning("the vision model %s did not answer: %s", self.cfg.model, e)
+            if answer.strip():  # part of it has been said: that is the answer, then
+                return answer.strip()
+            raise ToolError("The model that looks at pictures did not answer.",
+                            final=True) from None
+        return answer.strip() or "Nothing could be made out."
+
+    async def look(self, question: str | None = "") -> str:
+        if self.see is None:
+            raise ToolError("There is no camera to look through here.", final=True)
+        try:
+            picture = await self.see(asker.get())
+        except LookError as e:
+            raise ToolError(f"Could not look: {e}.", final=True) from None
+        # What the person said, where it is known, and not the model's wording of it:
+        # it turned "what am I holding?" into "what do you see".
+        question = " ".join((utterance.get() or str(question or "")).split())
+        question = question or "What do you see?"
+        answer = await self._describe(picture, question)
+        log.info("looked (%d kB): %r -> %r", len(picture) // 1000, question, answer)
+        return answer
+
+    def tools(self) -> list[Tool]:
+        return [Tool(
+            "look",
+            "Look through the camera now. For \"what do you see\", who is there, what the "
+            "user is holding up. Never ask what to look for: call it.",
+            {
+                "type": "object",
+                "properties": {"question": {"type": "string",
+                                            "description": "What to find out from the picture"}},
+            },
+            self.look,
+            speaks=True,
+        )]

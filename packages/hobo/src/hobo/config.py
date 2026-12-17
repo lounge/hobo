@@ -74,6 +74,13 @@ class ConversationConfig:
 
 
 @dataclass
+class VisionConfig:
+    # The model that looks at a picture from a bindle's camera, on the same server as
+    # the one that talks. Empty: the assistant cannot see.
+    model: str = ""
+
+
+@dataclass
 class TimersConfig:
     # The sound before a timer is said to have run out: true for the two notes that come
     # with Hobo, false for none, or the path of a WAV file (16-bit) to play instead.
@@ -112,6 +119,7 @@ class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     weather: WeatherConfig = field(default_factory=WeatherConfig)
     timers: TimersConfig = field(default_factory=TimersConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
     # Name of a news source -> address of its RSS or Atom feed.
@@ -141,6 +149,7 @@ def load_config() -> Config:
         server=section(ServerConfig, "server"),
         weather=section(WeatherConfig, "weather"),
         timers=section(TimersConfig, "timers"),
+        vision=section(VisionConfig, "vision"),
         music=dict(settings.get("music", {})),
         news=dict(settings.get("news", {})),
     )

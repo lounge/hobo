@@ -18,10 +18,12 @@ from .llm import ASKS, Assistant
 from .tools.base import asker
 from .tts import Sentences, chime
 from .vad import Endpointer
+from .vision import LookError
 
 if TYPE_CHECKING:
     from .clips import RoomVoice, Saying, SonosVoice
     from .timers import Timer, Timers
+    from .vision import Vision
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ OVERHEAR_EVERY_MS = 300
 # Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
 # that its `wake` for that is here first and the listening is not spoken into.
 SPEAKER_SPARE_SECONDS = 1.0
+LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
 
 
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
@@ -190,6 +193,7 @@ class Engine:
     new_assistant: Callable[[], Assistant]
     voice: SonosVoice | None = None  # the Sonos rooms a bindle can have its replies in
     timers: Timers | None = None
+    vision: Vision | None = None
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply
@@ -198,6 +202,15 @@ class Engine:
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
         if self.timers:
             self.timers.ring = self._ring
+        if self.vision:
+            self.vision.see = self._see
+
+    async def _see(self, bindle: str) -> bytes:
+        """A picture through the camera of the bindle that is being talked to."""
+        session = self.sessions.get(bindle)
+        if session is None:
+            raise LookError("the bindle is not connected")
+        return await session.look()
 
     async def _ring(self, timer: Timer) -> bool:
         """Say that a timer has run out: on the bindle it was set from, or if that one
@@ -212,11 +225,14 @@ class Engine:
 
 class Session:
     def __init__(self, engine: Engine, send: Callable[[str | bytes], Awaitable[None]],
-                 name: str = "bindle", voice: RoomVoice | None = None) -> None:
+                 name: str = "bindle", voice: RoomVoice | None = None,
+                 camera: bool = False) -> None:
         self.engine = engine
         self.send = send
         self.name = name
         self.voice = voice  # the Sonos room that speaks the replies, if not the bindle
+        self.camera = camera  # the bindle has one, and sends a picture when asked
+        self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
         self.assistant = engine.new_assistant()
         self._endpointer: Endpointer | None = None
         self._answering = False  # listening for the answer to a question just asked
@@ -435,6 +451,37 @@ class Session:
         if turn is not None:
             fields["turn"] = turn
         await self.send(encode(kind, **fields))
+
+    async def look(self) -> bytes:
+        """A picture from the bindle's camera, taken now. Raises LookError without one."""
+        if not self.camera:
+            raise LookError("this bindle has no camera")
+        if self._looking is None or self._looking.done():
+            self._looking = asyncio.get_running_loop().create_future()
+            await self._tell(Msg.LOOK, self._turn_no)
+        waiting = self._looking  # two looks at once share the one picture
+        try:
+            return await asyncio.wait_for(asyncio.shield(waiting), LOOK_SECONDS)
+        except BaseException as e:
+            # Given up on, or the turn was cut off: the next look asks anew, and does
+            # not wait for a picture that may never come.
+            if self._looking is waiting:
+                self._looking = None
+            if isinstance(e, TimeoutError):
+                raise LookError("the camera did not answer") from None
+            raise
+
+    def on_image(self, picture: bytes | None, failed: str = "") -> None:
+        """The bindle has sent a picture, or said why it cannot."""
+        waiting = self._looking
+        if waiting is None or waiting.done():
+            log.info("[%s] a picture nobody asked for (not handled yet)", self.name)
+            return
+        if picture is None:
+            waiting.set_exception(LookError(failed or "the camera gave no picture"))
+            waiting.exception()  # marked as seen, should whoever asked have given up
+        else:
+            waiting.set_result(picture)
 
     async def _play(self, pcm: bytes, rate: int) -> None:
         """Send the bindle speech to play, and note until when its speaker is busy."""

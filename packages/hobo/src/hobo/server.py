@@ -42,7 +42,8 @@ async def handle(ws, engine: Engine) -> None:
         return
 
     name = str(hello.get("id", "bindle"))
-    session = Session(engine, ws.send, name, await _voice(engine, hello.get("sonos"), name))
+    session = Session(engine, ws.send, name, await _voice(engine, hello.get("sonos"), name),
+                      camera=bool(hello.get("camera")))
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected", name)
     engine.sessions[name] = session
@@ -55,7 +56,7 @@ async def handle(ws, engine: Engine) -> None:
                 if image_next:
                     # Not audio, whatever the microphone stream is doing.
                     image_next = False
-                    log.info("[%s] image of %d bytes (not handled yet)", name, len(message))
+                    session.on_image(message)
                 else:
                     await session.on_audio(message)
                 continue
@@ -69,7 +70,10 @@ async def handle(ws, engine: Engine) -> None:
                                       interrupted=bool(data.get("interrupted")),
                                       turn=turn if isinstance(turn, int) else None)
             elif kind is Msg.IMAGE:
-                image_next = True
+                if data.get("failed"):  # no picture follows
+                    session.on_image(None, str(data["failed"]))
+                else:
+                    image_next = True
             elif kind is Msg.EVENT:
                 log.info("[%s] event %s (not handled yet)", name, data)
     except ConnectionClosed:
@@ -101,6 +105,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     from .timers import TIMERS_FILE, Timers
     from .tts import KokoroTTS
     from .vad import silero_endpointer
+    from .vision import Vision
 
     if dry_run:
         home, _ = fake_home()
@@ -124,6 +129,13 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         if timers is None:
             timers = Timers(config_dir() / TIMERS_FILE)
             home.tools += timers.tools()
+        # Sight is Hobo's too: it takes a bindle with a camera. The pretend home's
+        # stand-in, which sees the same thing every time, gives way to the real one.
+        home.tools = [t for t in home.tools if t.name != "look"]
+        vision = None
+        if cfg.vision.model:
+            vision = Vision(cfg.vision, llm, cfg.llm.extra_body)
+            home.tools += vision.tools()
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
@@ -134,6 +146,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
                                         conversation=cfg.conversation, memory=memory),
         voice=SonosVoice(home.sonos.speakers, cfg.server.audio_port) if home.sonos else None,
         timers=timers,
+        vision=vision,
     )
     return engine, home
 

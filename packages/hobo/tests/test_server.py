@@ -163,7 +163,7 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
 
 async def test_a_bindle_that_names_a_sonos_room_has_its_replies_spoken_there(monkeypatch, caplog):
     sessions = []
-    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice: sessions.append(
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice, **_: sessions.append(
         voice) or NS(close=lambda: asyncio.sleep(0)))
     kitchen = NS(name="Kitchen")
 
@@ -200,3 +200,18 @@ async def test_hobo_knows_which_bindles_are_connected_and_rings_what_waited_for_
     await handle(ws, engine)
     assert seen[0] == {} and list(seen[-1]) == ["kitchen"]  # from `ready` on
     assert engine.sessions == {} and engine.timers.retries == 1
+
+
+async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
+    got = []
+    session = NS(close=lambda: asyncio.sleep(0), on_audio=None,
+                 on_image=lambda picture, failed="": got.append((picture, failed)))
+    made = []
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice, **has: made.append(
+        has) or session)
+    ws = FakeSocket(encode(Msg.HELLO, id="door", camera=True), encode(Msg.IMAGE, turn=1),
+                    b"\xff\xd8 a JPEG", encode(Msg.IMAGE, failed="the lens is covered"))
+    await handle(ws, _engine())
+    assert made == [{"camera": True}]
+    # The second has no frame after it: nothing that follows is taken for its picture.
+    assert got == [(b"\xff\xd8 a JPEG", ""), (None, "the lens is covered")]

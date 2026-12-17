@@ -364,3 +364,45 @@ async def test_an_interrupted_turn_keeps_what_was_asked_done_and_said():
     await assistant.ask("no, the kitchen")
     assert [m["role"] for m in client.requests[-1]["messages"]] == [
         "system", "user", "assistant", "tool", "assistant", "user"]
+
+
+SEEN = "A person in a red jacket is standing at the door, holding a parcel."
+
+
+async def test_what_a_tool_that_speaks_found_is_the_reply_without_asking_the_model_again():
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])])
+    assistant, _ = _assistant(client)
+    spoken = []
+    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    assert turn.reply == SEEN and spoken == [SEEN] and turn.first_text_at is not None
+    assert len(client.requests) == 1  # the model was not asked to say it in its own words
+    # And knows afterwards what it told the user.
+    assert [m["role"] for m in assistant.history] == ["user", "assistant", "tool", "assistant"]
+    assert assistant.history[-1] == {"role": "assistant", "content": SEEN}
+
+
+async def test_a_tool_that_speaks_does_not_when_more_was_asked_for():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":false}', "a")]),
+         _chunk(tool_calls=[_tool(1, "look", "{}", "b")])],
+        [_chunk("The office is off, and someone is at the door.")],
+    )
+    assistant, _ = _assistant(client)
+    spoken = []
+    turn = await assistant.ask("office off and who is at the door", on_text=spoken.append)
+    assert spoken == [turn.reply] == ["The office is off, and someone is at the door."]
+
+
+async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])],
+                            [_chunk("I cannot see right now.")])
+    assistant, _ = _assistant(client)
+    from hobo.tools.base import ToolError
+
+    async def blind(**_):
+        raise ToolError("Could not look: the camera could not be opened.", final=True)
+
+    assistant.tools["look"].handler = blind
+    spoken = []
+    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    assert spoken == ["I cannot see right now."] == [turn.reply]

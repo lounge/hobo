@@ -337,6 +337,22 @@ def fake_info(log: list) -> list:
     return [_recorded(tool, log) for tool in info.tools()]
 
 
+def fake_vision(log: list) -> list:
+    """The tool that looks, with a camera and a model that always see the same."""
+    from .config import VisionConfig
+    from .vision import Vision
+
+    async def see(bindle: str) -> bytes:
+        return b"\xff\xd8 a picture"
+
+    async def describe(picture: bytes, question: str) -> str:
+        return "A person in a red jacket is standing at the door, holding a parcel."
+
+    vision = Vision(VisionConfig("pretend"), None, describe=describe)
+    vision.see = see
+    return [_recorded(tool, log) for tool in vision.tools()]
+
+
 def fake_timers(log: list) -> tuple:
     """Timers that are kept nowhere, and their tools, each call recorded in `log`. They
     do run out, and are said, when it is Hobo that runs the pretend home."""

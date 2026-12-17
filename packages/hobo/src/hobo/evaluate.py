@@ -114,6 +114,10 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [asks("set_timer", {"minutes": 5}), asks("list_timers")]),
     (("set a timer for 5 minutes", "cancel the timer"),
      [asks("set_timer", {"minutes": 5}), asks("cancel_timer")]),
+    # What the camera shows.
+    ("what do you see", [asks("look")]),
+    ("is there anyone at the door", [asks("look")]),
+    ("what am I holding", [asks("look")]),
     # Something to do and something to answer, in one breath.
     ("turn on the kitchen lights and tell me the weather",
      [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),
