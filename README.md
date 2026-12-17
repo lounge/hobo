@@ -14,6 +14,7 @@ So far, with a bindle and Hobo on one machine:
 - Sight: "what do you see?" is answered from a picture the bindle's camera takes.
 - A conversation: it remembers what was said, takes the answer to its own
   question without the wake word, and can keep listening for the next command.
+- A greeting by the time of day: "hello" at seven is answered "good morning".
 
 ## Setup
 
