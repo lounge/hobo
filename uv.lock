@@ -957,6 +957,7 @@ name = "hobo"
 version = "0.1.0"
 source = { editable = "packages/hobo" }
 dependencies = [
+    { name = "aiohttp" },
     { name = "aiohue" },
     { name = "bleak" },
     { name = "cryptography" },
@@ -969,12 +970,14 @@ dependencies = [
     { name = "pysilero-vad" },
     { name = "requests" },
     { name = "soco" },
+    { name = "sonos-websocket" },
     { name = "websockets" },
     { name = "zeroconf" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.9" },
     { name = "aiohue", specifier = ">=4.7" },
     { name = "bleak", specifier = ">=1.0" },
     { name = "cryptography", specifier = ">=42" },
@@ -987,6 +990,7 @@ requires-dist = [
     { name = "pysilero-vad", specifier = ">=2.0" },
     { name = "requests", specifier = ">=2.31" },
     { name = "soco", specifier = ">=0.30" },
+    { name = "sonos-websocket", specifier = ">=0.2" },
     { name = "websockets", specifier = ">=13" },
     { name = "zeroconf", specifier = ">=0.130" },
 ]
@@ -2357,6 +2361,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/35/45/c8ece2dab4c4c779be60a91579dc0da0b7b389b6a424a1e0c48549672e01/soco-0.33.0.tar.gz", hash = "sha256:3eafb411bfeba0390b6b4d26cd4ef450d4aac44ec51152f8b122abb70d8b7a94", size = 789835, upload-time = "2026-12-11T08:42:36.719Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/b9/69fc7f7e6b249ccf4b911a10ae822903122ff4dc0088bad2bcdc75683561/soco-0.33.0-py3-none-any.whl", hash = "sha256:42516c9131c257427041012b3c831874fa4b23e9e1f84c9ee6d1b70c1171081d", size = 180882, upload-time = "2026-12-11T08:42:34.788Z" },
+]
+
+[[package]]
+name = "sonos-websocket"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/d6/7a0d223ccc1d9b3aa892856a5cd219743e28bcc8b569fd5c6f579bde4f27/sonos_websocket-0.2.0.tar.gz", hash = "sha256:b272943bcc07b2f16f8ca1d8221a16e969c26a4b08f97512c3f64463921367c0", size = 5977, upload-time = "2026-06-12T14:54:47.529Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/55/6a/2fba124551b9cb63fbb59d3b879a2ff646a3f791ce2d785152517f422ce3/sonos_websocket-0.2.0-py3-none-any.whl", hash = "sha256:6984df420612751e5a62a9942cab7614d5291c04957ffeb096e67ca788c29e39", size = 5678, upload-time = "2026-06-12T14:54:46.371Z" },
 ]
 
 [[package]]
