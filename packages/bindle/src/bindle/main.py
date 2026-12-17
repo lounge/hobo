@@ -8,7 +8,7 @@ import sys
 from .audio import SoundDeviceAudio, WavAudio
 from .client import Bindle
 from .config import load_config
-from .wakeword import WakeWord
+from .wakeword import WakeWord, phrase
 
 
 async def _run(args: argparse.Namespace) -> str | None:
@@ -23,8 +23,8 @@ async def _run(args: argparse.Namespace) -> str | None:
         audio = SoundDeviceAudio(cfg.input_device, cfg.output_device,
                                  _echo_canceller() if cfg.echo_cancel else None)
     bindle = Bindle(cfg, audio, wake)
-    phrase = cfg.wake_word.replace("_", " ")
-    logging.getLogger("bindle").info('say "%s" (hobo: %s)', phrase, cfg.hobo_url)
+    logging.getLogger("bindle").info('say "%s" (hobo: %s)', phrase(cfg.wake_word),
+                                     cfg.hobo_url)
     task = asyncio.create_task(bindle.run())
     try:
         if args.wav_in:  # file mode: one turn, then stop
