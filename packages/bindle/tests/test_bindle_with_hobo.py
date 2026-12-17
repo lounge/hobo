@@ -75,11 +75,12 @@ def _kinds(messages):
     return ["audio" if isinstance(m, bytes) else decode(m) for m in messages]
 
 
-def _rig(heard, keep_listening=False, voice=None, timers=None, **audio):
+def _rig(heard, keep_listening=False, voice=None, timers=None, pause=False, **audio):
     """A bindle and a hobo joined in memory. Hobo hears `heard`, one text for
     each command in turn. `voice` is the Sonos rooms it can speak in."""
     cfg = Config()
     cfg.conversation.keep_listening = keep_listening
+    cfg.conversation.pause_on_speech = pause
     assistant = Assistant()
     heard = iter(heard)
     engine = Engine(
@@ -352,4 +353,60 @@ async def test_the_wake_word_over_a_timer_being_said_gives_a_command_and_it_is_s
                       (Msg.SPEAK_START, {"rate": 24000, "turn": 1}),  # the reply
                       (Msg.SPEAK_START, {"rate": 24000})]  # the timer again
     assert rig.audio.echoes == 0
+    await rig.stop()
+
+
+def _hears(rig, first, then):
+    """Hobo hears `first` as the command and `then` in whatever is said after it, however
+    often it looks at that while it is being said."""
+    texts = iter([first])
+    rig.engine.stt.transcribe = lambda pcm: next(texts, then)
+
+
+async def test_a_reply_is_held_while_the_room_talks_and_then_played_to_its_end():
+    rig, assistant, ends = _rig([], pause=True, chunk_seconds=0.4, cancels_echo=True)
+    _hears(rig, "what is stockholm", "Not now, darling.")
+    rig.start()
+    await _state(rig, State.SPEAKING)
+    rig.audio.say(*[SPEECH] * 10)  # most of a second of talk, not for the assistant
+    while not rig.audio.pauses:
+        await asyncio.sleep(0.001)
+    held_at = len(rig.bindle.states)
+    while not rig.audio.resumes:
+        await asyncio.sleep(0.001)
+    assert rig.bindle.states[held_at:] == [] and rig.bindle.state is State.SPEAKING
+    await rig.turn(timeout=5)
+    [(to_bindle, _)] = ends
+
+    kinds = [m[0] for m in _kinds(to_bindle.got) if m != "audio"]
+    assert kinds == [Msg.READY, Msg.LISTENING_END, Msg.TRANSCRIPT, Msg.SPEAK_START,
+                     Msg.SPEAK_END, Msg.PAUSE, Msg.RESUME]
+    assert (rig.audio.pauses, rig.audio.resumes, rig.audio.stops) == (1, 1, 0)
+    assert assistant.asked == ["what is stockholm"]
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_a_command_said_over_a_reply_is_answered_without_being_said_again():
+    rig, assistant, ends = _rig([], pause=True, chunk_seconds=5.0, cancels_echo=True)
+    _hears(rig, "what is stockholm", "No, turn on the kitchen lights.")
+    rig.start()
+    await _state(rig, State.SPEAKING)
+    rig.audio.say(*[SPEECH] * 10)  # said once, over the reply, and then quiet
+    while not rig.audio.pauses:
+        await asyncio.sleep(0.001)
+    rig.audio.chunk_seconds = 0.01  # the next reply is a short one
+    await rig.turn(timeout=5)
+    [(to_bindle, to_hobo)] = ends
+
+    assert assistant.asked == ["what is stockholm", "turn on the kitchen lights."]
+    wakes = [data for kind, data in (m for m in _kinds(to_hobo.got) if m != "audio")
+             if kind is Msg.WAKE]
+    assert wakes == [{"turn": 1}, {"turn": 2, "follow_up": True}]
+    told = [m for m in _kinds(to_bindle.got) if m != "audio"]
+    assert told[5:8] == [(Msg.PAUSE, {"turn": 1}), (Msg.STOP, {"listen": True, "turn": 1}),
+                         (Msg.LISTENING_END, {"turn": 2})]  # at once: nothing to hear
+    assert (Msg.TRANSCRIPT, {"text": "turn on the kitchen lights.", "turn": 2}) in told
+    assert rig.audio.stops == 1
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
     await rig.stop()
