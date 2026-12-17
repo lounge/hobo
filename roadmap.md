@@ -67,6 +67,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
 
+- [ ] Wake word "hey hobo" instead of "hey jarvis": train an openWakeWord model on synthetic speech (its Colab notebook, or WSL on the PC) and let `wake_word` name a model file, since the bindle loads only the built-in ones. "Hobo" alone is too short to be heard reliably
 - [ ] Hobo on the PC
 - [ ] Raspberry Pi bindle
 - [ ] The Pi wakes the PC from sleep
