@@ -36,6 +36,10 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] "Tell me more" about a headline or a looked-up page: the article is fetched and summarised
 - [x] Calculator
 - [x] Replies spoken by a Sonos room in place of the bindle (`sonos_room` under `[bindle]`), over the music there
+- [x] Timers, alarms and reminders: by length or for a time of day, named or not, listed and cancelled by voice, and kept across a restart (`config/timers.json`)
+- [x] Hobo speaks without being asked: a timer that runs out is said, after a chime, by the bindle it was set from, once no command is being heard or answered (no `turn` on those messages in the protocol)
+- [x] "Stop" silences a timer being said; the wake word does too, and it is then said once more after the command
+- [x] The chime before a timer can be switched off or be a WAV file of one's own (`chime` under `[timers]`)
 
 ## Talking
 
@@ -43,10 +47,14 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Replies in a Sonos room whose speaker cannot play clips (S1): pause the music, speak, put it back
 - [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
 
+- [ ] A timer that rings until it is stopped: it is said once, which someone out of the room misses
+- [ ] Reminders further ahead than tomorrow ("on Friday", "on the 3rd"): a time of day is the next time the clock shows it, or tomorrow if that is said
+- [ ] Announcements from one bindle to another ("tell the kitchen dinner is ready"), over the same unasked speech
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `hobo-eval`; try a larger model)
 - [ ] Remember things without being asked
-- [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `hobo-eval`, where the larger models tried score lower overall)
+- [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `hobo-eval`, where the larger models tried score lower overall). The three timer tools cost the other such case, "turn off the bedroom lights and what's in the news", which passed before them
+- [ ] Rude mode needs to be a lot more ruder, like sighs, and swear words
 
 ## Music
 
@@ -67,6 +75,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [-] Controll the Ring camera? - NOPE NO GO!
 
 ## System
+- [ ] Hobo Web dashboard
 
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A new command said over a reply without the wake word ("no, turn on the kitchen lights"): for now the reply is cut and the command has to be said again, because only part of a sentence gets through the echo cancellation. Pausing the speaker as soon as someone starts to talk would let all of it through
