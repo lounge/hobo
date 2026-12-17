@@ -103,6 +103,17 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("what is 15 percent of 240", [asks("calculate")]),
     ("what's 1250 divided by 4", [asks("calculate")]),
     ("what's the weather and what's in the news", [asks("get_weather"), asks("get_news", {})]),
+    # Timers, alarms and reminders.
+    ("set a timer for 10 minutes", [asks("set_timer", {"minutes": 10})]),
+    ("set a pasta timer for 8 minutes", [asks("set_timer", {"minutes": 8, "name": "pasta"})]),
+    ("timer, 90 seconds", [asks("set_timer")]),
+    ("remind me in 20 minutes to check the oven", [asks("set_timer", {"minutes": 20})]),
+    ("wake me up at 7 tomorrow morning", [asks("set_timer")]),
+    ("remind me at 6 pm to call mom", [asks("set_timer")]),
+    (("set a timer for 5 minutes", "how long is left on the timer"),
+     [asks("set_timer", {"minutes": 5}), asks("list_timers")]),
+    (("set a timer for 5 minutes", "cancel the timer"),
+     [asks("set_timer", {"minutes": 5}), asks("cancel_timer")]),
     # Something to do and something to answer, in one breath.
     ("turn on the kitchen lights and tell me the weather",
      [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),

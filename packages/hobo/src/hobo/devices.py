@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass, field
 
 from .config import Config, config_dir
+from .timers import Timers
 from .tools.base import Tool
 from .tools.hue import AiohueClient, find_bridge
 from .tools.info import Info
@@ -23,6 +24,7 @@ class Home:
     description: str = ""
     notes: list[str] = field(default_factory=list)  # what could not be connected
     sonos: Sonos | None = None  # the real speakers, for replies spoken through them
+    timers: Timers | None = None  # the pretend home's; the real one's are Hobo's to add
     _clients: list = field(default_factory=list)  # connections to close
 
     async def close(self) -> None:
@@ -102,11 +104,12 @@ async def connect_home(cfg: Config) -> Home:
 
 def fake_home() -> tuple[Home, list]:
     """A pretend home that records actions instead of performing them."""
-    from .fakes import FAVORITES, FakeHue, FakeSpotify, fake_info, fake_sonos
+    from .fakes import FAVORITES, FakeHue, FakeSpotify, fake_info, fake_sonos, fake_timers
 
     hue = FakeHue()
     lights = Lights(hue)
     sonos = fake_sonos(hue.log, FAVORITES, spotify=FakeSpotify())
     description = f"{lights.describe()}\n{sonos.describe()}"
-    tools = lights.tools() + sonos.tools() + fake_info(hue.log)
-    return Home(tools=tools, description=description), hue.log
+    timers, timer_tools = fake_timers(hue.log)
+    tools = lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
+    return Home(tools=tools, description=description, timers=timers), hue.log

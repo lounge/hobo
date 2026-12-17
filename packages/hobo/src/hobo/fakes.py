@@ -317,19 +317,30 @@ async def fake_fetch(url: str, params: dict | None = None) -> bytes:
     return pages[url].encode()
 
 
-def fake_info(log: list) -> list:
-    """The information tools over the pretend internet, each call recorded in `log`."""
+def _recorded(tool, log: list):
+    """The tool, with each call of it noted in `log`."""
     from dataclasses import replace
 
+    async def handler(**arguments) -> str:
+        log.append(("info", tool.name, arguments))
+        return await tool.handler(**arguments)
+
+    return replace(tool, handler=handler)
+
+
+def fake_info(log: list) -> list:
+    """The information tools over the pretend internet, each call recorded in `log`."""
     from .config import WeatherConfig
     from .tools.info import Info
 
-    def recorded(tool):
-        async def handler(**arguments) -> str:
-            log.append(("info", tool.name, arguments))
-            return await tool.handler(**arguments)
-
-        return replace(tool, handler=handler)
-
     info = Info(WeatherConfig(59.33, 18.07), FAKE_FEEDS, fetch=fake_fetch)
-    return [recorded(tool) for tool in info.tools()]
+    return [_recorded(tool, log) for tool in info.tools()]
+
+
+def fake_timers(log: list) -> tuple:
+    """Timers that are kept nowhere, and their tools, each call recorded in `log`. They
+    do run out, and are said, when it is Hobo that runs the pretend home."""
+    from .timers import Timers
+
+    timers = Timers()
+    return timers, [_recorded(tool, log) for tool in timers.tools()]

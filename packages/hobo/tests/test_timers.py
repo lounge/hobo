@@ -1,0 +1,277 @@
+"""Timers: setting, listing and cancelling them, and ringing them when they run out."""
+
+import asyncio
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace as NS
+
+import pytest
+from hobo.config import Config
+from hobo.pipeline import Engine
+from hobo.timers import Timer, Timers, clock_time
+from hobo.tools.base import ToolError, asker, utterance
+from hobo.tts import chime
+
+NOON = datetime(2026, 12, 17, 12, 0)
+
+
+def _at(day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, day, hour, minute)
+
+
+@pytest.mark.parametrize("at, now, said, expected", [
+    # Said in full, there is one reading.
+    ("19:00", NOON, "", _at(17, 19)),
+    ("7:30 pm", NOON, "", _at(17, 19, 30)),
+    ("7 a.m.", NOON, "", _at(18, 7)),
+    ("07:00", _at(17, 6), "", _at(17, 7)),
+    ("0:30", NOON, "", _at(18, 0, 30)),
+    ("12 pm", _at(17, 9), "", _at(17, 12)),
+    ("12 am", _at(17, 9), "", _at(18, 0)),
+    ("7 o'clock", _at(17, 6), "", _at(17, 7)),
+    ("1900", NOON, "", _at(17, 19)),
+    # "At 7" is whichever seven comes first.
+    ("7", NOON, "remind me at 7 to call mom", _at(17, 19)),
+    ("7:00", _at(17, 22), "wake me at 7", _at(18, 7)),
+    ("07:00", NOON, "remind me at 7", _at(17, 19)),
+    ("12", _at(17, 9), "", _at(17, 12)),
+    # Unless what was said settles it, however the model passed it on.
+    ("7:00", NOON, "Wake me up at 7 a.m.", _at(18, 7)),
+    ("7", _at(17, 6), "remind me at 7PM to call mom", _at(17, 19)),
+    ("6", _at(17, 5), "remind me at 6 this evening", _at(17, 18)),
+    ("9", _at(17, 20), "at 9 in the morning", _at(18, 9)),
+    # "Tomorrow" is tomorrow, also when that time is still to come today.
+    ("9", _at(17, 8), "remind me tomorrow at 9", _at(18, 9)),
+    ("19:00", NOON, "tomorrow at 7 pm", _at(18, 19)),
+])
+def test_a_time_of_day_is_the_next_time_the_clock_shows_it(at, now, said, expected):
+    assert clock_time(at, now, said) == expected
+
+
+@pytest.mark.parametrize("at", ["soon", "25:00", "7:75", "", "next week"])
+def test_what_is_no_time_of_day_is_refused(at):
+    with pytest.raises(ToolError, match="not a time of day"):
+        clock_time(at, NOON)
+
+
+def test_what_is_said_when_each_kind_runs_out():
+    assert Timer(0, length=600).announcement() == "Your 10 minute timer is done."
+    assert Timer(0, length=5400).announcement() == "Your 1 hour 30 minute timer is done."
+    assert Timer(0, name="pasta", length=480).announcement() == "Your pasta timer is done."
+    assert Timer(0, reminder="call mom", length=60).announcement() == "Reminder: call mom."
+    assert Timer(0).announcement() == "This is your alarm."
+
+
+def _timers(now=NOON, path=None):
+    clock = NS(now=now)
+    return Timers(path, now=lambda: clock.now), clock
+
+
+async def test_a_timer_is_set_listed_and_cancelled():
+    timers, clock = _timers()
+    asker.set("kitchen")
+    # Numbers as a model writes them: as text, or null for what it leaves out.
+    assert await timers.set_timer(minutes="10", seconds=None) == "OK: 10 minute timer set"
+    assert await timers.set_timer(minutes=8, name="pasta") == "OK: pasta timer set"
+    assert [(t.bindle, t.length) for t in timers.timers] == [("kitchen", 600), ("kitchen", 480)]
+
+    clock.now += timedelta(minutes=3, seconds=30)
+    assert await timers.list_timers() == (
+        "pasta timer, 4 minutes 30 seconds left; 10 minute timer, 6 minutes 30 seconds left")
+
+    with pytest.raises(ToolError, match="which one"):
+        await timers.cancel_timer()  # two are set
+    assert await timers.cancel_timer("the pasta timer") == "OK: cancelled pasta timer"
+    assert await timers.cancel_timer() == "OK: cancelled 10 minute timer"
+    assert await timers.list_timers() == "No timers are set."
+    with pytest.raises(ToolError, match="No timers"):
+        await timers.cancel_timer("pasta")
+
+
+async def test_all_timers_are_cancelled_at_once():
+    timers, _ = _timers()
+    await timers.set_timer(minutes=1)
+    await timers.set_timer(minutes=2, reminder="call mom.")
+    assert await timers.cancel_timer("all") == (
+        "OK: cancelled 1 minute timer, reminder: call mom")
+    assert timers.timers == []
+
+
+async def test_a_reminder_for_a_time_of_day_says_which_day_it_took_it_for():
+    timers, _ = _timers()
+    utterance.set("remind me at 7 to call mom")
+    assert await timers.set_timer(at="7:00", reminder="call mom") == (
+        "OK: reminder: call mom set for 19:00 today")
+    utterance.set("wake me up at 6:30 tomorrow morning")
+    assert await timers.set_timer(at="06:30") == "OK: alarm set for 06:30 tomorrow"
+    assert await timers.list_timers() == "reminder: call mom, at 19:00; alarm, at 06:30"
+    assert timers.timers[1].due == _at(18, 6, 30).timestamp()
+
+
+async def test_a_timer_needs_a_length_or_a_time_and_only_one_of_them():
+    timers, _ = _timers()
+    with pytest.raises(ToolError, match="how long"):
+        await timers.set_timer(name="pasta")
+    with pytest.raises(ToolError, match="not both"):
+        await timers.set_timer(minutes=5, at="19:00")
+    with pytest.raises(ToolError, match="a week"):
+        await timers.set_timer(hours=1000)
+    with pytest.raises(ToolError, match="Not a number"):
+        await timers.set_timer(minutes="ten")
+    assert timers.timers == []
+
+
+async def test_timers_outlast_a_restart(tmp_path, caplog):
+    path = tmp_path / "timers.json"
+    timers, _ = _timers(path=path)
+    await timers.set_timer(minutes=10, name="pasta")
+    again, _ = _timers(path=path)
+    assert [(t.name, t.length, t.due) for t in again.timers] == [
+        ("pasta", 600, (NOON + timedelta(minutes=10)).timestamp())]
+    await again.cancel_timer()
+    assert json.loads(path.read_text()) == []
+
+    path.write_text("{not json")
+    assert _timers(path=path)[0].timers == [] and "cannot be read" in caplog.text
+
+
+async def _until(done, seconds=2.0):
+    async with asyncio.timeout(seconds):
+        while not done():
+            await asyncio.sleep(0.001)
+
+
+async def test_a_timer_rings_when_it_runs_out_and_not_before():
+    timers = Timers()
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.05, name="egg")
+    await timers.set_timer(minutes=5, name="pasta")
+    await asyncio.sleep(0.02)
+    assert rang == []
+    await _until(lambda: rang)
+    assert rang == ["egg timer"] and [t.name for t in timers.timers] == ["pasta"]
+    running.cancel()
+
+
+async def test_a_timer_nobody_could_be_told_of_is_kept_until_a_bindle_is_there():
+    timers = Timers()
+    rang, there = [], False
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return there
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await _until(lambda: rang)
+    await asyncio.sleep(0.05)
+    assert rang == ["egg timer"] and len(timers.timers) == 1  # kept, and not tried over and over
+
+    there = True
+    timers.retry()  # a bindle connects
+    await _until(lambda: not timers.timers)
+    assert rang == ["egg timer", "egg timer"]
+    running.cancel()
+
+
+async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
+    timers = Timers()
+    rang = []
+
+    async def ring(timer):
+        if timer.name == "egg":
+            raise RuntimeError("no voice")
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await timers.set_timer(seconds=0.02, name="tea")
+    await _until(lambda: rang)
+    assert rang == ["tea timer"] and "could not ring the egg timer" in caplog.text
+    running.cancel()
+
+
+def _engine(timers):
+    return Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
+                  new_assistant=lambda: None, timers=timers)
+
+
+class Bindle:
+    """Stands in for a bindle's session: notes what it is asked to say."""
+
+    def __init__(self):
+        self.said = []
+
+    async def announce(self, text, wanted):
+        self.said.append((text, wanted()))
+        return True
+
+
+async def test_a_timer_is_said_on_the_bindle_it_was_set_from():
+    timers = Timers()
+    engine = _engine(timers)
+    kitchen, bedroom = engine.sessions["kitchen"], engine.sessions["bedroom"] = Bindle(), Bindle()
+    asker.set("bedroom")
+    await timers.set_timer(minutes=5, name="tea")
+    [timer] = timers.timers
+
+    assert await timers.ring(timer)
+    assert bedroom.said == [("Your tea timer is done.", True)] and kitchen.said == []
+
+    # Its bindle is away: another one says it, rather than nobody.
+    del engine.sessions["bedroom"]
+    assert await timers.ring(timer) and kitchen.said == [("Your tea timer is done.", True)]
+
+    # Cancelled while it waited to be said: the bindle is told it is no longer wanted.
+    await timers.cancel_timer()
+    await timers.ring(timer)
+    assert kitchen.said[-1] == ("Your tea timer is done.", False)
+
+    engine.sessions.clear()
+    assert not await timers.ring(timer)  # nobody to say it: kept for later
+
+
+def _wav(path, samples, rate=24000, channels=1):
+    import wave
+
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.astype("<i2").tobytes())
+    return str(path)
+
+
+def test_the_chime_is_two_notes_none_or_a_sound_of_ones_own(tmp_path, caplog):
+    import numpy as np
+
+    usual = chime(24000)
+    assert len(usual) == 2 * 11280 and chime(24000, True) == usual  # under half a second
+    assert chime(24000, False) == b""
+
+    own = _wav(tmp_path / "own.wav", np.full(2400, 1000))
+    assert chime(24000, own) == np.full(2400, 1000, "<i2").tobytes()
+    # At another rate and in stereo it is made to fit the voice's.
+    stereo = _wav(tmp_path / "stereo.wav", np.tile([1000, 3000], 800), rate=8000, channels=2)
+    assert chime(24000, stereo) == np.full(2400, 2000, "<i2").tobytes()
+    # No more than five seconds of it.
+    long = _wav(tmp_path / "long.wav", np.zeros(24000 * 8))
+    assert len(chime(24000, long)) == 2 * 24000 * 5
+
+    # One that cannot be played does not leave a timer without a sound.
+    (tmp_path / "broken.wav").write_text("not a sound")
+    for path in (str(tmp_path / "missing.wav"), str(tmp_path / "broken.wav")):
+        assert chime(24000, path) == usual
+    assert caplog.text.count("as the chime") == 2
+    chime(24000, str(tmp_path / "missing.wav"))
+    assert caplog.text.count("as the chime") == 2  # said once, not at every timer

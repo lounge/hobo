@@ -183,3 +183,20 @@ async def test_a_bindle_that_names_a_sonos_room_has_its_replies_spoken_there(mon
     await handle(ws, _engine())
     assert ws.sent == [{"type": "ready"}] and sessions[-1] is None
     assert "there are no Sonos speakers" in caplog.text
+
+
+async def test_hobo_knows_which_bindles_are_connected_and_rings_what_waited_for_one():
+    engine = _engine()
+    engine.timers = NS(retries=0)
+    engine.timers.retry = lambda: setattr(engine.timers, "retries", engine.timers.retries + 1)
+    seen = []
+
+    class Socket(FakeSocket):
+        async def recv(self):
+            seen.append(dict(engine.sessions))
+            return await super().recv()
+
+    ws = Socket(encode(Msg.HELLO, id="kitchen"), encode(Msg.TRANSCRIPT))
+    await handle(ws, engine)
+    assert seen[0] == {} and list(seen[-1]) == ["kitchen"]  # from `ready` on
+    assert engine.sessions == {} and engine.timers.retries == 1

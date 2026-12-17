@@ -45,6 +45,9 @@ async def handle(ws, engine: Engine) -> None:
     session = Session(engine, ws.send, name, await _voice(engine, hello.get("sonos"), name))
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected", name)
+    engine.sessions[name] = session
+    if engine.timers:
+        engine.timers.retry()  # one that ran out with no bindle to say so is said now
     image_next = False  # the next binary frame is the picture an `image` announced
     try:
         async for message in ws:
@@ -72,6 +75,8 @@ async def handle(ws, engine: Engine) -> None:
     except ConnectionClosed:
         pass  # the bindle went away, however abruptly
     finally:
+        if engine.sessions.get(name) is session:  # not if it has connected anew since
+            del engine.sessions[name]
         await session.close()
         log.info("[%s] disconnected", name)
 
@@ -93,6 +98,7 @@ async def _voice(engine: Engine, room, name: str):
 async def build_engine(cfg: Config, dry_run: bool = False):
     from .clips import SonosVoice
     from .stt import WhisperSTT
+    from .timers import TIMERS_FILE, Timers
     from .tts import KokoroTTS
     from .vad import silero_endpointer
 
@@ -112,6 +118,12 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         # One client and one memory for all bindles. A pretend home remembers nothing.
         llm = new_client(cfg.llm)
         memory = Memory(None if dry_run else config_dir() / MEMORY_FILE)
+        # A pretend home comes with its own, which keep nothing. Only Hobo has timers:
+        # `hobo-cli` is gone before one could run out.
+        timers = home.timers
+        if timers is None:
+            timers = Timers(config_dir() / TIMERS_FILE)
+            home.tools += timers.tools()
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
@@ -121,6 +133,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
                                         conversation=cfg.conversation, memory=memory),
         voice=SonosVoice(home.sonos.speakers, cfg.server.audio_port) if home.sonos else None,
+        timers=timers,
     )
     return engine, home
 
@@ -158,10 +171,13 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             # In the background: a model that is still loading must not keep the
             # bindles out, and their first command waits for it anyway.
             warm = asyncio.create_task(_warm_up(engine, cfg.llm.base_url))
+            ticking = asyncio.create_task(engine.timers.run()) if engine.timers else None
             try:
                 await asyncio.Future()
             finally:
                 warm.cancel()
+                if ticking:
+                    ticking.cancel()
     finally:
         if engine.voice:
             await engine.voice.close()

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -13,11 +14,13 @@ from protocol import MIC_RATE, Msg, encode
 
 from .config import Config
 from .llm import ASKS, Assistant
-from .tts import Sentences
+from .tools.base import asker
+from .tts import Sentences, chime
 from .vad import Endpointer
 
 if TYPE_CHECKING:
     from .clips import RoomVoice, Saying, SonosVoice
+    from .timers import Timer, Timers
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +28,10 @@ SPEAK_CHUNK_MS = 100
 # While someone talks over a reply, what they have said so far is transcribed this often,
 # so that a "stop" is obeyed while they are still talking and not when they pause.
 OVERHEAR_EVERY_MS = 300
+# Nothing is said unasked until the bindle's speaker has been quiet this long, as far as
+# Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
+# that its `wake` for that is here first and the listening is not spoken into.
+SPEAKER_SPARE_SECONDS = 1.0
 
 
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
@@ -145,11 +152,25 @@ class Engine:
     new_endpointer: Callable[[], Endpointer]
     new_assistant: Callable[[], Assistant]
     voice: SonosVoice | None = None  # the Sonos rooms a bindle can have its replies in
+    timers: Timers | None = None
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
+        self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
+        if self.timers:
+            self.timers.ring = self._ring
+
+    async def _ring(self, timer: Timer) -> bool:
+        """Say that a timer has run out: on the bindle it was set from, or if that one
+        is away on another, rather than not at all. False if none is connected."""
+        session = self.sessions.get(timer.bindle) or next(iter(self.sessions.values()), None)
+        if session is None:
+            return False
+        timers = self.timers
+        return await session.announce(timer.announcement(),
+                                      lambda: timers is not None and timers.has(timer))
 
 
 class Session:
@@ -177,6 +198,12 @@ class Session:
         self._saying = ""  # the reply being given, as far as it has been written
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
+        # For what is said unasked (`announce`), which waits for all of these.
+        self._quiet_at = 0.0  # when the bindle's speaker has played what it was sent
+        self._free = asyncio.Event()  # set when a command or its answer is over
+        self._unasked = asyncio.Lock()  # one thing at a time
+        self._stopped: asyncio.Task | None = None  # the turn a "stop" last cut off
+        self._closed = False
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
                       turn: int | None = None) -> None:
@@ -187,6 +214,9 @@ class Session:
         this command, put on everything sent for it."""
         self._turn_no = turn
         self._answering_now, self._overhear = False, None
+        # However the bindle came to listen, its speaker is quiet now: it has played
+        # the reply out, or was cut off.
+        self._quiet_at = time.monotonic()
         # Listening on after a reply that asked nothing is for a new command, where a
         # lone "okay" is as empty as it is after the wake word.
         self._answering = follow_up and self._asked
@@ -232,9 +262,11 @@ class Session:
                      "a question" if self._answering
                      else "listening on" if self._in_a_row else "wake word")
             await self._tell(Msg.IDLE, self._turn_no)
+            self._free.set()
         else:
             self._answering_now = True
             self._turn = asyncio.create_task(self._respond(self._turn_no, bytes(ep.audio)))
+            self._turn.add_done_callback(lambda _: self._free.set())
 
     def _listen_for_stop(self, pcm: bytes) -> None:
         """Audio that comes while a command is being answered or the answer plays."""
@@ -280,6 +312,7 @@ class Session:
         log.info("[%s] %r over the reply -> quiet%s", self.name, text,
                  ", and listening" if rest else "")
         self._reply += 1  # before anything else: nothing more of the reply may be sent
+        self._stopped = self._turn
         if self._turn and not self._turn.done():
             self._turn.cancel()
         self._answering_now, self._overhear = False, None
@@ -290,6 +323,7 @@ class Session:
         # any reply is.
         listen = unfinished or bool(rest) or self._listens_on()
         self._after_stop = listen
+        self._quiet_at = time.monotonic()  # the bindle drops what it had left to play
         await self._tell(Msg.STOP, no, listen=listen)
 
     def _listens_on(self) -> bool:
@@ -318,10 +352,93 @@ class Session:
             fields["turn"] = turn
         await self.send(encode(kind, **fields))
 
+    async def _play(self, pcm: bytes, rate: int) -> None:
+        """Send the bindle speech to play, and note until when its speaker is busy."""
+        self._quiet_at = max(self._quiet_at, time.monotonic()) + len(pcm) / 2 / rate
+        await self.send(pcm)
+
     async def close(self) -> None:
+        self._closed = True
+        self._free.set()
         for task in (self._turn, self._warm, *self._overheard):
             if task and not task.done():
                 task.cancel()
+
+    async def announce(self, text: str, wanted: Callable[[], bool] = lambda: True) -> bool:
+        """Say something nobody asked for, such as that a timer has run out.
+
+        It waits until no command is being heard or answered and the bindle's speaker is
+        quiet, so it can take a while; `wanted` is asked then whether it still is to be
+        said. It can be cut off as a reply can. After "stop" it has been heard. After
+        the wake word it may not have been, when that was said as it began, so it is
+        said again once the command that followed is over: better twice than a timer
+        that nobody heard. False if the bindle goes away before it has been said."""
+        async with self._unasked:
+            while True:
+                await self._until_free()
+                if self._closed:
+                    return False
+                if not wanted():
+                    return True
+                self._turn = saying = asyncio.create_task(self._say_unasked(text))
+                saying.add_done_callback(lambda _: self._free.set())
+                try:
+                    await asyncio.wait([saying])
+                finally:
+                    saying.cancel()  # if this was cancelled itself: Hobo is shutting down
+                if self._closed:
+                    return False
+                if not saying.cancelled():
+                    if saying.exception():
+                        log.warning("[%s] could not say %r: %s", self.name, text,
+                                    saying.exception())
+                        return False
+                    return True
+                if self._stopped is saying:
+                    return True
+
+    async def _until_free(self) -> None:
+        while not self._closed:
+            busy = self._endpointer is not None or (self._turn and not self._turn.done())
+            # A command and its answer end with an event; the speaker just falls quiet.
+            wait = None if busy else self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic()
+            if wait is not None and wait <= 0:
+                return
+            self._free.clear()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._free.wait(), wait)
+
+    async def _say_unasked(self, text: str) -> None:
+        """Speak `text` as a reply is spoken, but with no `turn` on the messages: it
+        answers no command. Runs as the turn, so that the wake word and "stop" cut it
+        off as they do a reply, until the bindle has played all of it."""
+        e = self.engine
+        self._saying = text
+        pcm = await exclusive(e.tts_lock, e.tts.synthesize, text)
+        rate = e.tts.sample_rate
+        pcm = chime(rate, e.cfg.timers.chime) + pcm
+        saying = await self._say_on_sonos(rate)
+        self._answering_now, self._overhear = True, None  # listen for "stop" over it
+        log.info("[%s] unasked: %r", self.name, text)
+        heard_out = False
+        try:
+            await self._tell(Msg.SPEAK_START, None, rate=rate,
+                             **({"remote": True} if saying else {}))
+            if saying:
+                saying.write(pcm)
+                await saying.finish()
+            else:
+                step = rate * 2 * SPEAK_CHUNK_MS // 1000
+                for i in range(0, len(pcm), step):
+                    await self._play(pcm[i:i + step], rate)
+            self._quiet_at = max(self._quiet_at, time.monotonic())
+            await self._tell(Msg.SPEAK_END, None, listen=False)
+            # Sent in a moment, but it takes its length to play.
+            await asyncio.sleep(max(0.0, self._quiet_at - time.monotonic()))
+            heard_out = True
+        finally:
+            if saying and not heard_out:
+                saying.cut()
 
     async def _respond(self, no: int | None = None, audio: bytes = b"") -> None:
         try:
@@ -370,6 +487,7 @@ class Session:
                 await self._tell(Msg.IDLE, no)  # "never mind" ends the listening too
             return
         text = rest or text
+        asker.set(self.name)  # for the tools; this task's own, as each turn is one
 
         # Speech is synthesized sentence by sentence while the LLM is still writing.
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
@@ -402,7 +520,7 @@ class Session:
                 for i in range(0, len(pcm), step):
                     if reply != self._reply:
                         return
-                    await self.send(pcm[i:i + step])
+                    await self._play(pcm[i:i + step], e.tts.sample_rate)
 
         speaker = asyncio.create_task(speak())
         splitter = Sentences()
@@ -437,6 +555,8 @@ class Session:
             # with `keep_listening` so is every reply: the next command can follow at once.
             # A question is listened to even past the limit on those.
             self._asked = e.cfg.conversation.follow_up and bool(ASKS.search(turn.reply))
+            # For a reply spoken by a Sonos room, which has just finished it.
+            self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"

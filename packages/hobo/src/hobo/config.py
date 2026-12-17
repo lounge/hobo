@@ -71,6 +71,13 @@ class ConversationConfig:
 
 
 @dataclass
+class TimersConfig:
+    # The sound before a timer is said to have run out: true for the two notes that come
+    # with Hobo, false for none, or the path of a WAV file (16-bit) to play instead.
+    chime: bool | str = True
+
+
+@dataclass
 class WeatherConfig:
     # Where home is, for the forecast. Either file will do; secrets.toml keeps it out of git.
     latitude: float | None = None
@@ -101,6 +108,7 @@ class Config:
     conversation: ConversationConfig = field(default_factory=ConversationConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     weather: WeatherConfig = field(default_factory=WeatherConfig)
+    timers: TimersConfig = field(default_factory=TimersConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
     # Name of a news source -> address of its RSS or Atom feed.
@@ -129,6 +137,7 @@ def load_config() -> Config:
         conversation=section(ConversationConfig, "conversation"),
         server=section(ServerConfig, "server"),
         weather=section(WeatherConfig, "weather"),
+        timers=section(TimersConfig, "timers"),
         music=dict(settings.get("music", {})),
         news=dict(settings.get("news", {})),
     )

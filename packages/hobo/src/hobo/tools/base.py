@@ -30,6 +30,9 @@ class Tool:
 # What the user actually said this turn, for tools that must not rely on the
 # LLM's paraphrase of it.
 utterance: ContextVar[str] = ContextVar("utterance", default="")
+# Which bindle the user is talking to, for tools whose effect comes back to it later:
+# a timer is said to have run out where it was set.
+asker: ContextVar[str] = ContextVar("asker", default="")
 
 
 class ToolError(Exception):

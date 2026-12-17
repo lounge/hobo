@@ -10,6 +10,7 @@ config/sonos_tokens.json
 config/plejd_site.json
 config/memory.json
 config/memory.json.damaged-*
+config/timers.json
 config/.*.tmp
 docs/plan.md
 rec/
