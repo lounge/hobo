@@ -410,3 +410,34 @@ async def test_a_command_said_over_a_reply_is_answered_without_being_said_again(
     assert rig.audio.stops == 1
     assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
     await rig.stop()
+
+
+async def test_hobo_looks_through_the_bindles_camera_to_answer():
+    from hobo.config import VisionConfig
+    from hobo.vision import Vision
+
+    described = []
+
+    async def describe(picture, question):
+        described.append((picture, question))
+        return "A red mug."
+
+    rig, assistant, ends = _rig(["what am I holding"])
+    vision = rig.engine.vision = Vision(VisionConfig("eyes"), None, describe=describe)
+    vision.see = rig.engine._see
+    rig.bindle.camera = NS(snap=lambda: b"\xff\xd8 a picture")
+
+    async def ask(text, on_text=None):  # as the model does, when it calls the tool
+        seen = await vision.look("What is the user holding?")
+        on_text(seen)
+        return Turn(reply=seen)
+
+    assistant.ask = ask
+    await rig.turn(timeout=5)
+    [(to_bindle, to_hobo)] = ends
+
+    assert described == [(b"\xff\xd8 a picture", "What is the user holding?")]
+    assert (Msg.LOOK, {"turn": 1}) in _kinds(to_bindle.got)
+    assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t", "camera": True})
+    assert rig.bindle.trouble is None and rig.audio.played
+    await rig.stop()
