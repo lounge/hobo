@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 from brain.config import Config
 from brain.llm import Turn
-from brain.pipeline import Engine, Session, is_command
+from brain.pipeline import Engine, Session, cuts_in, is_command, is_stop
 from brain.tts import Sentences
 
 
@@ -378,3 +378,211 @@ async def test_one_warm_up_at_a_time_and_none_left_after_close():
     await session.close()
     await asyncio.gather(warm, return_exceptions=True)
     assert started == [1] and warm.cancelled()
+
+
+def test_what_asks_for_silence():
+    for text in ("Shut up.", "Be quiet!", "Never mind.", "Okay, stop talking.", "Just shut up please"):
+        assert is_stop(text) and is_stop(text, interrupting=True), text
+    # Over the assistant's own voice these mean the same; at any other time "stop" is
+    # for the music.
+    for text in ("Stop.", "Stop it!", "Cancel.", "No, stop.", "Okay stop please", "Wait."):
+        assert is_stop(text, interrupting=True) and not is_stop(text), text
+    for text in ("Stop the music.", "I meant Gothenburg instead.", "Be quiet in the kitchen",
+                 "No, the kitchen.", "What is Stockholm?"):
+        assert not is_stop(text, interrupting=True), text
+
+
+async def test_stop_said_over_a_reply_is_obeyed_and_not_answered():
+    session, sent, assistant = _session("Stop.", "unused", ["end"])
+    await session.on_wake(interrupted=True, turn=7)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == []
+    assert sent == [{"type": "listening_end", "turn": 7},
+                    {"type": "transcript", "text": "Stop.", "turn": 7},
+                    {"type": "idle", "turn": 7}]
+
+
+async def test_stop_at_any_other_time_is_a_command_and_shut_up_never_is():
+    session, sent, assistant = _session("Stop.", "Paused.", ["end"])
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["Stop."]
+
+    session, sent, assistant = _session("Shut up.", "unused", ["end"])
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == [] and sent[-1] == {"type": "idle"}
+
+
+async def test_the_wake_word_over_a_command_still_being_answered_ends_that_one():
+    session, sent, assistant = _session("what is stockholm", "unused", ["end", "end"])
+    thinking, asked = asyncio.Event(), []
+
+    async def ask(text, on_text=None):
+        asked.append(text)
+        on_text("Stockholm is the capital. ")
+        thinking.set()
+        await asyncio.sleep(3600)
+
+    assistant.ask = ask
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    first = session._turn
+    await asyncio.wait_for(thinking.wait(), 2)
+    # The satellite need not say that it interrupted: the brain was still at it.
+    await session.on_wake(turn=2)
+    await asyncio.gather(first, return_exceptions=True)
+    assert first.cancelled()
+    session.engine.stt.transcribe = lambda pcm: "stop"
+    await session.on_audio(b"b")
+    await session._turn
+    assert asked == ["what is stockholm"]
+    kinds = [(m["type"], m["turn"]) for m in sent if isinstance(m, dict)]
+    assert kinds[-3:] == [("listening_end", 2), ("transcript", 2), ("idle", 2)]
+    # Nothing was sent for the first command once the second had begun.
+    assert [turn for _, turn in kinds] == sorted(turn for _, turn in kinds)
+
+
+def test_what_cuts_in_on_a_reply_without_the_wake_word():
+    for text in ("Stop.", "Shut up!", "Okay, stop.", "Stop, stop.", "No.", "Be quiet"):
+        assert cuts_in(text) == "", text
+    assert cuts_in("No, I meant Gothenburg.") == "I meant Gothenburg."
+    assert cuts_in("Stop, what is the weather?") == "what is the weather?"
+    assert cuts_in("Okay, never mind, turn on the lights") == "turn on the lights"
+    # Talk in the room is not for the assistant.
+    for text in ("I think it lies on islands.", "Stockholm", "Nobody stop me", "Notable."):
+        assert cuts_in(text) is None, text
+
+
+def _long_reply(heard_over_it):
+    """A session part-way through a long reply, with `heard_over_it` to be transcribed
+    from what the satellite sends meanwhile."""
+    session, sent, assistant = _session("what is stockholm", "unused", ["end", None, "end"])
+    saying, asked = asyncio.Event(), []
+
+    async def ask(text, on_text=None):
+        asked.append(text)
+        on_text("Stockholm is the capital of Sweden. It lies on ")
+        saying.set()
+        await asyncio.sleep(3600)
+
+    assistant.ask = ask
+
+    async def start():
+        await session.on_wake(turn=1)
+        await session.on_audio(b"a")
+        await asyncio.wait_for(saying.wait(), 2)
+        while b"Stockholm is the capital of Sweden." not in sent:
+            await asyncio.sleep(0.001)
+        session.engine.stt.transcribe = lambda pcm: heard_over_it
+        await session.on_audio(b"b")
+        await session.on_audio(b"c")  # here the endpointer says something was said
+        await asyncio.gather(*session._overheard)
+
+    return session, sent, asked, start
+
+
+@pytest.mark.parametrize("heard, keep, listen", [
+    ("Stop.", False, False), ("No, I meant Goth", False, True), ("Stop.", True, True)])
+async def test_stop_said_over_a_reply_without_the_wake_word_silences_it(heard, keep, listen):
+    session, sent, asked, start = _long_reply(heard)
+    session.engine.cfg.conversation.keep_listening = keep
+    await start()
+    await asyncio.gather(session._turn, return_exceptions=True)
+    assert session._turn.cancelled() and asked == ["what is stockholm"]
+    # After more than a "stop" it listens: over the reply only part of that was heard.
+    # And with `keep_listening`, after a lone "stop" too: the next command can follow.
+    assert sent[-1] == {"type": "stop", "listen": listen, "turn": 1}
+    await session.on_audio(b"d")  # and nothing more is overheard
+    assert session._overhear is None
+
+
+@pytest.mark.parametrize("heard", ["I wonder how big it is.", "Stockholm is the capital",
+                                   "The capital of Sweden."])
+async def test_talk_in_the_room_and_its_own_voice_do_not_stop_a_reply(heard):
+    session, sent, _, start = _long_reply(heard)
+    await start()
+    assert not session._turn.done() and "stop" not in [
+        m["type"] for m in sent if isinstance(m, dict)]
+    await session.close()
+
+
+async def test_a_reply_that_says_stop_does_not_stop_itself():
+    session, _, _, start = _long_reply("Stop.")
+    original = session.assistant.ask
+
+    async def ask(text, on_text=None):
+        on_text("To end it, say: stop. ")
+        return await original(text, on_text)
+
+    session.assistant.ask = ask
+    await start()
+    assert not session._turn.done()
+    await session.close()
+
+
+async def test_stop_after_the_wake_word_over_a_reply_is_listened_on_after_with_keep_listening():
+    session, sent, assistant = _session("Stop.", "unused", ["end", "end"])
+    session.engine.cfg.conversation.keep_listening = True
+    await session.on_wake(interrupted=True, turn=2)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == [] and sent[-1] == {"type": "stop", "listen": True, "turn": 2}
+    # More of the same right after is still no command, and "stop" is not for the music.
+    await session.on_wake(follow_up=True, turn=3)
+    await session.on_audio(b"b")
+    await session._turn
+    assert assistant.asked == [] and sent[-1] == {"type": "stop", "listen": True, "turn": 3}
+
+
+async def test_a_command_right_after_a_stop_is_answered_without_the_stops():
+    session, _, assistant = _session("Stop, stop, stop. What's Africa?", "A continent.",
+                                     ["end"])
+    session._after_stop = True  # the reply was just cut off by a "stop"
+    await session.on_wake(follow_up=True, turn=4)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["What's Africa?"]
+
+
+async def test_never_mind_ends_the_listening_when_nothing_is_being_stopped():
+    session, sent, assistant = _session("Never mind.", "unused", ["end"])
+    session.engine.cfg.conversation.keep_listening = True
+    await session.on_wake(follow_up=True, turn=3)
+    await session.on_audio(b"b")
+    await session._turn
+    assert assistant.asked == [] and sent[-1] == {"type": "idle", "turn": 3}
+
+
+async def test_stop_is_obeyed_while_the_person_is_still_saying_it():
+    # Someone not obeyed at "stop" says it again and again, and never pauses.
+    session, sent, assistant = _session("what is stockholm", "unused", ["end"])
+    saying = asyncio.Event()
+
+    async def ask(text, on_text=None):
+        on_text("Stockholm is the capital of Sweden. It lies on ")
+        saying.set()
+        await asyncio.sleep(3600)
+
+    assistant.ask = ask
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await asyncio.wait_for(saying.wait(), 2)
+    talking = NS(audio=bytearray(), started=True)
+    talking.feed = lambda pcm: talking.audio.extend(pcm)  # never says it has ended
+    session.engine.new_endpointer = lambda: talking
+    heard = iter(["No", "Stop", "Stop, stop"])
+    session.engine.stt.transcribe = lambda pcm: next(heard)
+    for _ in range(40):  # two seconds of talk, in 50 ms pieces
+        await session.on_audio(bytes(1600))
+        await asyncio.sleep(0)
+        await asyncio.gather(*session._overheard)
+        if session._turn.cancelled():
+            break
+    # "No" so far could be the start of anything; at "stop" the reply is cut, and what
+    # the person goes on to say is listened to.
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    assert next(heard) == "Stop, stop"  # acted on at the first "stop" heard

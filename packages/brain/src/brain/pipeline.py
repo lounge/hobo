@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from protocol import Msg, encode
+from protocol import MIC_RATE, Msg, encode
 
 from .config import Config
 from .llm import ASKS, Assistant
@@ -19,22 +19,88 @@ from .vad import Endpointer
 log = logging.getLogger(__name__)
 
 SPEAK_CHUNK_MS = 100
+# While someone talks over a reply, what they have said so far is transcribed this often,
+# so that a "stop" is obeyed while they are still talking and not when they pause.
+OVERHEAR_EVERY_MS = 300
 
 
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
-           "thank you", "thanks", "bye"}
+           "thank you", "thanks", "bye", "yeah", "so", "well"}
 
 
 # Not a command by itself, but a real answer to a question the assistant asked.
 ANSWERS = {"okay", "ok"}
 
 
+# Said to make the assistant stop talking, and nothing else: no answer is wanted.
+QUIET = {"shut up", "be quiet", "hush", "stop talking", "never mind", "nevermind",
+         "forget it"}
+# The same when said over the assistant's work or its reply. At any other time these
+# are commands: "stop" and "quiet" are for the music.
+STOP = QUIET | {"stop", "stop it", "stop that", "cancel", "cancel that", "wait", "no",
+                "not that", "quiet", "silence", "enough", "thats enough"}
+# Dropped from around such a phrase: "okay, just stop please".
+POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "jarvis", "thanks",
+          "thank", "you"}
+
+
+def _words(text: str) -> str:
+    # Digits count: Whisper writes a spoken "thirty percent" as "30%".
+    return " ".join("".join(c for c in text.lower() if c.isalnum() or c == " ").split())
+
+
 def is_command(text: str, answering: bool = False) -> bool:
     """False for an empty transcript or a lone filler sound, which Whisper also
     tends to invent from noise. `answering` is for the reply to a question."""
-    # Digits count: Whisper writes a spoken "thirty percent" as "30%".
-    words = "".join(c for c in text.lower() if c.isalnum() or c == " ").strip()
+    words = _words(text)
     return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
+
+
+# Said first over a reply, these cut it off too, with something else to say after:
+# "no, I meant Gothenburg".
+LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
+
+
+# Not acted on until the person has finished: half-way through, "nobody" and "waiter"
+# can be heard as these.
+UNSURE = {"no", "wait", "not"}
+
+
+def cuts_in(text: str, unfinished: bool = False) -> str | None:
+    """How something heard over the assistant's work or its reply, without the wake
+    word, interrupts it. None: it does not, and is not for the assistant. "": it asks
+    for quiet. Otherwise what came after the "stop" or "no", as far as it was heard.
+    `unfinished` is for what someone has said so far, while they are still talking."""
+    words = _words(text).split()
+    while words and words[0] in POLITE - {"no"}:
+        words = words[1:]
+    if unfinished and words and words[0] in UNSURE:
+        return None
+    if is_stop(text, interrupting=True):
+        return ""
+    said = " ".join(words)
+    for lead in LEAD:
+        if said.startswith(lead + " "):
+            # As it was said, capitals and all, from where the lead-in ends.
+            rest = text.split(None, len(text.split()) - len(words) + len(lead.split()))[-1]
+            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
+            return again if again is not None else rest if is_command(rest) else ""
+    return None
+
+
+def is_stop(text: str, interrupting: bool = False) -> bool:
+    """True for "shut up" and the like, which ask for silence and not for an answer.
+    `interrupting` is for what is said over the assistant's work or its reply, where a
+    plain "stop" means the same."""
+    phrases = STOP if interrupting else QUIET
+    words = _words(text).split()
+    if " ".join(words) in phrases:
+        return True
+    while words and words[0] in POLITE:
+        words = words[1:]
+    while words and words[-1] in POLITE:
+        words = words[:-1]
+    return " ".join(words) in phrases
 
 
 async def exclusive(lock: asyncio.Lock, work: Callable, *args):
@@ -93,22 +159,45 @@ class Session:
         self._answering = False  # listening for the answer to a question just asked
         self._asked = False  # the last reply ended in a question
         self._in_a_row = 0  # commands taken without the wake word since it was last said
+        self._interrupting = False  # the command being heard cut the previous one short
+        self._turn_no: int | None = None  # the satellite's number for the command being heard
+        # While a command is being answered, and while the answer plays, the satellite's
+        # audio is listened to for "stop".
+        self._answering_now = False
+        self._overhear: Endpointer | None = None
+        self._overheard: set[asyncio.Task] = set()
+        self._checked = 0  # how much of what is being said over the reply has been looked at
+        self._after_stop = False  # the reply was cut off, and what comes next follows that
+        self._reply = 0  # counts replies begun or cut off; one that is cut off sends no more
+        self._saying = ""  # the reply being given, as far as it has been written
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
 
-    async def on_wake(self, follow_up: bool = False) -> None:
+    async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
+                      turn: int | None = None) -> None:
         """The satellite starts sending a command: after the wake word, or, as a
-        `follow_up`, after playing a reply whose `speak_end` said to listen on."""
+        `follow_up`, after playing a reply whose `speak_end` said to listen on.
+        `interrupted` is the wake word said over the previous command's work or reply,
+        which the satellite has stopped playing. `turn` is the satellite's number for
+        this command, put on everything sent for it."""
+        self._turn_no = turn
+        self._answering_now, self._overhear = False, None
         # Listening on after a reply that asked nothing is for a new command, where a
         # lone "okay" is as empty as it is after the wake word.
         self._answering = follow_up and self._asked
         self._asked = False
         self._in_a_row = self._in_a_row + 1 if follow_up else 0
+        # A reply can be over here and still be playing there: speech is made faster
+        # than it is said. So the satellite's word counts too.
+        # What is said right after a "stop" that cut the reply off is the rest of that:
+        # more "stop"s, or a command after them.
+        self._interrupting = interrupted or (follow_up and self._after_stop)
+        self._after_stop = False
         if self._turn and not self._turn.done():
-            # A satellite only says the wake word was heard when it is idle, so it
-            # has given up on the previous command. Stop answering that one. No `idle`
-            # is sent for it: the satellite is already listening to the new command,
-            # and the protocol has no way to say which command an `idle` ends.
+            # The wake word was said over the previous command, or the satellite has
+            # given up on it. Stop answering that one. No `idle` is sent for it: the
+            # satellite is already listening to the new command.
+            self._interrupting = True
             self._turn.cancel()
         self._endpointer = self.engine.new_endpointer()
         # An idle LLM answers its first request slowly. Wake it now, while the
@@ -126,6 +215,8 @@ class Session:
     async def on_audio(self, pcm: bytes) -> None:
         ep = self._endpointer
         if ep is None:
+            if self._answering_now:
+                self._listen_for_stop(pcm)
             return
         result = ep.feed(pcm)
         if result is None:
@@ -135,41 +226,133 @@ class Session:
             log.info("[%s] %s but no speech", self.name,
                      "a question" if self._answering
                      else "listening on" if self._in_a_row else "wake word")
-            await self.send(encode(Msg.IDLE))
+            await self._tell(Msg.IDLE, self._turn_no)
         else:
-            self._turn = asyncio.create_task(self._respond(bytes(ep.audio)))
+            self._answering_now = True
+            self._turn = asyncio.create_task(self._respond(self._turn_no, bytes(ep.audio)))
+
+    def _listen_for_stop(self, pcm: bytes) -> None:
+        """Audio that comes while a command is being answered or the answer plays."""
+        if self._overhear is None:
+            self._overhear, self._checked = self.engine.new_endpointer(), 0
+        ep = self._overhear
+        result = ep.feed(pcm)
+        if result is None:
+            # Someone is talking. Not waited for to finish: a person who is not obeyed
+            # at "stop" goes on saying it, and would never be.
+            step = MIC_RATE * 2 * OVERHEAR_EVERY_MS // 1000
+            if getattr(ep, "started", False) and not self._overheard:
+                self._checked = self._checked or len(ep.audio)
+                if len(ep.audio) >= self._checked + step:
+                    self._checked = len(ep.audio)
+                    self._check_overheard(bytes(ep.audio), unfinished=True)
+            return
+        self._overhear = None  # a new one for what comes next
+        if result == "end":
+            self._check_overheard(bytes(ep.audio), unfinished=False)
+
+    def _check_overheard(self, audio: bytes, unfinished: bool) -> None:
+        task = asyncio.create_task(self._on_overheard(audio, self._turn_no, unfinished))
+        self._overheard.add(task)
+        task.add_done_callback(self._overheard.discard)
+
+    async def _on_overheard(self, audio: bytes, no: int | None, unfinished: bool) -> None:
+        e = self.engine
+        try:
+            text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
+        except Exception as err:  # noqa: BLE001 - the reply goes on
+            log.warning("[%s] could not listen for stop: %s", self.name, err)
+            return
+        if not self._answering_now or no != self._turn_no:
+            return  # the turn ended, or was interrupted, while this was transcribed
+        rest = cuts_in(text, unfinished)
+        # Its own voice, where the satellite did not get all of it out of the
+        # microphone: a reply that says "stop" must not stop itself.
+        own = _words(text) in _words(self._saying)
+        if rest is None or own:
+            log.debug("[%s] overheard %r", self.name, text)
+            return
+        log.info("[%s] %r over the reply -> quiet%s", self.name, text,
+                 ", and listening" if rest else "")
+        self._reply += 1  # before anything else: nothing more of the reply may be sent
+        if self._turn and not self._turn.done():
+            self._turn.cancel()
+        self._answering_now, self._overhear = False, None
+        # The person may still be talking, or have more to say: a new command, or a
+        # correction. Over the reply only part of a sentence gets through, and half a
+        # command is worse than none, so the rest is listened for, now that it is
+        # quiet. With `keep_listening` a lone "stop" is listened on after as well, as
+        # any reply is.
+        listen = unfinished or bool(rest) or self._listens_on()
+        self._after_stop = listen
+        await self._tell(Msg.STOP, no, listen=listen)
+
+    def _listens_on(self) -> bool:
+        """Whether the next command may follow without the wake word (`keep_listening`).
+        Only so many in a row, or a TV or the music just started could keep it
+        answering for ever."""
+        talk = self.engine.cfg.conversation
+        limit = talk.keep_listening_limit
+        return talk.keep_listening and not (limit and self._in_a_row >= limit)
+
+    async def _tell(self, kind: Msg, turn: int | None, **fields) -> None:
+        """Send a message about the command the satellite numbered `turn`."""
+        if turn is not None:
+            fields["turn"] = turn
+        await self.send(encode(kind, **fields))
 
     async def close(self) -> None:
-        for task in (self._turn, self._warm):
+        for task in (self._turn, self._warm, *self._overheard):
             if task and not task.done():
                 task.cancel()
 
-    async def _respond(self, audio: bytes) -> None:
+    async def _respond(self, no: int | None = None, audio: bytes = b"") -> None:
         try:
-            await self._respond_inner(audio)
+            await self._respond_inner(audio, no)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("[%s] turn failed", self.name)
+            self._answering_now = False
             try:
-                await self.send(encode(Msg.ERROR, message="Something went wrong."))
-                await self.send(encode(Msg.IDLE))
+                await self._tell(Msg.ERROR, no, message="Something went wrong.")
+                await self._tell(Msg.IDLE, no)
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
 
-    async def _respond_inner(self, audio: bytes) -> None:
+    async def _respond_inner(self, audio: bytes, no: int | None) -> None:
         e = self.engine
         start = time.perf_counter()
         since = lambda: (time.perf_counter() - start) * 1000
-        await self.send(encode(Msg.LISTENING_END))
+        self._reply += 1
+        reply = self._reply
+        self._saying = ""
+        await self._tell(Msg.LISTENING_END, no)
 
         text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
         stt_ms = since()
-        await self.send(encode(Msg.TRANSCRIPT, text=text))
+        await self._tell(Msg.TRANSCRIPT, no, text=text)
         if not is_command(text, self._answering):
             # Silence, a cough or a false wake word: stay quiet instead of asking "what?".
-            await self.send(encode(Msg.IDLE))
+            self._answering_now = False
+            await self._tell(Msg.IDLE, no)
             return
+        # Said over the reply, or right after a "stop" that cut it off: "stop, stop" is
+        # no command, and of "stop, what's Africa?" only the question is.
+        rest = cuts_in(text) if self._interrupting else None
+        if rest == "" or is_stop(text):
+            # Being quiet is the whole answer. The model is not asked: it would pause
+            # the music, or say "okay".
+            log.info("[%s] %r -> quiet", self.name, text)
+            self._answering_now = False
+            if self._interrupting and self._listens_on():
+                # It was cut off, not sent away: the next command needs no wake word.
+                self._after_stop = True
+                await self._tell(Msg.STOP, no, listen=True)
+            else:
+                await self._tell(Msg.IDLE, no)  # "never mind" ends the listening too
+            return
+        text = rest or text
 
         # Speech is synthesized sentence by sentence while the LLM is still writing.
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
@@ -185,17 +368,22 @@ class Session:
                     log.warning("[%s] skipped a sentence that could not be spoken: %r (%s)",
                                 self.name, sentence, err)
                     continue
+                if reply != self._reply:
+                    return  # cut off by a "stop" while this sentence was being made
                 if first_audio_ms is None:
                     first_audio_ms = since()
-                    await self.send(encode(Msg.SPEAK_START, rate=e.tts.sample_rate))
+                    await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
                 step = e.tts.sample_rate * 2 * SPEAK_CHUNK_MS // 1000
                 for i in range(0, len(pcm), step):
+                    if reply != self._reply:
+                        return
                     await self.send(pcm[i:i + step])
 
         speaker = asyncio.create_task(speak())
         splitter = Sentences()
 
         def on_text(delta: str) -> None:
+            self._saying += delta
             for sentence in splitter.feed(delta):
                 sentences.put_nowait(sentence)
 
@@ -206,21 +394,18 @@ class Session:
             sentences.put_nowait(None)
             await speaker
         finally:
-            # If the turn failed or was cancelled (the satellite went away), stop
-            # talking instead of synthesizing the rest for nobody.
+            # If the turn failed or was cancelled (interrupted, or the satellite went
+            # away), stop talking instead of synthesizing the rest for nobody.
             speaker.cancel()
         if first_audio_ms is None:
-            await self.send(encode(Msg.IDLE))
+            self._answering_now = False
+            await self._tell(Msg.IDLE, no)
         else:
             # A reply that ends in a question is answered without a new wake word, and
             # with `keep_listening` so is every reply: the next command can follow at once.
-            # But only so many in a row, or a TV or the music just started could keep it
-            # answering for ever; a question is still listened to.
-            talk = e.cfg.conversation
-            self._asked = talk.follow_up and bool(ASKS.search(turn.reply))
-            limit = talk.keep_listening_limit
-            more = talk.keep_listening and not (limit and self._in_a_row >= limit)
-            await self.send(encode(Msg.SPEAK_END, listen=self._asked or more))
+            # A question is listened to even past the limit on those.
+            self._asked = e.cfg.conversation.follow_up and bool(ASKS.search(turn.reply))
+            await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())
 
         f = lambda v: "-" if v is None else f"{v:.0f}ms"
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000

@@ -61,7 +61,10 @@ async def handle(ws, engine: Engine) -> None:
             except ValueError:
                 continue
             if kind is Msg.WAKE:
-                await session.on_wake(follow_up=bool(data.get("follow_up")))
+                turn = data.get("turn")
+                await session.on_wake(follow_up=bool(data.get("follow_up")),
+                                      interrupted=bool(data.get("interrupted")),
+                                      turn=turn if isinstance(turn, int) else None)
             elif kind is Msg.IMAGE:
                 image_next = True
             elif kind is Msg.EVENT:

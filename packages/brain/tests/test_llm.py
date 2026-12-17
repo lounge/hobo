@@ -328,3 +328,39 @@ async def test_emoji_are_neither_spoken_nor_kept():
     turn = await assistant.ask("play", on_text=spoken.append)
     assert turn.reply == "Done.  Enjoy !" and "".join(spoken) == "Done.  Enjoy !"
     assert assistant.history[-1]["content"] == "Done.  Enjoy !"
+
+
+async def test_an_interrupted_turn_keeps_what_was_asked_done_and_said():
+    # "No, the kitchen" needs to know what it is correcting.
+    saying = asyncio.Event()
+
+    class Client(ScriptedClient):
+        async def _create(self, **kwargs):
+            stream = await super()._create(**kwargs)
+
+            async def then_hang():
+                async for chunk in stream:
+                    yield chunk
+                if len(self.requests) == 2:  # the reply never gets to its end
+                    saying.set()
+                    await asyncio.sleep(3600)
+
+            return then_hang()
+
+    client = Client(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":true}', "a")])],
+        [_chunk("The office "), _chunk("lights are")],
+        [_chunk("Fixed.")],
+    )
+    assistant, actions = _assistant(client)
+    turn = asyncio.create_task(assistant.ask("turn on the office lights"))
+    await asyncio.wait_for(saying.wait(), 2)
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+    assert actions == [("set_state", "Office", {"on": True})]
+    assert [(m["role"], m.get("content")) for m in assistant.history] == [
+        ("user", "turn on the office lights"), ("assistant", None),
+        ("tool", "OK: Office (room) on=True"), ("assistant", "The office lights are")]
+    await assistant.ask("no, the kitchen")
+    assert [m["role"] for m in client.requests[-1]["messages"]] == [
+        "system", "user", "assistant", "tool", "assistant", "user"]

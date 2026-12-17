@@ -79,6 +79,7 @@ class ToolCall:
 @dataclass
 class Turn:
     reply: str = ""
+    partial: str = ""  # the reply as far as it has been written, if the turn is cut short
     calls: list[ToolCall] = field(default_factory=list)
     # Seconds from the start of the turn.
     first_tool_at: float | None = None
@@ -229,13 +230,41 @@ class Assistant:
         self.history.append({"role": "user", "content": text})
         try:
             return await self._answer(turn, start, on_text)
+        except asyncio.CancelledError:
+            self._cut_short(before, turn.partial)
+            raise
         except BaseException:
-            # Failed or cancelled part-way: a tool call left without its result
-            # would make the model server refuse every later request.
+            # Failed part-way: a tool call left without its result would make the
+            # model server refuse every later request.
             del self.history[before:]
             raise
         finally:
             self._last_turn = time.monotonic()
+
+    def _cut_short(self, before: int, partial: str) -> None:
+        """Tidy the conversation after a turn that was interrupted.
+
+        What was asked stays, with what had been done and said about it, so that the
+        "no, the kitchen" which interrupted has something to refer to. A turn cut off
+        before it did or said anything is dropped."""
+        # A tool call left without its result would make the model server refuse
+        # every later request: drop the round that was still waiting for one.
+        for i in range(len(self.history) - 1, before, -1):
+            message = self.history[i]
+            if message["role"] == "tool":
+                continue
+            calls = message.get("tool_calls") or []
+            if len(self.history) - 1 - i < len(calls):
+                del self.history[i:]
+            break
+        if partial.strip():
+            self.history.append({"role": "assistant", "content": partial.strip()})
+        elif len(self.history) == before + 1:
+            del self.history[before:]  # only the request itself is left
+        else:
+            # Tools ran but nothing was said yet. Closed with a reply all the same:
+            # some models refuse a conversation where the roles do not take turns.
+            self.history.append({"role": "assistant", "content": "Okay."})
 
     async def _answer(
         self, turn: Turn, start: float, on_text: Callable[[str], None] | None
@@ -245,7 +274,7 @@ class Assistant:
             stream = await self.client.chat.completions.create(
                 **self._request(allow_tools), stream=True
             )
-            content = ""
+            content = turn.partial = ""
             pending: dict[int, dict] = {}  # tool calls being streamed, by index
             running: dict[int, asyncio.Task] = {}
 
@@ -268,6 +297,7 @@ class Assistant:
                     if turn.first_text_at is None and (content + text).strip():
                         turn.first_text_at = time.perf_counter() - start
                     content += text
+                    turn.partial = content
                     if on_text:
                         on_text(text)
                 # After a final error only an explanation may follow, even from a

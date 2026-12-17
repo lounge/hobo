@@ -32,6 +32,11 @@ class Endpointer:
         self._silence_ms = 0.0
         self._started = False
 
+    @property
+    def started(self) -> bool:
+        """Someone is speaking, or was: `audio` holds what they have said so far."""
+        return self._started
+
     def feed(self, pcm: bytes) -> str | None:
         """Returns "end" when the command is complete, "timeout" if nothing was said."""
         self._pending += pcm
