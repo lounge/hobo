@@ -35,6 +35,7 @@ Three packages under `packages/`:
 - `hobo`: the server, in layers:
   - `server.py`: one WebSocket per bindle. `build_engine` loads the models and the home once; each connection gets a `Session`.
   - `pipeline.py`: `Session` runs one bindle's turns: endpointing (VAD), transcription, the LLM, and speech synthesized sentence by sentence while the LLM is still writing. It also listens for "stop" over a reply. `Engine` holds what all bindles share; `exclusive` runs each blocking model call in a thread, one at a time per model.
+  - `clips.py`: replies spoken by a Sonos room in place of the bindle (`[bindle] sonos_room`). `ClipServer` serves a reply over HTTP while it is being made, `SonosVoice` tells the speaker to fetch and play it as an audio clip over the music. `Session` then sends no audio, and `speak_end` only when the room has heard the reply.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply and starts each tool the moment its arguments are complete. Works with any OpenAI-compatible server.
   - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carries on without any that fail, and returns a `Home`: the tools plus a description of rooms and devices that goes into the system prompt. `fake_home` builds the pretend home.
   - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`).

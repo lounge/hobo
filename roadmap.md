@@ -35,10 +35,12 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Wikipedia: look up a person, place, thing or event
 - [x] "Tell me more" about a headline or a looked-up page: the article is fetched and summarised
 - [x] Calculator
+- [x] Replies spoken by a Sonos room in place of the bindle (`sonos_room` under `[bindle]`), over the music there
 
 ## Talking
 
-- [ ] Can we play the response message from Hobo in sonos speakers instead from the Mac?
+- [ ] "Stop" over a reply spoken by a Sonos room: only the wake word interrupts one, as the room's sound cannot be taken out of the microphone's
+- [ ] Replies in a Sonos room whose speaker cannot play clips (S1): pause the music, speak, put it back
 - [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
 
 - [ ] Greet by time of day when the greeting does not say it ("hello" at 7 in the morning)

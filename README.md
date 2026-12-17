@@ -61,6 +61,22 @@ voice out of what the microphone hears; with `echo_cancel = false` under
 `[bindle]` only the wake word interrupts a reply, and `interrupt = false`
 switches it all off.
 
+Replies can be spoken by a Sonos speaker in place of the bindle's own: name the
+room as `sonos_room` under `[bindle]`. The reply plays over the music there,
+which the speaker turns down for it and up again after, and the queue is left
+as it was. Over such a reply only the wake word interrupts: the room's sound
+cannot be taken out of what the microphone hears, so a plain "stop" is not
+listened for. The speaker fetches the reply from Hobo, which for that opens
+`audio_port` under `[server]` (8766) on the local network, with or without a
+`token`; the system's firewall may ask to allow it. Each reply has an address
+that cannot be guessed and is gone when the reply is over. A room that is not
+found, or a speaker that cannot play such clips (Sonos S1), is said in Hobo's
+log, and the bindle then speaks as before. To try a room without the rest:
+
+```sh
+uv run python -m hobo.clips "Living Room"
+```
+
 The wake word is "hey hobo". Its model comes with the bindle
 (`packages/bindle/src/bindle/hey_hobo.onnx`), so a new machine needs nothing
 more. `wake_threshold` under `[bindle]` trades missed calls against false ones,
