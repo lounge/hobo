@@ -68,6 +68,9 @@ class ConversationConfig:
     # Most commands in a row taken that way, so a TV or the music cannot keep it answering;
     # then the wake word is needed again. 0: no limit.
     keep_listening_limit: int = 8
+    # Hold a reply the moment someone talks over it, so that they are heard without the
+    # assistant's voice on top of theirs, and play on if it was not meant for it.
+    pause_on_speech: bool = False
 
 
 @dataclass

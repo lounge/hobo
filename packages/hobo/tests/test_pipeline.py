@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.llm import Turn
-from hobo.pipeline import Engine, Session, cuts_in, is_command, is_stop
+from hobo.pipeline import Engine, Session, cuts_in, is_command, is_stop, may_cut_in
 from hobo.tts import Sentences
 
 
@@ -811,3 +811,167 @@ async def test_the_chime_can_be_switched_off(unasked):
     session.engine.cfg.timers.chime = False
     assert await session.announce("Time is up.")
     assert [m for m in sent if isinstance(m, bytes)] == [b"Time is up."]
+
+
+def _talked_over(heard_over_it, reply_seconds=0.0, so_far=None):
+    """A session whose reply is being played when someone begins to talk, with
+    `pause_on_speech` on. Returns it, what it sent, what the assistant was asked, and
+    two steps: the talk beginning, of which `so_far` is made out while it goes on (its
+    first word, unless given), and its end, transcribed as `heard_over_it`."""
+    session, sent, assistant = _session("what is stockholm", "unused",
+                                        ["end", None, None, None, "end"])
+    so_far = heard_over_it.split()[0] if so_far is None else so_far
+    session.engine.cfg.conversation.pause_on_speech = True
+    session.engine.tts.synthesize = lambda text: bytes(int(48000 * reply_seconds)) or b"pcm"
+    asked = []
+
+    async def ask(text, on_text=None):
+        asked.append(text)
+        on_text("Stockholm is the capital of Sweden. ")
+        return Turn(reply="Stockholm is the capital of Sweden.")
+
+    assistant.ask = ask
+    endpointer = session.engine.new_endpointer()
+
+    async def begin():
+        await session.on_wake(turn=1)
+        await session.on_audio(b"a")
+        await session._turn
+        endpointer.started = True  # the detector hears a voice in what comes next
+        session.engine.stt.transcribe = lambda pcm: so_far
+        await session.on_audio(b"b")
+        for _ in range(2):  # and twice looks at what has been said so far
+            endpointer.audio += bytes(16000)
+            await session.on_audio(b"more")
+            await asyncio.gather(*session._overheard)
+
+    async def end():
+        session.engine.stt.transcribe = lambda pcm: heard_over_it
+        await session.on_audio(b"c")
+        await asyncio.gather(*session._overheard)
+
+    return session, sent, asked, begin, end
+
+
+def _dicts(sent):
+    return [m for m in sent if isinstance(m, dict)]
+
+
+def test_what_may_turn_out_to_interrupt():
+    for text in ("No", "No, turn", "Okay, wait", "Not", "Hobo", "Okay, Hobo, turn", "Hobo."):
+        assert may_cut_in(text), text
+    for text in ("", "Nobody", "I wonder", "Stop", "Baby, no", "Oh", "The hobo", "Hobos"):
+        assert not may_cut_in(text), text
+
+
+def test_the_assistants_name_said_first_makes_what_follows_a_command():
+    assert cuts_in("Hobo, turn on the kitchen lights.") == "turn on the kitchen lights."
+    assert cuts_in("Okay Hobo, what's Africa?") == "what's Africa?"
+    assert cuts_in("Hobo, no, the Kitchen") == "the Kitchen"
+    assert cuts_in("Hobo, stop.") == "" and cuts_in("Hobo.") == ""
+    # While it is being said, what is wanted is still to come; "stop" is not waited for.
+    assert cuts_in("Hobo, turn", unfinished=True) is None
+    assert cuts_in("Hobo, stop", unfinished=True) == ""
+    assert cuts_in("He is a hobo, they say.") is None
+
+
+async def test_a_reply_is_held_at_a_no_and_played_on_if_it_was_not_for_the_assistant():
+    _, sent, asked, begin, end = _talked_over("Nobody knows how big it is.", so_far="No")
+    await begin()
+    # Told once, though what was said so far was looked at twice.
+    assert [m for m in _dicts(sent) if m["type"] == "pause"] == [{"type": "pause", "turn": 1}]
+    await end()
+    assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1}, {"type": "resume", "turn": 1}]
+    assert asked == ["what is stockholm"]
+
+
+@pytest.mark.parametrize("heard", ["I wonder how big it is.", "Baby, no, don't go.", ""])
+async def test_talk_and_music_in_the_room_do_not_hold_a_reply(heard):
+    _, sent, asked, begin, end = _talked_over(heard, so_far=" ".join(heard.split()[:2]))
+    await begin()
+    await end()
+    assert not {"pause", "resume", "stop"} & {m["type"] for m in _dicts(sent)}
+    assert asked == ["what is stockholm"]
+
+
+async def test_a_reply_is_not_held_unless_asked_for():
+    session, sent, _, begin, end = _talked_over("Nobody knows how big it is.", so_far="No")
+    session.engine.cfg.conversation.pause_on_speech = False
+    await begin()
+    await end()
+    assert not {"pause", "resume"} & {m["type"] for m in _dicts(sent)}
+
+
+async def test_a_held_reply_is_stopped_when_what_was_said_is_stop():
+    session, sent, asked, begin, end = _talked_over("Wait, stop.")
+    await begin()
+    await end()
+    assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1},
+                                 {"type": "stop", "listen": False, "turn": 1}]
+    assert asked == ["what is stockholm"] and not session._held
+
+
+async def test_a_command_said_over_a_held_reply_is_answered_without_being_said_again():
+    session, sent, asked, begin, end = _talked_over("No, turn on the kitchen lights.")
+    await begin()
+    await end()
+    # The bindle is told to be quiet and to listen, as after any "no, ...".
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    session.engine.stt.transcribe = lambda pcm: pytest.fail("it was heard already")
+    await session.on_wake(follow_up=True, turn=2)
+    await session._turn
+    assert asked == ["what is stockholm", "turn on the kitchen lights."]
+    assert [m["type"] for m in _dicts(sent)][-4:] == [
+        "listening_end", "transcript", "speak_start", "speak_end"]
+    assert _dicts(sent)[-3] == {"type": "transcript", "text": "turn on the kitchen lights.",
+                                "turn": 2}
+
+
+async def test_a_command_heard_over_a_reply_is_dropped_if_the_wake_word_comes_first():
+    session, sent, asked, begin, end = _talked_over("No, turn on the kitchen lights.")
+    await begin()
+    await end()
+    endpointer = session.engine.new_endpointer()
+    endpointer.feed = lambda pcm: "timeout"
+    await session.on_wake(turn=2)  # the wake word: what follows it is the command
+    await session.on_audio(b"a")
+    assert asked == ["what is stockholm"] and sent[-1] == {"type": "idle", "turn": 2}
+
+
+async def test_a_reply_that_could_not_be_listened_over_is_played_on(caplog):
+    session, sent, _, begin, _ = _talked_over("unused", so_far="No")
+    await begin()
+
+    def broken(pcm):
+        raise RuntimeError("no model")
+
+    session.engine.stt.transcribe = broken
+    await session.on_audio(b"c")  # they have finished
+    await asyncio.gather(*session._overheard)
+    assert sent[-1] == {"type": "resume", "turn": 1} and "could not listen" in caplog.text
+
+
+async def test_nothing_is_said_unasked_into_a_held_reply(unasked):
+    # A reply of which the bindle has most of a second left when it is told to hold it.
+    session, sent, _, begin, end = _talked_over("Nobody knows.", reply_seconds=0.4,
+                                                so_far="No")
+    await begin()
+    saying = asyncio.create_task(session.announce("Time is up."))
+    await asyncio.sleep(0.6)  # longer than the reply would have taken
+    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and not saying.done()
+    await end()
+    resumed = time.monotonic()
+    assert await saying
+    assert [m["type"] for m in _dicts(sent)][-3:] == ["resume", "speak_start", "speak_end"]
+    assert time.monotonic() - resumed >= 0.3  # after what was left of the reply
+
+
+async def test_a_command_after_the_assistants_name_over_a_reply_is_done():
+    session, sent, asked, begin, end = _talked_over("Hobo, turn on the kitchen lights.")
+    await begin()
+    assert sent[-1] == {"type": "pause", "turn": 1}  # at its name
+    await end()
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    await session.on_wake(follow_up=True, turn=2)
+    await session._turn
+    assert asked == ["what is stockholm", "turn on the kitchen lights."]

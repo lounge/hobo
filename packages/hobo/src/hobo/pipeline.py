@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -76,10 +77,27 @@ LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
 UNSURE = {"no", "wait", "not"}
 
 
+NAME = "hobo"
+
+
+def _named(text: str) -> int:
+    """How many words into `text` the assistant's name ends, if it begins with that:
+    "Hobo, ...", "okay Hobo, ...". 0 if it does not. Whoever says the name first is
+    talking to the assistant, whatever they go on to say."""
+    words = _words(text).split()
+    for i, word in enumerate(words[:3]):
+        if word == NAME:
+            return i + 1
+        if word not in POLITE:
+            break
+    return 0
+
+
 def cuts_in(text: str, unfinished: bool = False) -> str | None:
     """How something heard over the assistant's work or its reply, without the wake
     word, interrupts it. None: it does not, and is not for the assistant. "": it asks
-    for quiet. Otherwise what came after the "stop" or "no", as far as it was heard.
+    for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
+    as far as it was heard.
     `unfinished` is for what someone has said so far, while they are still talking."""
     words = _words(text).split()
     while words and words[0] in POLITE - {"no"}:
@@ -88,6 +106,13 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
         return None
     if is_stop(text, interrupting=True):
         return ""
+    if named := _named(text):
+        if unfinished:
+            return None  # what they want of it is still to come
+        rest = text.split(None, named)[named:]
+        rest = rest[0] if rest else ""
+        again = cuts_in(rest)  # "Hobo, stop", "Hobo, no, the kitchen"
+        return again if again is not None else rest if is_command(rest) else ""
     said = " ".join(words)
     for lead in LEAD:
         if said.startswith(lead + " "):
@@ -96,6 +121,18 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
             again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
             return again if again is not None else rest if is_command(rest) else ""
     return None
+
+
+def may_cut_in(text: str) -> bool:
+    """True for the start of something that may turn out to interrupt, and cannot be
+    told yet: "no", which may go on "no, the kitchen" or "nobody knows", and the
+    assistant's name, with what is wanted of it still to come."""
+    if _named(text):
+        return True
+    words = _words(text).split()
+    while words and words[0] in POLITE - {"no"}:
+        words = words[1:]
+    return bool(words) and words[0] in UNSURE
 
 
 def is_stop(text: str, interrupting: bool = False) -> bool:
@@ -203,6 +240,12 @@ class Session:
         self._free = asyncio.Event()  # set when a command or its answer is over
         self._unasked = asyncio.Lock()  # one thing at a time
         self._stopped: asyncio.Task | None = None  # the turn a "stop" last cut off
+        # With `pause_on_speech`: the bindle has been told to hold the reply, because
+        # someone is talking over it, and had this many seconds of it left to play.
+        self._held, self._left = False, 0.0
+        # A command heard whole over a held reply. The bindle is told to stop and
+        # listen, and is answered with this at its `wake`, without having to hear it.
+        self._carry: str | None = None
         self._closed = False
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
@@ -214,6 +257,8 @@ class Session:
         this command, put on everything sent for it."""
         self._turn_no = turn
         self._answering_now, self._overhear = False, None
+        carry, self._carry = self._carry, None
+        self._held = False  # the bindle gave up any hold when it began to listen
         # However the bindle came to listen, its speaker is quiet now: it has played
         # the reply out, or was cut off.
         self._quiet_at = time.monotonic()
@@ -234,6 +279,13 @@ class Session:
             # bindle is already listening to the new command.
             self._interrupting = True
             self._turn.cancel()
+        if follow_up and carry:
+            # Said over the reply, which was held for it, so all of it was heard then.
+            # Not listened for again: the person has finished saying it.
+            self._endpointer, self._answering_now = None, True
+            self._turn = asyncio.create_task(self._respond(turn, text=carry))
+            self._turn.add_done_callback(lambda _: self._free.set())
+            return
         self._endpointer = self.engine.new_endpointer()
         # An idle LLM answers its first request slowly. Wake it now, while the
         # person is still speaking, so it is at full speed when the command arrives.
@@ -251,7 +303,7 @@ class Session:
         ep = self._endpointer
         if ep is None:
             if self._answering_now:
-                self._listen_for_stop(pcm)
+                await self._listen_for_stop(pcm)
             return
         result = ep.feed(pcm)
         if result is None:
@@ -268,7 +320,7 @@ class Session:
             self._turn = asyncio.create_task(self._respond(self._turn_no, bytes(ep.audio)))
             self._turn.add_done_callback(lambda _: self._free.set())
 
-    def _listen_for_stop(self, pcm: bytes) -> None:
+    async def _listen_for_stop(self, pcm: bytes) -> None:
         """Audio that comes while a command is being answered or the answer plays."""
         if self._overhear is None:
             self._overhear, self._checked = self.engine.new_endpointer(), 0
@@ -299,7 +351,7 @@ class Session:
             text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
         except Exception as err:  # noqa: BLE001 - the reply goes on
             log.warning("[%s] could not listen for stop: %s", self.name, err)
-            return
+            text = ""
         if not self._answering_now or no != self._turn_no:
             return  # the turn ended, or was interrupted, while this was transcribed
         rest = cuts_in(text, unfinished)
@@ -308,6 +360,10 @@ class Session:
         own = _words(text) in _words(self._saying)
         if rest is None or own:
             log.debug("[%s] overheard %r", self.name, text)
+            if not unfinished:
+                await self._play_on()  # they have finished, and it was not for the assistant
+            elif not own and e.cfg.conversation.pause_on_speech and may_cut_in(text):
+                await self._hold()
             return
         log.info("[%s] %r over the reply -> quiet%s", self.name, text,
                  ", and listening" if rest else "")
@@ -323,8 +379,36 @@ class Session:
         # any reply is.
         listen = unfinished or bool(rest) or self._listens_on()
         self._after_stop = listen
+        if self._held and rest and not unfinished:
+            self._carry = rest  # heard whole, the reply having been held: not asked for again
+        self._held = False
         self._quiet_at = time.monotonic()  # the bindle drops what it had left to play
+        self._free.set()
         await self._tell(Msg.STOP, no, listen=listen)
+
+    async def _hold(self) -> None:
+        """Someone has begun to say what may be for the assistant ("no, ..."): have the
+        bindle keep the rest of the reply for now. What they go on to say then reaches
+        Hobo without the assistant's voice on top of it, which the echo cancelling takes
+        out only in part, and at their cost.
+
+        Not at the first sound of a voice: music and talk in the room are that all the
+        time, and held a reply at every other word."""
+        if self._held:
+            return
+        self._held = True
+        self._left, self._quiet_at = max(0.0, self._quiet_at - time.monotonic()), math.inf
+        log.debug("[%s] holding the reply", self.name)
+        await self._tell(Msg.PAUSE, self._turn_no)
+
+    async def _play_on(self) -> None:
+        """What was said over the reply was not for the assistant: the bindle plays on."""
+        if not self._held:
+            return
+        self._held = False
+        self._quiet_at = time.monotonic() + self._left
+        self._free.set()
+        await self._tell(Msg.RESUME, self._turn_no)
 
     def _listens_on(self) -> bool:
         """Whether the next command may follow without the wake word (`keep_listening`).
@@ -354,7 +438,10 @@ class Session:
 
     async def _play(self, pcm: bytes, rate: int) -> None:
         """Send the bindle speech to play, and note until when its speaker is busy."""
-        self._quiet_at = max(self._quiet_at, time.monotonic()) + len(pcm) / 2 / rate
+        if self._held:
+            self._left += len(pcm) / 2 / rate  # kept for later, with the rest
+        else:
+            self._quiet_at = max(self._quiet_at, time.monotonic()) + len(pcm) / 2 / rate
         await self.send(pcm)
 
     async def close(self) -> None:
@@ -401,7 +488,8 @@ class Session:
         while not self._closed:
             busy = self._endpointer is not None or (self._turn and not self._turn.done())
             # A command and its answer end with an event; the speaker just falls quiet.
-            wait = None if busy else self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic()
+            wait = (None if busy or self._held
+                    else self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic())
             if wait is not None and wait <= 0:
                 return
             self._free.clear()
@@ -433,16 +521,20 @@ class Session:
                     await self._play(pcm[i:i + step], rate)
             self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, None, listen=False)
-            # Sent in a moment, but it takes its length to play.
-            await asyncio.sleep(max(0.0, self._quiet_at - time.monotonic()))
+            # Sent in a moment, but it takes its length to play, and longer if it is
+            # held for someone who talks over it.
+            while (left := self._quiet_at - time.monotonic()) > 0:
+                await asyncio.sleep(min(left, 0.1))
             heard_out = True
         finally:
             if saying and not heard_out:
                 saying.cut()
 
-    async def _respond(self, no: int | None = None, audio: bytes = b"") -> None:
+    async def _respond(self, no: int | None = None, audio: bytes = b"",
+                       text: str | None = None) -> None:
+        """Answer a command: the `audio` of it, or the `text` if it is known already."""
         try:
-            await self._respond_inner(audio, no)
+            await self._respond_inner(audio, no, text)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -454,7 +546,7 @@ class Session:
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
 
-    async def _respond_inner(self, audio: bytes, no: int | None) -> None:
+    async def _respond_inner(self, audio: bytes, no: int | None, text: str | None) -> None:
         e = self.engine
         start = time.perf_counter()
         since = lambda: (time.perf_counter() - start) * 1000
@@ -463,7 +555,8 @@ class Session:
         self._saying = ""
         await self._tell(Msg.LISTENING_END, no)
 
-        text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
+        if text is None:
+            text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
         stt_ms = since()
         await self._tell(Msg.TRANSCRIPT, no, text=text)
         if not is_command(text, self._answering):

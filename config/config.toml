@@ -31,6 +31,9 @@ follow_up = true        # after a question, listen for the answer without the wa
 keep_listening = true   # after every reply, listen for the next command too; quiet ends it
 keep_listening_limit = 8  # at most this many commands in a row that way, so a TV cannot
                           # keep it answering; then the wake word again (0: no limit)
+pause_on_speech = true  # hold a reply when someone says "no", "wait" or "hobo" over it,
+                        # so that the rest ("no, the kitchen lights") is heard in the
+                        # clear; it plays on if they were not talking to it
 
 [server]
 host = "127.0.0.1"      # use "0.0.0.0" to accept bindles on the LAN (needs a token)
