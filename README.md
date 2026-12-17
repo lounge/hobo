@@ -10,6 +10,7 @@ So far, with a bindle and Hobo on one machine:
 
 - Hue and Plejd lights, and Sonos playing Spotify, by voice or text.
 - Weather, news headlines, Wikipedia and sums.
+- Timers, alarms and reminders, which it says by itself when they run out.
 - A conversation: it remembers what was said, takes the answer to its own
   question without the wake word, and can keep listening for the next command.
 
@@ -60,6 +61,21 @@ Gothenburg". This relies on echo cancellation, which takes the assistant's own
 voice out of what the microphone hears; with `echo_cancel = false` under
 `[bindle]` only the wake word interrupts a reply, and `interrupt = false`
 switches it all off.
+
+"Set a timer for ten minutes", "set a pasta timer for eight minutes", "remind me
+at seven to call mom" and "wake me at 6:30 tomorrow" set a timer, and
+"how long is left?" and "cancel the pasta timer" ask about one and end it. When
+it runs out the bindle it was set from chimes and says so, without the wake
+word: after the command or reply that is under way, never into it. "Stop" over
+it silences it. The wake word does too, and it is then said once more after
+your command, in case it was cut off before you heard what it was. "At seven"
+is the next seven o'clock, morning or evening, unless you say which, and the
+reply names the time it took. Timers are kept in `config/timers.json`, so they
+outlast a restart of Hobo; one that ran out meanwhile, or while no bindle was
+connected, is said as soon as one is. Nothing rings until it is stopped: it is
+said once. The chime before it is `chime` under `[timers]`: `false` for the
+words alone, or the path of a 16-bit WAV file of your own, of which at most
+five seconds are played.
 
 Replies can be spoken by a Sonos speaker in place of the bindle's own: name the
 room as `sonos_room` under `[bindle]`. The reply plays over the music there,
@@ -118,5 +134,6 @@ news is read from the feeds listed under `[news]`.
 
 Settings are in `config/config.toml`; keys are written to `config/secrets.toml`
 (not in git). What you ask the assistant to remember is kept in
-`config/memory.json` (not in git either). The folder can be moved with
+`config/memory.json`, and its timers in `config/timers.json` (not in git
+either). The folder can be moved with
 `HOBO_CONFIG_DIR`, and the voice model's with `HOBO_MODELS_DIR`.
