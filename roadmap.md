@@ -15,9 +15,9 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Lights: say which are on and how bright
 - [x] Lights: undo the last change
 - [x] Music: play an artist, album, song, playlist or radio station (Spotify through Sonos)
-- [x] Music: pause, resume, skip, previous, volume
+- [x] Music: pause, resume, skip, previous, volume, shuffle, repeat (the queue or one song)
 - [x] Music: say what is playing
-- [x] Music: group and ungroup Sonos rooms
+- [x] Music: group and ungroup Sonos rooms; a silent room joins the one with music, whichever is named first
 - [x] Music: volume, pause and new music in all rooms at once, or in one room "only"
 - [x] Music: a long playlist is queued whole, the rest of it while the first tracks play
 - [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
@@ -73,7 +73,6 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 ## Music
 
-- [ ] Shuffle doesnt seem to work
 - [ ] "Repeat this song" is answered with "which song?" by `qwen3-8b`, where "put this song on repeat" and "loop this song" repeat it. Naming the phrase in the tool's description fixed it and made "go back to the previous track" name a room nobody said (the case is in `hobo-eval`)
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
