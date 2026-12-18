@@ -4,7 +4,9 @@ stand-ins for the models."""
 import asyncio
 import json
 import logging
+import re
 import time
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import aiohttp
@@ -16,6 +18,7 @@ from hobo.llm import ToolCall, Turn
 from hobo.pipeline import Engine, Session
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
+from yarl import URL
 
 
 class FakeAssistant:
@@ -192,10 +195,45 @@ async def test_the_page_is_served_and_may_fetch_from_nowhere_else(shown):
     status, headers, body = await _get(url + "/")
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     assert "<title>Hobo</title>" in body
-    assert "default-src 'none'" in headers["Content-Security-Policy"]
+    policy = headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy and "script-src 'self';" in policy
     assert headers["Cache-Control"] == "no-store"
-    # What is shown was said in a room or written by a model: it goes in as text.
-    assert "innerHTML" not in body
+    assert "http://" not in body and "https://" not in body
+
+
+async def test_the_files_the_page_is_made_of_are_served(shown):
+    _, url = await shown(_engine(FakeAssistant("")))
+    _, _, body = await _get(url + "/")
+    files = re.findall(r'(?:src|href)="\./(assets/[^"]+)"', body)
+    assert any(f.endswith(".js") for f in files) and any(f.endswith(".css") for f in files)
+    for file in files:
+        status, headers, _ = await _get(f"{url}/{file}")
+        assert status == 200 and "default-src 'none'" in headers["Content-Security-Policy"]
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        kind = "javascript" if file.endswith(".js") else "text/css"
+        assert kind in headers["Content-Type"]
+
+
+@pytest.mark.parametrize("name", ["nothing.js", "%2e%2e%2findex.html", "..%2findex.html",
+                                  "..%2f..%2fdashboard.py", "..%5c..%5cdashboard.py"])
+async def test_no_other_file_is_served(shown, name):
+    # A slash written as %2f is one again by the time the name is looked up.
+    _, url = await shown(_engine(FakeAssistant("")))
+    # Sent as written: the client would otherwise tidy the path first.
+    asked = URL(f"{url}/assets/{name}", encoded=True)
+    async with aiohttp.ClientSession() as http, http.get(asked) as answer:
+        body = await answer.text()
+    assert answer.status == 404 and "<title>" not in body and "import" not in body
+
+
+def test_what_is_shown_goes_in_as_text():
+    # What is shown was said in a room or written by a model. The page's own source
+    # is looked at: the components it is built with (`ui`) are not ours to word.
+    source = Path(__file__).parents[1] / "dashboard" / "src"
+    ours = [p for p in source.rglob("*.ts*") if "ui" not in p.parts]
+    assert ours
+    for path in ours:
+        assert "innerHTML" not in path.read_text(encoding="utf-8"), path
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8767", "192.168.1.20:8767"])

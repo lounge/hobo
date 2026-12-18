@@ -4,6 +4,10 @@ and answered and how long it took, the timers, the home and the log.
 It only shows. Nothing can be said or changed through it, so a page that got a browser
 to ask for it could do no harm, and could not read the answer either: see `_local`.
 It tells what is said in the home, though, so it is served to this machine alone.
+
+The page is built from `packages/hobo/dashboard/` (React and shadcn/ui, see the README
+there) into `dashboard_dist/` beside this file, which is in git: Hobo serves what is
+there and needs no Node to run.
 """
 
 from __future__ import annotations
@@ -22,13 +26,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PAGE = Path(__file__).with_name("dashboard.html")
+BUILT = Path(__file__).with_name("dashboard_dist")
 KEPT_LINES = 200  # of the log
 # The only names a browser on this machine reaches the dashboard by.
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
-# The page is one file with its style and script in it, and fetches from nowhere else.
-POLICY = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-          "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# The page's script, style and fonts are files of its own, and it fetches from nowhere
+# else. Styles may also be inline: the components set some on the elements themselves.
+POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+          "font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+          "form-action 'none'; frame-ancestors 'none'")
 
 
 class Recent(logging.Handler):
@@ -75,6 +81,7 @@ class Dashboard:
     async def start(self) -> None:
         app = web.Application(middlewares=[_local])
         app.router.add_get("/", self._page)
+        app.router.add_get("/assets/{name}", self._asset)
         app.router.add_get("/state", self._state)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
@@ -114,8 +121,23 @@ class Dashboard:
         }
 
     async def _page(self, request: web.Request) -> web.Response:
-        # Read each time: it is small, and a change to it shows at the next reload.
-        return web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html")
+        # Read each time: it is small, and a new build shows at the next reload.
+        try:
+            page = (BUILT / "index.html").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise web.HTTPInternalServerError(
+                text="The dashboard's page has not been built: see "
+                     "packages/hobo/dashboard/README.md.") from None
+        return web.Response(text=page, content_type="text/html")
+
+    async def _asset(self, request: web.Request) -> web.StreamResponse:
+        """One of the files the page is made of, and no other file: a name can arrive
+        with a slash written as `%2f` in it, and `../server.py` is not for a browser."""
+        assets = (BUILT / "assets").resolve()
+        path = (assets / request.match_info["name"]).resolve()
+        if path.parent != assets or not path.is_file():
+            raise web.HTTPNotFound
+        return web.FileResponse(path)
 
     async def _state(self, request: web.Request) -> web.Response:
         return web.json_response(self.state())
