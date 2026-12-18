@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 
+import { Guard } from "@/components/guard"
 import { Badge } from "@/components/ui/badge"
 import { span } from "@/lib/format"
 import { useHobo, type State } from "@/lib/state"
@@ -74,20 +75,36 @@ export function App() {
   const { state, live } = useHobo()
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-5 py-8 text-sm md:px-8">
-      <Header state={state} live={live} />
+      <Guard name="The top bar" data={state}>
+        <Header state={state} live={live} />
+      </Guard>
       {state && (
         <main className="grid gap-6">
-          <Speed turns={state.turns} />
+          <Guard name="The chart" data={state.turns}>
+            <Speed turns={state.turns} />
+          </Guard>
           <div className="grid items-start gap-6 lg:grid-cols-3">
             <div className="grid min-w-0 gap-6">
-              <Bindles bindles={state.bindles} />
-              <Timers timers={state.timers} now={state.now} />
-              <Home home={state.home} />
-              <Tools tools={state.home.tools} />
+              <Guard name="The bindles" data={state.bindles}>
+                <Bindles bindles={state.bindles} />
+              </Guard>
+              <Guard name="The timers" data={state.timers}>
+                <Timers timers={state.timers} now={state.now} />
+              </Guard>
+              <Guard name="The home" data={state.home}>
+                <Home home={state.home} />
+              </Guard>
+              <Guard name="The tools" data={state.home}>
+                <Tools tools={state.home?.tools} />
+              </Guard>
             </div>
             <div className="grid min-w-0 gap-6 lg:col-span-2">
-              <Turns turns={state.turns} />
-              <Log lines={state.log} />
+              <Guard name="The turns" data={state.turns}>
+                <Turns turns={state.turns} />
+              </Guard>
+              <Guard name="The log" data={state.log}>
+                <Log lines={state.log} />
+              </Guard>
             </div>
           </div>
         </main>

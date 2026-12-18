@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import aiohttp
 import pytest
 from hobo.config import Config
-from hobo.dashboard import Dashboard
+from hobo.dashboard import QUIET_S, Dashboard
 from hobo.devices import Home, fake_home
 from hobo.llm import ToolCall, Turn
 from hobo.pipeline import Engine, Session
@@ -369,6 +369,15 @@ async def test_no_other_file_is_served(shown, name):
 # `dangerouslySetInnerHTML`, which "innerHTML" alone is not found in.
 AS_HTML = re.compile(r"innerhtml|outerhtml|insertadjacenthtml|createcontextualfragment|"
                      r"document\.write|srcdoc", re.IGNORECASE)
+
+
+def test_the_page_takes_hobo_for_lost_only_well_after_it_should_have_written():
+    # The page counts a stream silent for SILENT_MS as lost and opens it anew. Hobo writes
+    # at least every QUIET_S: were it to write less often, a page would keep saying Hobo
+    # does not answer, and break off a stream that was fine.
+    state = Path(__file__).parents[1] / "dashboard" / "src" / "lib" / "state.ts"
+    silent = re.search(r"const SILENT_MS = ([\d_]+)", state.read_text(encoding="utf-8"))
+    assert silent and int(silent[1].replace("_", "")) >= 2 * QUIET_S * 1000
 
 
 def test_what_is_shown_goes_in_as_text():

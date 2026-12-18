@@ -223,7 +223,8 @@ home and the log, each as it changes.
 
 - The bar at the top says which model answers, how large its context is, which
   model it sees with and how long Hobo has been up, and whether the page is
-  still hearing from Hobo.
+  still hearing from Hobo. Hobo writes at least every ten seconds; after 25
+  seconds of nothing the page says Hobo does not answer, and connects again.
 - A chart across the top shows how long each of the last turns took to its first
   spoken word, with its two parts as lines under it (hearing the command, and
   the time from there), and the typical, the latest and the slowest in figures.
@@ -250,6 +251,8 @@ home and the log, each as it changes.
   after a restart. They are what was said in the home: only you can read the
   file, and deleting it forgets them. Nothing is kept with `--dry-run` or
   without a dashboard.
+- A part of the page that cannot show what Hobo sent it says so in its place;
+  the rest is shown as ever.
 - It only shows: nothing can be said or changed through it.
 - It is served to Hobo's own machine and no other.
 - `dashboard_port` under `[server]` moves it, and `0` switches it off.

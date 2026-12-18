@@ -112,10 +112,16 @@ export type State = {
 // As many lines of the log as the page holds: as many as Hobo does.
 const KEPT_LINES = 200
 
-/** What Hobo last sent of each part, and whether its stream (`/events`) is open.
- * Hobo sends everything when the stream opens, then each part as it changes and the
- * lines the log has gained. What was last shown stays up while Hobo is away; the
- * browser opens the stream again by itself.
+// Hobo sends something at least every ten seconds (`QUIET_S` in `dashboard.py`). A
+// stream silent for much longer than that is taken as lost, though the browser still
+// holds it open: a Hobo that hangs, or a network gone while this machine slept, leaves
+// it so, and the page said "live" over what it showed last for as long as it stayed.
+const SILENT_MS = 25_000
+
+/** What Hobo last sent of each part, and whether its stream (`/events`) is open and
+ * being written to. Hobo sends everything when the stream opens, then each part as it
+ * changes and the lines the log has gained. What was last shown stays up while Hobo is
+ * away; the browser opens the stream again by itself, and this page one gone silent.
  *
  * `now` is Hobo's clock, ticking here between its messages: timers count down by it
  * whatever this machine's own clock says. */
@@ -127,30 +133,47 @@ export function useHobo(): { state: State | null; live: boolean } {
   const [now, setNow] = useState(() => Date.now() / 1000)
 
   useEffect(() => {
-    const stream = new EventSource("events")
+    let stream: EventSource
+    let heard = 0 // Date.now() when the stream last said anything
     // The first message of a stream holds everything, the log from its start.
     let first = true
-    stream.onopen = () => {
-      first = true
-      setLive(true)
+    const open = () => {
+      stream = new EventSource("events")
+      heard = Date.now()
+      stream.onopen = () => {
+        first = true
+        heard = Date.now()
+        setLive(true)
+      }
+      stream.onerror = () => setLive(false)
+      stream.onmessage = (message) => {
+        heard = Date.now()
+        setLive(true)
+        const news: Partial<State> = JSON.parse(message.data)
+        const whole = first
+        first = false
+        if (news.now != null) setAhead(news.now - Date.now() / 1000)
+        setState((old) => {
+          if (whole || !old) return news as State
+          const log = news.log?.length
+            ? [...old.log, ...news.log].slice(-KEPT_LINES)
+            : old.log
+          return { ...old, ...news, log }
+        })
+      }
     }
-    stream.onerror = () => setLive(false)
-    stream.onmessage = (message) => {
-      const news: Partial<State> = JSON.parse(message.data)
-      const whole = first
-      first = false
-      if (news.now != null) setAhead(news.now - Date.now() / 1000)
-      setState((old) => {
-        if (whole || !old) return news as State
-        const log = news.log?.length
-          ? [...old.log, ...news.log].slice(-KEPT_LINES)
-          : old.log
-        return { ...old, ...news, log }
-      })
-    }
+    open()
     // Not while Hobo is away: a timer that counted on would be made up.
     const tick = setInterval(() => {
-      if (stream.readyState === EventSource.OPEN) setNow(Date.now() / 1000)
+      if (stream.readyState !== EventSource.OPEN) return
+      if (Date.now() - heard > SILENT_MS) {
+        setLive(false)
+        // Opened anew: the browser waits on a silent stream for ever.
+        stream.close()
+        open()
+        return
+      }
+      setNow(Date.now() / 1000)
     }, 1000)
     return () => {
       stream.close()
