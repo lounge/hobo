@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Protocol
+
+log = logging.getLogger(__name__)
 
 MAX_SIDE = 768  # pixels on the longer side; at 1024 the vision model took 0.4 s longer to begin
 # A camera's first frames are black and then brighten for a second or two, until it
@@ -42,8 +45,19 @@ class WebCamera:
         # camera's light is then on only while it is looking.
         camera = cv2.VideoCapture(self.index)
         try:
+            # A machine's cameras are numbered anew as they come and go: a Mac's own is
+            # 1 while a nearby iPhone offers itself, and 0 when it does not. A number
+            # that no camera has now is taken to mean the last one there is.
+            index = self.index
+            while not camera.isOpened() and index > 0:
+                camera.release()
+                index -= 1
+                camera = cv2.VideoCapture(index)
             if not camera.isOpened():
                 raise RuntimeError("the camera could not be opened")
+            if index != self.index:
+                log.warning("camera %d could not be opened: looking through camera %d",
+                            self.index, index)
             frame, light = None, []
             for _ in range(MAX_FRAMES):
                 ok, read = camera.read()
@@ -57,7 +71,7 @@ class WebCamera:
             if frame is None:
                 raise RuntimeError("the camera gave no picture")
             if light[-1] <= BLACK:
-                raise RuntimeError(f"camera {self.index} gave a black picture: it is "
+                raise RuntimeError(f"camera {index} gave a black picture: it is "
                                    "covered or asleep, or another camera is the one meant")
         finally:
             camera.release()

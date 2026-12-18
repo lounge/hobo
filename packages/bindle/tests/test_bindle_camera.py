@@ -12,8 +12,9 @@ class FakeCV:
 
     INTER_AREA, IMWRITE_JPEG_QUALITY = 3, 1
 
-    def __init__(self, frames=(), opens=True):
+    def __init__(self, frames=(), opens=True, cameras=None):
         self.frames, self.opens = list(frames), opens
+        self.cameras = cameras  # how many there are, if the number asked for matters
         self.opened, self.released, self.encoded = [], 0, []
 
     def VideoCapture(self, index):
@@ -21,7 +22,7 @@ class FakeCV:
         return self
 
     def isOpened(self):
-        return self.opens
+        return self.opens and (self.cameras is None or self.opened[-1] < self.cameras)
 
     def read(self):
         return (True, self.frames.pop(0)) if self.frames else (False, None)
@@ -81,6 +82,15 @@ def test_a_camera_that_gives_nothing_says_so_and_is_closed(monkeypatch, cv, why)
     with pytest.raises(RuntimeError, match=why):
         WebCamera().snap()
     assert cv.released == 1
+
+
+def test_a_number_no_camera_has_now_means_the_last_one_there_is(monkeypatch, caplog):
+    # The Mac's own camera is 1 while an iPhone offers itself, and 0 once it has gone.
+    cv = FakeCV([_frame(640, 480, value=90)], cameras=1)
+    monkeypatch.setitem(sys.modules, "cv2", cv)
+    assert WebCamera(2).snap() == b"\xff\xd8 jpeg"
+    assert cv.opened == [2, 1, 0] and cv.released == 3  # each one closed again
+    assert "looking through camera 0" in caplog.text
 
 
 def test_the_camera_is_what_the_config_names(tmp_path):

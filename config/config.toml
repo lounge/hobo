@@ -80,7 +80,9 @@ camera = 1              # the camera "what do you see?" looks through: its numbe
                         # path of a picture to send in its place. A Mac numbers a nearby
                         # iPhone before its own camera: 1 is the Mac's while the phone
                         # offers itself (Continuity Camera), and 0 once that is switched
-                        # off. A picture is taken only when asked for. Remove the line
+                        # off or the phone is away. A number no camera has now means
+                        # the last one there is, so 1 is the Mac's own either way.
+                        # A picture is taken only when asked for. Remove the line
                         # for no camera
 
 [vision]

@@ -139,8 +139,10 @@ Needs `camera` under `[bindle]` and a model that takes pictures as `model`
 under `[vision]`.
 
 - **On a Mac:** the camera is `1` while a nearby iPhone offers itself
-  (Continuity Camera), and `0` once that is switched off on the phone. macOS
-  asks once whether the terminal may use it.
+  (Continuity Camera), and `0` once that is switched off on the phone or the
+  phone is away. Leave it at `1`: a number no camera has at the moment means
+  the last camera there is, so the Mac's own is used either way. macOS asks
+  once whether the terminal may use it.
 - **Keep both models loaded.** LM Studio otherwise unloads one to load the
   other, and a look takes ten seconds, not three. `lms load <vision model>`
   keeps it loaded.
