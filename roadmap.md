@@ -96,6 +96,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 - [ ] Web search (facts come from Wikipedia for now, which answers a name better than a question)
 - [ ] Read an article from a link sent from outside, such as the phone
+- [ ] Avanza tool
 
 ## Devices
 
