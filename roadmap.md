@@ -19,6 +19,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Music: say what is playing
 - [x] Music: group and ungroup Sonos rooms
 - [x] Music: volume, pause and new music in all rooms at once, or in one room "only"
+- [x] Music: a long playlist is queued whole, the rest of it while the first tracks play
 - [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
 - [x] Know the time, date and weekday
 - [x] Start a fresh conversation after 3 minutes of quiet
@@ -72,7 +73,6 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 
 ## Music
 
-- [ ] more than 50 songs in queue for a playlist thats longer. can we stream in the rest of the playlist after it starts?
 - [ ] Shuffle doesnt seem to work
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
