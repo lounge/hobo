@@ -62,7 +62,7 @@ The speech models download themselves on the first run.
 | "How long is left?", "cancel the pasta timer" | Asks about a timer, or ends it. |
 | "Turn off the bedroom lights in ten minutes" | Done then, without a word. |
 | "What do you see?", "what am I holding?" | Answered from a picture taken at that moment. |
-| "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat. "Normal mode" ends it. |
+| "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat. "Normal mode", "stop being rude" or "turn off rude mode" ends it, however the last is heard. |
 
 ## Settings
 
