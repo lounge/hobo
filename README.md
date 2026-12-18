@@ -207,7 +207,7 @@ uv run python -m hobo.clips "Living Room"
 
 While Hobo runs, <http://127.0.0.1:8767> shows the bindles and what each is
 doing, what was last heard and answered and how long it took, the timers, the
-home and the log.
+home and the log, each as it changes.
 
 - Each bindle shows how full its conversation is, in tokens of the model's context
   with a mark where the oldest half is dropped, and whether rude mode is on.

@@ -9,7 +9,7 @@ Needs Node 24 (`.node-version`).
 
 ```sh
 npm install
-npm run dev      # the page with live reload, showing what a running Hobo answers at /state
+npm run dev      # the page with live reload, showing what a running Hobo sends
 npm run build    # into ../src/hobo/dashboard_dist/; commit what it writes with the change
 npm run lint
 ```
@@ -17,7 +17,8 @@ npm run lint
 `npm run dev` asks Hobo's dashboard at `http://127.0.0.1:8767`, so start Hobo first
 (`uv run hobo --dry-run`). `HOBO_DASHBOARD` names another address.
 
-- `src/lib/state.ts` holds the shape of `/state` and asks for it every second. A
+- `src/lib/state.ts` holds the shape of what Hobo shows and listens to the stream
+  it arrives by (`/events`: everything once, then each part as it changes). A
   field added to `Dashboard.state` in `dashboard.py` is added there too.
 - `src/panels/` has one file for each part of the page.
 - `src/components/ui/` are shadcn's components, added with

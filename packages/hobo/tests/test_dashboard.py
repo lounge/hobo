@@ -228,6 +228,70 @@ async def test_a_speaker_that_does_not_answer_does_not_hide_the_rest():
         await dashboard.close()
 
 
+async def _message(stream):
+    """The next message of a stream of server-sent events."""
+    while True:
+        line = await asyncio.wait_for(stream.readline(), 2)
+        assert line, "the stream ended"
+        if line.startswith(b"data: "):
+            return json.loads(line[6:])
+
+
+async def test_a_page_is_sent_everything_once_and_then_what_changes(shown, monkeypatch):
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    engine = _engine(FakeAssistant("Okay."))
+    dashboard, url = await shown(engine)
+    async with aiohttp.ClientSession() as http, http.get(url + "/events") as answer:
+        assert answer.status == 200
+        assert answer.headers["Content-Type"] == "text/event-stream"
+        assert "default-src 'none'" in answer.headers["Content-Security-Policy"]
+        first = await _message(answer.content)
+        whole = dashboard.state()
+        assert first.keys() == whole.keys() and first["bindles"] == []
+        assert first["log"] == whole["log"]
+
+        # Nothing changes, nothing is sent; then a line in the log, and only that.
+        logging.getLogger("hobo.somewhere").warning("the bridge is away")
+        second = await _message(answer.content)
+        assert second.keys() == {"log", "now"}
+        assert [line["said"] for line in second["log"]] == ["the bridge is away"]
+
+        # A bindle connects: the bindles, and not the log again.
+        async def send(message):
+            pass
+
+        engine.sessions["hall"] = Session(engine, send, "hall")
+        third = await _message(answer.content)
+        assert third.keys() == {"bindles", "now"} and third["bindles"][0]["name"] == "hall"
+
+        # Quiet for long, a line still comes: Hobo is there.
+        monkeypatch.setattr("hobo.dashboard.QUIET_S", 0.05)
+        assert (await _message(answer.content)).keys() == {"now"}
+
+
+async def test_an_open_page_does_not_keep_hobo_from_stopping(shown, monkeypatch):
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    dashboard, url = await shown(_engine(FakeAssistant("")))
+    async with aiohttp.ClientSession() as http, http.get(url + "/events") as answer:
+        await _message(answer.content)
+        assert len(dashboard._streams) == 1
+        await asyncio.wait_for(dashboard.close(), 2)
+        assert not dashboard._streams
+        assert b"data" not in await answer.content.read()  # ended
+
+
+async def test_a_page_that_leaves_is_no_longer_sent_to(shown, monkeypatch):
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    dashboard, url = await shown(_engine(FakeAssistant("")))
+    async with aiohttp.ClientSession() as http, http.get(url + "/events") as answer:
+        await _message(answer.content)
+    for _ in range(100):
+        if not dashboard._streams:
+            break
+        await asyncio.sleep(0.01)
+    assert not dashboard._streams
+
+
 async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):
     engine = _engine(FakeAssistant(""))
     dashboard, _ = await shown(engine)
@@ -299,7 +363,7 @@ def test_what_is_shown_goes_in_as_text():
 async def test_a_request_under_another_name_is_refused(shown, host):
     # A page's own name pointed at 127.0.0.1 (DNS rebinding) could read the answer.
     _, url = await shown(_engine(FakeAssistant("")))
-    for path in ("/", "/state"):
+    for path in ("/", "/state", "/events"):
         status, _, body = await _get(url + path, Host=host)
         assert status == 403 and "kitchen" not in body
 

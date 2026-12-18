@@ -1,5 +1,5 @@
-// What Hobo's `/state` answers with (`Dashboard.state` in `dashboard.py`), and the
-// asking for it.
+// What Hobo's dashboard shows (`Dashboard.state` in `dashboard.py`), and the stream
+// it arrives by.
 import { useEffect, useState } from "react"
 
 export type Doing = "idle" | "listening" | "thinking" | "speaking" | "held"
@@ -52,7 +52,14 @@ export type Turn = {
 
 export type Timer = { label: string; due: number; bindle: string }
 
-export type LogLine = { at: number; level: string; from: string; said: string }
+export type LogLine = {
+  /** Its number among the lines logged since Hobo started. */
+  n: number
+  at: number
+  level: string
+  from: string
+  said: string
+}
 
 export type Light = {
   name: string
@@ -90,40 +97,54 @@ export type State = {
   log: LogLine[]
 }
 
-const EVERY_MS = 1000
+// As many lines of the log as the page holds: as many as Hobo does.
+const KEPT_LINES = 200
 
-/** The state, asked for anew every second, and whether Hobo answered the last time.
- * What was last shown stays up while it does not. */
+/** What Hobo last sent of each part, and whether its stream (`/events`) is open.
+ * Hobo sends everything when the stream opens, then each part as it changes and the
+ * lines the log has gained. What was last shown stays up while Hobo is away; the
+ * browser opens the stream again by itself.
+ *
+ * `now` is Hobo's clock, ticking here between its messages: timers count down by it
+ * whatever this machine's own clock says. */
 export function useHobo(): { state: State | null; live: boolean } {
   const [state, setState] = useState<State | null>(null)
-  const [live, setLive] = useState(true)
+  const [live, setLive] = useState(false)
+  // How far Hobo's clock is ahead of this page's, in seconds.
+  const [ahead, setAhead] = useState(0)
+  const [now, setNow] = useState(() => Date.now() / 1000)
 
   useEffect(() => {
-    let gone = false
-    let again: ReturnType<typeof setTimeout>
-
-    async function ask() {
-      try {
-        const answer = await fetch("state", { cache: "no-store" })
-        if (!answer.ok) throw new Error(String(answer.status))
-        const next: State = await answer.json()
-        if (gone) return
-        setState(next)
-        setLive(true)
-      } catch {
-        if (gone) return
-        setLive(false)
-      }
-      // The next only once this one is back, so a slow answer is not overtaken.
-      again = setTimeout(ask, EVERY_MS)
+    const stream = new EventSource("events")
+    // The first message of a stream holds everything, the log from its start.
+    let first = true
+    stream.onopen = () => {
+      first = true
+      setLive(true)
     }
-
-    ask()
+    stream.onerror = () => setLive(false)
+    stream.onmessage = (message) => {
+      const news: Partial<State> = JSON.parse(message.data)
+      const whole = first
+      first = false
+      if (news.now != null) setAhead(news.now - Date.now() / 1000)
+      setState((old) => {
+        if (whole || !old) return news as State
+        const log = news.log?.length
+          ? [...old.log, ...news.log].slice(-KEPT_LINES)
+          : old.log
+        return { ...old, ...news, log }
+      })
+    }
+    // Not while Hobo is away: a timer that counted on would be made up.
+    const tick = setInterval(() => {
+      if (stream.readyState === EventSource.OPEN) setNow(Date.now() / 1000)
+    }, 1000)
     return () => {
-      gone = true
-      clearTimeout(again)
+      stream.close()
+      clearInterval(tick)
     }
   }, [])
 
-  return { state, live }
+  return { state: state && { ...state, now: now + ahead }, live }
 }

@@ -39,7 +39,7 @@ export function Log({ lines }: { lines: LogLine[] }) {
     const text = `${line.from} ${line.said}`.toLowerCase()
     return wanted.every((word) => text.includes(word))
   })
-  const last = shown.length ? shown[shown.length - 1].at : 0
+  const last = shown.length ? shown[shown.length - 1].n : 0
 
   const view = () =>
     area.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
@@ -102,8 +102,8 @@ export function Log({ lines }: { lines: LogLine[] }) {
       >
         {shown.length === 0 && lines.length > 0 && <Empty>No such line.</Empty>}
         <pre className="pr-3 font-mono text-xs/relaxed wrap-anywhere whitespace-pre-wrap">
-          {shown.map((line, n) => (
-            <div key={`${line.at}-${n}`} className={LOOKS[line.level]}>
+          {shown.map((line) => (
+            <div key={line.n} className={LOOKS[line.level]}>
               <span className="text-muted-foreground">{clock(line.at)} </span>
               {line.from} {line.said}
             </div>

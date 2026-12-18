@@ -3,7 +3,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 
-// Where Hobo's own dashboard answers: `npm run dev` asks it for `/state`.
+// Where Hobo's own dashboard answers: `npm run dev` asks it for what to show.
 const HOBO = process.env.HOBO_DASHBOARD ?? "http://127.0.0.1:8767"
 
 export default defineConfig({
@@ -24,6 +24,9 @@ export default defineConfig({
   server: {
     // Hobo turns away a request under any name but its machine's, so the request is
     // passed on under Hobo's own.
-    proxy: { "/state": { target: HOBO, changeOrigin: true } },
+    proxy: {
+      "/state": { target: HOBO, changeOrigin: true },
+      "/events": { target: HOBO, changeOrigin: true },
+    },
   },
 })
