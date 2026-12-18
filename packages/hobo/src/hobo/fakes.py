@@ -173,7 +173,7 @@ def fake_favorite(title: str, uri: str = "", station: bool = True):
 
 def fake_speakers(log: list) -> list[FakeSpeaker]:
     return [FakeSpeaker("Bedroom", log), FakeSpeaker("Kitchen", log, "PLAYING"),
-            FakeSpeaker("TV Room", log)]
+            FakeSpeaker("Living Room", log)]
 
 
 def fake_sonos(log: list, favorites: Sequence[str] = (), **kwargs) -> Sonos:

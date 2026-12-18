@@ -215,11 +215,11 @@ async def test_play_that_does_not_start_is_reported(sonos, monkeypatch):
     speaker = sonos.speakers[2]
     speaker.can_resume = False
     speaker.track_uri = "x-sonos-vli:RINCON_1:2,spotify:abc"
-    with pytest.raises(ToolError, match="did NOT start in TV Room.*Spotify"):
-        await sonos.sonos_control("play", room="tv room")
+    with pytest.raises(ToolError, match="did NOT start in Living Room.*Spotify"):
+        await sonos.sonos_control("play", room="living room")
     speaker.track_uri = ""
     with pytest.raises(ToolError, match="nothing is queued"):
-        await sonos.sonos_control("play", room="tv room")
+        await sonos.sonos_control("play", room="living room")
 
 
 async def test_without_a_room_uses_what_was_just_paused(sonos):
@@ -243,14 +243,14 @@ async def test_volume_level_and_change(sonos):
 
 async def test_surround_speakers_are_not_named_or_set_as_rooms_of_their_own(sonos):
     tv = sonos.speakers[2]
-    surround = type(tv)("TV Room", sonos.log)
+    surround = type(tv)("Living Room", sonos.log)
     surround.is_visible = False
     tv.group.members = [tv, surround]
-    assert await sonos.sonos_control("pause", "tv room") == "OK: music paused in TV Room"
+    assert await sonos.sonos_control("pause", "living room") == "OK: music paused in Living Room"
     tv.state = "PLAYING"
     sonos.speakers[1].state = "STOPPED"
     await sonos.sonos_volume(level=30)
-    assert sonos.log.count(("volume", "TV Room", 30)) == 1
+    assert sonos.log.count(("volume", "Living Room", 30)) == 1
 
 
 async def test_volume_is_clamped(sonos):
@@ -259,9 +259,9 @@ async def test_volume_is_clamped(sonos):
 
 
 async def test_play_saved(sonos):
-    result = await sonos.sonos_play_music("swiss jazz radio", room="tv room")
-    assert result == "OK: playing Radio Swiss Jazz in TV Room"
-    assert sonos.log == [("play_uri", "TV Room", "x-radio:Radio Swiss Jazz")]
+    result = await sonos.sonos_play_music("swiss jazz radio", room="living room")
+    assert result == "OK: playing Radio Swiss Jazz in Living Room"
+    assert sonos.log == [("play_uri", "Living Room", "x-radio:Radio Swiss Jazz")]
 
 
 def _link_sonos(gate=None):
@@ -391,9 +391,9 @@ async def test_kind_limits_where_a_name_is_looked_up():
 
 async def test_configured_spotify_link_uses_the_fast_start():
     s, log = _spotify_sonos()
-    assert await s.sonos_play_music("party", room="tv room") == (
-        "OK: playing the playlist party in TV Room")
-    assert log[0] == ("queue", "TV Room", "spotify:playlist:abc#1", 1)
+    assert await s.sonos_play_music("party", room="living room") == (
+        "OK: playing the playlist party in Living Room")
+    assert log[0] == ("queue", "Living Room", "spotify:playlist:abc#1", 1)
 
 
 async def test_new_music_is_jumped_to_and_the_earlier_queue_removed_afterwards():
@@ -595,7 +595,7 @@ async def test_music_waiting_for_a_load_does_not_start_after_a_stop(quick_loads)
 
 async def test_volume_in_all_rooms(sonos):
     assert await sonos.sonos_volume(room="all rooms", change=-10) == (
-        "OK: Bedroom volume 10, Kitchen volume 10, TV Room volume 10")
+        "OK: Bedroom volume 10, Kitchen volume 10, Living Room volume 10")
     sonos.speakers[1].state = "STOPPED"  # nothing playing, so no room can be assumed
     with pytest.raises(ToolError, match="or 'all'"):
         await sonos.sonos_volume(change=-10)
@@ -611,7 +611,7 @@ async def test_music_in_all_rooms_groups_them_first():
     s, log = _link_sonos()
     assert await s.sonos_play_music("musik", "playlist", room="all") == (
         "OK: playing musik in all rooms")
-    assert log[:2] == [("join", "Kitchen", "Bedroom"), ("join", "TV Room", "Bedroom")]
+    assert log[:2] == [("join", "Kitchen", "Bedroom"), ("join", "Living Room", "Bedroom")]
 
 
 async def test_a_room_only_leaves_the_rooms_it_played_with():
@@ -635,7 +635,7 @@ async def test_all_rooms_as_said_counts_when_the_model_names_one_room_or_none(so
     token = utterance.set("Lower the volume in all rooms.")
     try:
         assert await sonos.sonos_volume(change=-10) == (
-            "OK: Bedroom volume 10, Kitchen volume 10, TV Room volume 10")
+            "OK: Bedroom volume 10, Kitchen volume 10, Living Room volume 10")
         utterance.set("Stop the music everywhere.")
         assert "every room (music paused in Kitchen)" in await sonos.sonos_control(
             "pause", "Bedroom")
