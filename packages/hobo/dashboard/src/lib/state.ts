@@ -50,7 +50,21 @@ export type Turn = {
   total_ms: number
 }
 
-export type Timer = { label: string; due: number; bindle: string }
+export type Timer = {
+  /** What it is, without when it comes back: "pasta timer", "alarm". */
+  label: string
+  kind: "timer" | "alarm" | "reminder" | "command"
+  /** When it comes back: "every day", "on weekdays"; "" if it rings once. */
+  again: string
+  /** Seconds, if it was set by how long; 0 if it was set for a time of day. */
+  length: number
+  due: number
+  bindle: string
+  /** What it does when it is due, if anything: "turn off the kitchen lights". */
+  command: string
+  /** What it says when it is due, "This is your alarm.", unless it is a command alone. */
+  says: string
+}
 
 export type LogLine = {
   /** Its number among the lines logged since Hobo started. */

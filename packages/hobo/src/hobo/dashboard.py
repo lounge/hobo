@@ -188,7 +188,16 @@ class Dashboard:
                     "context": e.cfg.llm.context, "vision": e.cfg.vision.model},
             "bindles": [s.status() for s in e.sessions.values()],
             "turns": list(e.turns)[::-1],  # the latest first
-            "timers": [{"label": t.label(), "due": t.due, "bindle": t.bindle}
+            # Each by its kind, and set by how long (counted down) or for a time of day
+            # (`length` 0), and when it comes back: an alarm looked like any timer. And
+            # what it does then, the command it runs or the words it says: a model can
+            # fill in a command no one asked for.
+            # A named alarm by its name alone, "wake up": the icon says it is an alarm.
+            "timers": [{"label": t.name if t.kind == "alarm" and t.name else t.title(),
+                        "kind": t.kind, "again": t.again(),
+                        "length": t.length, "due": t.due, "bindle": t.bindle,
+                        "command": t.command,
+                        "says": "" if t.kind == "command" else t.announcement()}
                        for t in sorted(timers, key=lambda t: t.due)],
             "home": {"description": self.home.description, "notes": self.home.notes,
                      "tools": [t.name for t in self.home.tools], "rooms": self.rooms()},

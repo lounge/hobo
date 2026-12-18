@@ -177,11 +177,23 @@ async def test_the_latest_turn_is_first_and_old_ones_are_dropped(shown):
 async def test_it_shows_the_timers_soonest_first(shown):
     timers = Timers()
     timers.timers = [Timer(due=2000.0, bindle="hall", reminder="call mom"),
-                     Timer(due=1000.0, bindle="kitchen", name="pasta", length=600)]
+                     Timer(due=1000.0, bindle="kitchen", name="pasta", length=600),
+                     Timer(due=3000.0, bindle="bedroom", days=[0, 1, 2, 3, 4]),
+                     Timer(due=5000.0, bindle="bedroom", name="wake up", kind="alarm")]
     dashboard, _ = await shown(_engine(FakeAssistant(""), timers=timers))
+    timers.timers.append(Timer(due=4000.0, bindle="hall", command="turn off the lights"))
     assert dashboard.state()["timers"] == [
-        {"label": "pasta timer", "due": 1000.0, "bindle": "kitchen"},
-        {"label": "reminder: call mom", "due": 2000.0, "bindle": "hall"}]
+        {"label": "pasta timer", "kind": "timer", "again": "", "length": 600, "due": 1000.0,
+         "bindle": "kitchen", "command": "", "says": "Your pasta timer is done."},
+        {"label": "reminder: call mom", "kind": "reminder", "again": "", "length": 0,
+         "due": 2000.0, "bindle": "hall", "command": "", "says": "Reminder: call mom."},
+        {"label": "alarm", "kind": "alarm", "again": "on weekdays", "length": 0, "due": 3000.0,
+         "bindle": "bedroom", "command": "", "says": "This is your alarm."},
+        {"label": "'turn off the lights'", "kind": "command", "again": "", "length": 0,
+         "due": 4000.0, "bindle": "hall", "command": "turn off the lights", "says": ""},
+        # Its name alone, beside its icon: "wake up alarm" added a word the user did not.
+        {"label": "wake up", "kind": "alarm", "again": "", "length": 0, "due": 5000.0,
+         "bindle": "bedroom", "command": "", "says": "This is your wake up alarm."}]
 
 
 async def test_it_shows_each_rooms_lights_and_what_its_speaker_plays():
