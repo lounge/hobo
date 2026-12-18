@@ -212,6 +212,11 @@ home and the log.
 - It only shows: nothing can be said or changed through it.
 - It is served to Hobo's own machine and no other.
 - `dashboard_port` under `[server]` moves it, and `0` switches it off.
+- It follows the system's light or dark theme, and `d` switches between the two.
+
+The page is built with React and [shadcn/ui](https://ui.shadcn.com) from
+`packages/hobo/dashboard/`. The built page is in git, so Hobo needs no Node to
+run; to change the page, see the README there.
 
 ### A bindle on another machine
 

@@ -65,6 +65,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The model is told when a command it made up for a timer was dropped: "set the timer for three seconds" was answered "I'll turn off the bedroom lights when it goes off", and with that in the conversation every later timer was given the same command and promise
 - [x] "No" to a question Hobo asked ends it there, without the model: to "Would you like me to help with something else?" it gave the same reply for every "no", question and all, and so listened on for ever
 - [x] `camera = 1` works on a Mac whether or not an iPhone offers itself as a camera: a number no camera has at the moment means the last camera there is
+- [x] The dashboard's page is built with React, Tailwind and shadcn/ui (`packages/hobo/dashboard/`, Vite) where it was one hand-written file, with the same things on it. The built page is kept in git (`dashboard_dist/`), so Hobo still runs without Node, at the cost of a build after each change to the page and built files in every such commit. Its script, style and fonts are now files of their own, which the content policy allows from Hobo alone. The route that serves them gave out any file beside them at first (`/assets/..%2fdashboard.py`: a `%2f` is a slash again by the time the name is looked up), and now only files of `assets`
 
 ## Talking
 

@@ -23,6 +23,18 @@ uv run hobo-eval --model A --model B                     # score models on sampl
 uv run hobo-eval --rude                                  # the same with rude mode on
 ```
 
+The dashboard's page is the one part not in Python: React, Tailwind and shadcn/ui in `packages/hobo/dashboard/`, on Node 24 (`.node-version`; `fnm exec -- npm ...` where the shell's Node is older).
+
+```sh
+cd packages/hobo/dashboard
+npm install
+npm run dev      # the page with live reload, over a running Hobo's /state
+npm run build    # into packages/hobo/src/hobo/dashboard_dist/
+npm run lint
+```
+
+The built page is in git, so that Hobo runs without Node: after a change to the page, build it and commit `dashboard_dist/` with the change.
+
 `hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server (LM Studio or Ollama) at `[llm] base_url` in `config/config.toml`. The tests do not.
 
 Test files have no `__init__.py`, so their basenames must be unique across packages (hence `test_bindle_config.py`). Async tests need no marker (`asyncio_mode = "auto"`).
@@ -39,7 +51,7 @@ Three packages under `packages/`:
   - `clips.py`: replies spoken by the Sonos speaker in the bindle's room in place of the bindle (`[bindle] speak_in_room`, with `room`). `ClipServer` serves a reply over HTTP while it is being made, `SonosVoice` tells the speaker to fetch and play it as an audio clip over the music. `Session` then sends no audio, and `speak_end` only when the room has heard the reply.
   - `timers.py`: `Timers` keeps the timers, alarms and reminders of all bindles, in `config/timers.json`, and its `run` rings each when it is due. One set with a `command` ("turn off the lights in ten minutes") is not said: `Engine._do` gives the command to an assistant of its own then, and nothing can be set for later meanwhile (`doing`), or a timer could set itself again for ever. A command the model made up, with no word of what the user said in it, or one that is the timer itself (`_ITSELF`: "wake me up"), is dropped when the timer is set, and the model is told so (`NOTHING_TO_DO`), or its reply would promise what will not be done. Its tools are added by `build_engine`, not by `connect_home`: only Hobo stays up long enough to ring one.
   - `vision.py`: `Vision` is the `look` tool. It gets a picture through `Engine._see` and `Session.look`, which asks the bindle that was spoken to and waits for its `image`, and has a second model (`[vision] model`) answer a question about it. The model that talks only sees that answer, as text. Added by `build_engine`, like the timers.
-  - `dashboard.py`: `Dashboard` serves a web page (`dashboard.html`, one file, no build) at `[server] dashboard_port`, to this machine only, and at `/state` what it shows: each `Session.status()`, the last turns with their timings (`Engine.turns`, which `Session._respond_inner` adds to), the timers, the home and the end of the log. It only shows: nothing can be said or changed through it, and it refuses a request under any name but this machine's (`_local`).
+  - `dashboard.py`: `Dashboard` serves a web page (built from `packages/hobo/dashboard/`, see below) at `[server] dashboard_port`, to this machine only, and at `/state` what it shows: each `Session.status()`, the last turns with their timings (`Engine.turns`, which `Session._respond_inner` adds to), the timers, the home and the end of the log. It only shows: nothing can be said or changed through it, and it refuses a request under any name but this machine's (`_local`). The page's files are served from `dashboard_dist/` under a content policy that lets it fetch from nowhere but Hobo (`POLICY`), and `_asset` gives out files of `assets` alone: a name can arrive with `%2f` in it.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply and starts each tool the moment its arguments are complete. Works with any OpenAI-compatible server.
   - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carries on without any that fail, and returns a `Home`: the tools plus a description of rooms and devices that goes into the system prompt. `fake_home` builds the pretend home.
   - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`).
@@ -55,6 +67,7 @@ Three packages under `packages/`:
 - **Context.** `Assistant._forget_old` drops the oldest half of a conversation when it is long (`max_messages`) or, by the model server's count of tokens in the last turn (`_used`), takes more than `FULL` of the model's context (`[llm] context`, which `_warm_up` in `server.py` asks LM Studio for). `ask` starts afresh and tries once more if the server refuses a prompt as too long all the same.
 - **Prompt order.** `Assistant.system` puts what rarely changes first so the model server's prompt cache survives. The time is a tool and not a prompt line for the same reason; a bare greeting gets the part of the day added to the user's message (`with_the_hour`).
 - **Rude mode.** It words the reply and nothing else. `Assistant._answer` handles the command as ever but keeps the reply unheard; the moment one begins it says a groan picked from `GROANS`, and `_reword` then asks the model, in a request of its own (`RUDE`, `RUDE_EXAMPLES`, a name from `NAMES`), to word the reply rudely. That is what is said and what `Turn.reply` holds; the conversation keeps the reply as it was first given (`Turn.kept`), so tools are chosen as in normal mode. Insults in the system prompt cost commands: the roadmap has the numbers. `spoken` in `tts.py` takes a written `*sigh*` and stray asterisks out of what the voice is given. The model switches it on (`set_mode`), but the way out is not left to it: while it is on, `Assistant.ask` itself takes "normal mode", "stop being rude" or any mode asked to end (`LEAVES_RUDE`) and answers without the model. "Rude mode" is heard as "Brood Mode", and nothing in the conversation tells the model which mode it is in, so it said it was in normal mode already.
+- **The dashboard's page.** `src/lib/state.ts` holds the shape of `/state` and asks for it every second (`useHobo`); a field added to `Dashboard.state` is added there too. `src/panels/` has one file for each part of the page, and `src/components/ui/` are shadcn's components, added with `npx shadcn@latest add <name>` and not edited by hand. What is shown was said in a room or written by a model, so it goes in as text and never as HTML, which `test_dashboard.py` checks in the page's source. Fonts and icons come from npm packages and are built in: the content policy stops anything fetched from elsewhere.
 - **Tests use stand-ins, not mocks of libraries.** `hobo/fakes.py` is the pretend home, also used by `--dry-run` and `hobo-eval`; it records actions in a log that tests and eval cases assert on. `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo. `test_bindle_with_hobo.py` runs the real bindle against the real `server.handle` and `Session` over an in-memory connection.
 
 ## Configuration and files
