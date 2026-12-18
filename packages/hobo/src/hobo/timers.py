@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 TIMERS_FILE = "timers.json"
 MAX_TIMERS = 20
 LONGEST = 7 * 24 * 3600  # seconds ahead; anything further is a slip of the model's
+# The longest the ringing waits before it looks at the clock again. The wait is counted
+# on a clock that stands still while a Mac sleeps: waited out in one, a timer that ran
+# out meanwhile rang only as long after waking as the machine had slept.
+LOOK_EVERY_S = 1.0
 
 # Set while the command of a timer that ran out is carried out (`Engine._do`). Nothing
 # can be set for later then: "start a timer for three seconds", kept as the command of
@@ -231,7 +235,8 @@ class Timers:
                 now = self.now().timestamp()
                 ahead = [t.due - now for t in self.timers if t.due > now]
                 with suppress(TimeoutError):
-                    await asyncio.wait_for(self._changed.wait(), min(ahead) if ahead else None)
+                    await asyncio.wait_for(self._changed.wait(),
+                                           min(*ahead, LOOK_EVERY_S) if ahead else None)
         finally:
             for task in ringing.values():
                 task.cancel()
@@ -269,7 +274,10 @@ class Timers:
         if at:
             due = clock_time(at, now, utterance.get())
         elif 0 < length <= LONGEST:
-            due = now + timedelta(seconds=length)
+            # From this moment, not from the time on the clock: ten minutes after 02:55 on
+            # the night the clocks go back are not at 03:05 by the clock, which comes an
+            # hour later.
+            due = datetime.fromtimestamp(now.timestamp() + length)
         else:
             raise ToolError("Ask the user how long, or for what time." if length <= 0
                             else "A timer can be at most a week long.")

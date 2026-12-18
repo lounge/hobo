@@ -159,6 +159,8 @@ it again.
   something.
 - Timers survive a restart. One that ran out meanwhile is said as soon as a
   bindle connects.
+- "In two hours" is two hours, also on the night the clocks change. A timer
+  that ran out while the machine slept rings within a second of its waking.
 - `chime` under `[timers]`: `false` for no chime, or the path of your own
   16-bit WAV file (at most five seconds are played).
 

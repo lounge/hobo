@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 
@@ -223,6 +224,42 @@ async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
     await timers.set_timer(seconds=0.02, name="tea")
     await _until(lambda: rang)
     assert rang == ["tea timer"] and "could not ring the egg timer" in caplog.text
+    running.cancel()
+
+
+@pytest.fixture
+def stockholm(monkeypatch):
+    """Local time is Stockholm's, whose clocks go back an hour at 03:00 on 25 October."""
+    monkeypatch.setenv("TZ", "Europe/Stockholm")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+async def test_a_timer_by_length_is_that_long_when_the_clocks_go_back(stockholm):
+    before = datetime(2026, 10, 25, 1, 30)
+    timers, _ = _timers(now=before)
+    await timers.set_timer(hours=2)
+    assert timers.timers[0].due - before.timestamp() == 7200  # not 03:30 by the clock
+
+
+async def test_a_timer_rings_on_time_after_the_machine_has_slept(monkeypatch):
+    monkeypatch.setattr("hobo.timers.LOOK_EVERY_S", 0.02)
+    timers, clock = _timers()
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(hours=1, name="pasta")
+    await asyncio.sleep(0.05)
+    # An hour passes asleep. The clock waits are counted on stands still meanwhile.
+    clock.now = NOON + timedelta(hours=1)
+    await _until(lambda: rang, seconds=0.5)
     running.cancel()
 
 
