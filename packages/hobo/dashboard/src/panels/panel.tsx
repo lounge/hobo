@@ -4,29 +4,28 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
 
-/** One titled part of the page. */
+/** One titled part of the page. The title is small and quiet: what is in the panel
+ * is what is looked at. */
 export function Panel({
   title,
-  note,
   action,
   children,
 }: {
   title: string
-  note?: string
-  /** Something to work the panel with, at its top right. */
+  /** Something to work the panel with, or a word about it, at its top right. */
   action?: ReactNode
   children: ReactNode
 }) {
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0 shadow-none [--card-spacing:--spacing(5)]">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        {note && <CardDescription>{note}</CardDescription>}
+        <CardTitle className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
+          {title}
+        </CardTitle>
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent>{children}</CardContent>
@@ -35,5 +34,5 @@ export function Panel({
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-muted-foreground italic">{children}</p>
+  return <p className="text-muted-foreground">{children}</p>
 }

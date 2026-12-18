@@ -1,46 +1,22 @@
 import { ChevronRight } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { clock, median, ms } from "@/lib/format"
+import { clock, ms } from "@/lib/format"
 import type { Call, Turn } from "@/lib/state"
+import { cn } from "@/lib/utils"
 
 import { Empty, Panel } from "./panel"
-
-const KEY = [
-  ["bg-series-1", "hearing it"],
-  ["bg-series-2", "until the first word is spoken"],
-  ["bg-muted-foreground/40", "the rest of the reply"],
-]
-
-/** How long the turn took, as long as it is beside the longest shown. */
-function Bar({ turn, longest }: { turn: Turn; longest: number }) {
-  const first = turn.first_audio_ms ?? turn.total_ms
-  const part = (n: number) => ({
-    width: (100 * Math.max(0, n)) / longest + "%",
-  })
-  return (
-    <div className="mt-2 flex h-1.5 max-w-md overflow-hidden rounded-full bg-muted">
-      <i className="bg-series-1" style={part(turn.stt_ms)} />
-      <i className="bg-series-2" style={part(first - turn.stt_ms)} />
-      <i
-        className="bg-muted-foreground/40"
-        style={part(turn.total_ms - first)}
-      />
-    </div>
-  )
-}
 
 /** One tool call: what it was asked, what it answered and how long it took. */
 function Detail({ call }: { call: Call }) {
   const asked = Object.entries(call.arguments)
   return (
-    <div className="rounded-lg border bg-muted/40 p-2.5">
+    <div className="rounded-lg bg-muted/50 p-3">
       <div className="flex items-baseline gap-2">
         <span className="font-mono text-xs font-medium">{call.name}</span>
         {!call.ok && <span className="text-xs text-destructive">failed</span>}
@@ -67,43 +43,86 @@ function Detail({ call }: { call: Call }) {
   )
 }
 
+/** Where the turn's time went, in the chart's colours: hearing it, from there to the
+ * first word, and the rest of the reply. As long as the turn took beside the longest
+ * shown, so a slow one is seen down the list. */
+function Bar({ turn, longest }: { turn: Turn; longest: number }) {
+  const first = turn.first_audio_ms ?? turn.total_ms
+  const part = (n: number) => ({
+    width: (100 * Math.max(0, n)) / longest + "%",
+  })
+  return (
+    <div className="mt-2.5 flex h-1 max-w-md gap-0.5 overflow-hidden rounded-full">
+      <i className="rounded-full bg-chart-2" style={part(turn.stt_ms)} />
+      <i
+        className="rounded-full bg-chart-1"
+        style={part(first - turn.stt_ms)}
+      />
+      <i
+        className="rounded-full bg-muted-foreground/30"
+        style={part(turn.total_ms - first)}
+      />
+    </div>
+  )
+}
+
+/** The bar's parts in figures. */
+function Timing({ turn }: { turn: Turn }) {
+  const steps = [
+    ["heard", turn.stt_ms],
+    ["first tool", turn.tool_ms],
+    ["first word", turn.first_audio_ms],
+    ["all", turn.total_ms],
+  ] as const
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+      {steps.map(([what, n]) => (
+        <span key={what}>
+          {what} <span className="text-foreground tabular-nums">{ms(n)}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function One({ turn, longest }: { turn: Turn; longest: number }) {
-  const more = turn.tools.length > 0 || !!turn.kept
+  const failed = turn.tools.some((call) => !call.ok)
   return (
     <Collapsible asChild>
-      <li className="py-3 wrap-anywhere first:pt-0 last:pb-0">
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-          <span>{clock(turn.at)}</span>
-          <span>{turn.bindle}</span>
-          <span>heard {ms(turn.stt_ms)}</span>
-          <span>first tool {ms(turn.tool_ms)}</span>
-          <span>first word {ms(turn.first_audio_ms)}</span>
-          <span>all {ms(turn.total_ms)}</span>
-        </div>
-        <p className="mt-1 font-medium">{turn.heard}</p>
-        {more && (
+      <li className="py-4 wrap-anywhere first:pt-0 last:pb-0">
+        <div className="flex items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{turn.heard}</p>
+            <p className="mt-0.5 text-muted-foreground">
+              {turn.reply || "(nothing said)"}
+            </p>
+          </div>
           <CollapsibleTrigger
-            className="group my-1.5 flex cursor-pointer flex-wrap items-center gap-1 text-left"
-            aria-label="What the tools were asked and answered"
+            className="group flex shrink-0 cursor-pointer items-center gap-1 rounded-md py-0.5 pl-2 text-muted-foreground hover:text-foreground"
+            aria-label="Where its time went and what its tools did"
           >
-            <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:text-foreground group-data-[state=open]:rotate-90" />
-            {turn.tools.map((call, n) => (
-              <Badge
-                key={n}
-                variant={call.ok ? "secondary" : "destructive"}
-                className="font-mono"
-              >
-                {call.name}
-              </Badge>
-            ))}
-            {turn.tools.length === 0 && (
-              <span className="text-xs text-muted-foreground">
-                as it was first worded
-              </span>
-            )}
+            <span className="font-medium text-foreground tabular-nums">
+              {ms(turn.first_audio_ms ?? turn.total_ms)}
+            </span>
+            <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
           </CollapsibleTrigger>
-        )}
-        <CollapsibleContent className="mb-2 grid max-w-2xl gap-1.5">
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span className="tabular-nums">{clock(turn.at)}</span>
+          <span>{turn.bindle}</span>
+          {turn.tools.map((call, n) => (
+            <span
+              key={n}
+              className={cn("font-mono", !call.ok && "text-destructive")}
+            >
+              {call.name}
+            </span>
+          ))}
+          {failed && <span className="text-destructive">failed</span>}
+        </div>
+        <Bar turn={turn} longest={longest} />
+        <CollapsibleContent className="mt-3 grid max-w-2xl gap-2">
+          <Timing turn={turn} />
           {turn.tools.map((call, n) => (
             <Detail key={n} call={call} />
           ))}
@@ -113,10 +132,6 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
             </p>
           )}
         </CollapsibleContent>
-        <p className="text-muted-foreground">
-          {turn.reply || "(nothing said)"}
-        </p>
-        <Bar turn={turn} longest={longest} />
       </li>
     </Collapsible>
   )
@@ -124,28 +139,21 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
 
 export function Turns({ turns }: { turns: Turn[] }) {
   const longest = Math.max(1, ...turns.map((t) => t.total_ms))
-  const typical = median(turns.map((t) => t.first_audio_ms))
   return (
     <Panel
-      title="Last heard and answered"
-      note={
-        typical == null
-          ? undefined
-          : `First word after ${ms(typical)}, typically, in the last ${turns.length}.`
+      title="Heard and answered"
+      action={
+        turns.length > 0 && (
+          <span className="text-xs text-muted-foreground">
+            time to the first word
+          </span>
+        )
       }
     >
-      <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {KEY.map(([colour, what]) => (
-          <span key={what} className="flex items-center gap-1.5">
-            <i className={"size-2 rounded-xs " + colour} />
-            {what}
-          </span>
-        ))}
-      </div>
       {turns.length ? (
         // No taller than a screen's worth: the log below stays within reach.
-        <ScrollArea className="*:data-[slot=scroll-area-viewport]:max-h-[36rem]">
-          <ul className="divide-y pr-3">
+        <ScrollArea className="*:data-[slot=scroll-area-viewport]:max-h-[34rem]">
+          <ul className="divide-y pr-4">
             {turns.map((t) => (
               <One key={t.at} turn={t} longest={longest} />
             ))}

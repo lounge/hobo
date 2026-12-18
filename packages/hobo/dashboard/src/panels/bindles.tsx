@@ -7,9 +7,9 @@ import { Empty, Panel } from "./panel"
 
 const LOOKS: Record<Doing, string> = {
   idle: "text-muted-foreground",
-  listening: "border-good/50 bg-good/10 text-good",
-  thinking: "border-busy/50 bg-busy/10 text-busy",
-  speaking: "border-busy/50 bg-busy/10 text-busy",
+  listening: "border-highlight/50 bg-highlight/10 text-highlight",
+  thinking: "border-highlight/50 bg-highlight/10 text-highlight",
+  speaking: "border-highlight/50 bg-highlight/10 text-highlight",
   held: "border-warn/50 bg-warn/10 text-warn",
 }
 
@@ -26,32 +26,32 @@ function Fill({ talk }: { talk: Talk }) {
   const limit = byTokens ? talk.full : 1
   const near = used / of > limit * 0.85
   return (
-    <div className="mt-2 grid gap-1">
+    <div className="mt-3 grid gap-1.5">
       <div
         role="meter"
         aria-label="How full the conversation is"
         aria-valuemin={0}
         aria-valuemax={of}
         aria-valuenow={used}
-        className="relative h-1.5 max-w-64 rounded-full bg-muted"
+        className="relative h-1 rounded-full bg-muted"
       >
         <i
           className={cn(
             "block h-full rounded-full",
-            near ? "bg-warn" : "bg-muted-foreground/60"
+            near ? "bg-warn" : "bg-foreground/50"
           )}
           style={{ width: Math.min(100, (100 * used) / of) + "%" }}
         />
         {limit < 1 && (
           <i
-            className="absolute -top-0.5 h-2.5 w-px bg-foreground/50"
+            className="absolute -top-0.5 h-2 w-px bg-foreground/40"
             style={{ left: limit * 100 + "%" }}
           />
         )}
       </div>
       <div className="text-xs text-muted-foreground tabular-nums">
         {byTokens
-          ? `${thousands(used)} of ${thousands(of)} tokens · ${talk.messages} messages`
+          ? `${thousands(used)} of ${thousands(of)} tokens`
           : `${used} of ${of} messages`}
         {near && " · the oldest half goes soon"}
       </div>
@@ -66,8 +66,8 @@ function One({ bindle }: { bindle: Bindle }) {
     bindle.camera && "camera",
   ].filter(Boolean)
   return (
-    <li className="py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-2">
+    <li className="py-4 first:pt-0 last:pb-0">
+      <div className="flex items-center gap-2">
         <span className="font-medium">{bindle.name}</span>
         <Badge variant="outline" className={cn(LOOKS[bindle.doing])}>
           {bindle.doing}
@@ -77,15 +77,13 @@ function One({ bindle }: { bindle: Bindle }) {
             rude
           </Badge>
         )}
-        {more.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {more.join(" · ")}
-          </span>
-        )}
         <Conversation bindle={bindle} />
       </div>
+      {more.length > 0 && (
+        <div className="text-xs text-muted-foreground">{more.join(" · ")}</div>
+      )}
       {bindle.saying && (
-        <p className="mt-1.5 wrap-anywhere text-muted-foreground">
+        <p className="mt-2 wrap-anywhere text-muted-foreground">
           “{bindle.saying.trim()}”
         </p>
       )}

@@ -1,13 +1,14 @@
 import { useMemo } from "react"
 import {
-  Bar,
-  BarChart,
+  Area,
+  AreaChart,
   CartesianGrid,
   ReferenceLine,
   XAxis,
   YAxis,
 } from "recharts"
 
+import { Card, CardContent } from "@/components/ui/card"
 import {
   ChartContainer,
   ChartLegend,
@@ -17,41 +18,63 @@ import {
 } from "@/components/ui/chart"
 import { clock, median, ms } from "@/lib/format"
 import type { Turn } from "@/lib/state"
+import { cn } from "@/lib/utils"
 
-import { Panel } from "./panel"
-
-const PARTS = {
-  hearing: { label: "hearing it", color: "var(--series-1)" },
-  thinking: { label: "until the first word", color: "var(--series-2)" },
+// The time to the first word and its two parts, each a line of its own from the
+// same floor: the two below add up to the one above. The whole is in the colour of
+// the text, which the page's figures are in too.
+const CHART = {
+  first: { label: "first word, in all", color: "var(--foreground)" },
+  thinking: {
+    label: "from hearing it to the first word",
+    color: "var(--chart-1)",
+  },
+  hearing: { label: "hearing it", color: "var(--chart-2)" },
 } satisfies ChartConfig
 
-type Point = { at: number; heard: string; hearing: number; thinking: number }
+const LINES = ["first", "thinking", "hearing"] as const
+const SAID: Record<(typeof LINES)[number], string> = {
+  first: "first word",
+  thinking: "from there",
+  hearing: "hearing it",
+}
 
-/** What a bar stands for, shown beside it while the pointer is on it. */
+type Point = {
+  at: number
+  heard: string
+  hearing: number
+  thinking: number
+  first: number
+}
+
+/** The turn under the pointer: what was said, and where its time went. */
 function About({ payload }: { payload?: { payload: Point }[] }) {
   const point = payload?.[0]?.payload
   if (!point) return null
   return (
-    <div className="grid max-w-64 gap-1 rounded-lg border bg-background px-2.5 py-1.5 text-xs shadow-xl">
+    <div className="grid max-w-64 gap-1.5 rounded-lg border bg-popover px-3 py-2 text-xs shadow-xl">
       <div className="font-medium wrap-anywhere">{point.heard}</div>
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 text-muted-foreground">
-        {(["hearing", "thinking"] as const).map((part) => (
-          <div key={part} className="contents">
+        {LINES.map((line) => (
+          <div
+            key={line}
+            className={cn("contents", line === "first" && "text-foreground")}
+          >
             <i
               className="size-2 rounded-xs"
-              style={{ background: PARTS[part].color }}
+              style={{ background: CHART[line].color }}
             />
-            <span>{PARTS[part].label}</span>
-            <span className="text-foreground tabular-nums">
-              {ms(point[part])}
+            <span>{SAID[line]}</span>
+            <span
+              className={cn(
+                "text-right tabular-nums",
+                line === "first" && "font-medium"
+              )}
+            >
+              {ms(point[line])}
             </span>
           </div>
         ))}
-        <i />
-        <span>first word</span>
-        <span className="font-medium text-foreground tabular-nums">
-          {ms(point.hearing + point.thinking)}
-        </span>
       </div>
       <div className="text-muted-foreground tabular-nums">
         {clock(point.at)}
@@ -60,87 +83,129 @@ function About({ payload }: { payload?: { payload: Point }[] }) {
   )
 }
 
-/** How long each of the last turns took to its first spoken word, oldest first,
- * with the typical one drawn across. */
+function Figure({ label, children }: { label: string; children: string }) {
+  return (
+    <div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-2xl font-semibold tracking-tight tabular-nums">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** How long the last turns took from the end of what was said to the first spoken
+ * word, oldest first, with its two parts under it: hearing the command, and the time
+ * from there. The typical turn is drawn across. A turn that said nothing counts whole. */
 export function Speed({ turns }: { turns: Turn[] }) {
   // The page is drawn anew every second; the chart only when a turn has been added.
   const latest = turns[0]?.at
   const points = useMemo<Point[]>(
     () =>
       turns
-        .map((t) => ({
-          at: t.at,
-          heard: t.heard,
-          hearing: t.stt_ms,
-          thinking: Math.max(0, (t.first_audio_ms ?? t.total_ms) - t.stt_ms),
-        }))
+        .map((t) => {
+          const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)
+          return {
+            at: t.at,
+            heard: t.heard,
+            hearing: t.stt_ms,
+            thinking: first - t.stt_ms,
+            first,
+          }
+        })
         .reverse(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [latest, turns.length]
   )
-  const typical = median(points.map((p) => p.hearing + p.thinking))
+  const typical = median(points.map((p) => p.first))
   if (points.length < 2 || typical == null) return null
   return (
-    <Panel
-      title="Time to the first word"
-      note={`From the end of what was said, in the last ${points.length} turns. A turn that said nothing counts whole.`}
-    >
-      <ChartContainer config={PARTS} className="aspect-auto h-44 w-full">
-        <BarChart
-          data={points}
-          barCategoryGap={3}
-          margin={{ right: 76 }}
-          accessibilityLayer
-        >
-          <CartesianGrid vertical={false} />
-          <XAxis
-            dataKey="at"
-            tickFormatter={(at: number) => clock(at).slice(0, 5)}
-            tickLine={false}
-            axisLine={false}
-            minTickGap={40}
-          />
-          <YAxis
-            tickFormatter={(n: number) => (n / 1000).toFixed(1) + " s"}
-            tickLine={false}
-            axisLine={false}
-            width={44}
-          />
-          <ChartTooltip cursor={{ opacity: 0.4 }} content={<About />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar
-            dataKey="hearing"
-            stackId="turn"
-            fill="var(--color-hearing)"
-            stroke="var(--card)"
-            strokeWidth={1}
-            maxBarSize={24}
-            isAnimationActive={false}
-          />
-          <Bar
-            dataKey="thinking"
-            stackId="turn"
-            fill="var(--color-thinking)"
-            stroke="var(--card)"
-            strokeWidth={1}
-            radius={[4, 4, 0, 0]}
-            maxBarSize={24}
-            isAnimationActive={false}
-          />
-          <ReferenceLine
-            y={typical}
-            stroke="var(--muted-foreground)"
-            strokeWidth={1.5}
-            strokeDasharray="6 4"
-            label={{
-              value: `typical ${ms(typical)}`,
-              position: "right",
-              fill: "var(--muted-foreground)",
-              fontSize: 11,
-            }}
-          />
-        </BarChart>
-      </ChartContainer>
-    </Panel>
+    <Card className="min-w-0 shadow-none [--card-spacing:--spacing(5)]">
+      <CardContent className="grid gap-4">
+        <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
+          <div>
+            <div className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
+              Time to the first word, typically
+            </div>
+            <div className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
+              {ms(typical)}
+            </div>
+          </div>
+          <Figure label="latest">{ms(points[points.length - 1].first)}</Figure>
+          <Figure label="slowest">
+            {ms(Math.max(...points.map((p) => p.first)))}
+          </Figure>
+          <div className="ml-auto self-start text-xs text-muted-foreground">
+            the last {points.length} turns
+          </div>
+        </div>
+        <ChartContainer config={CHART} className="aspect-auto h-56 w-full">
+          <AreaChart data={points} margin={{ left: 0, right: 8, top: 4 }}>
+            <defs>
+              {LINES.map((line) => (
+                <linearGradient
+                  key={line}
+                  id={line}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  {/* The whole is all but a line: its parts fill what is under it. */}
+                  <stop
+                    offset="5%"
+                    stopColor={`var(--color-${line})`}
+                    stopOpacity={line === "first" ? 0.08 : 0.45}
+                  />
+                  <stop
+                    offset="95%"
+                    stopColor={`var(--color-${line})`}
+                    stopOpacity={line === "first" ? 0 : 0.05}
+                  />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid vertical={false} strokeOpacity={0.5} />
+            <XAxis
+              dataKey="at"
+              tickFormatter={(at: number) => clock(at).slice(0, 5)}
+              tickLine={false}
+              axisLine={false}
+              minTickGap={60}
+            />
+            <YAxis
+              tickFormatter={(n: number) => (n / 1000).toFixed(1) + " s"}
+              tickLine={false}
+              axisLine={false}
+              tickCount={4}
+              width={40}
+            />
+            <ChartTooltip
+              cursor={{ stroke: "var(--muted-foreground)", strokeOpacity: 0.5 }}
+              content={<About />}
+            />
+            <ReferenceLine
+              y={typical}
+              stroke="var(--muted-foreground)"
+              strokeWidth={1}
+              strokeDasharray="4 4"
+            />
+            {LINES.map((line) => (
+              <Area
+                key={line}
+                dataKey={line}
+                type="monotone"
+                stroke={`var(--color-${line})`}
+                strokeWidth={line === "first" ? 2 : 1.5}
+                fill={`url(#${line})`}
+                activeDot={{ r: 3.5, stroke: "var(--card)", strokeWidth: 2 }}
+                isAnimationActive={false}
+              />
+            ))}
+            <ChartLegend content={<ChartLegendContent />} />
+          </AreaChart>
+        </ChartContainer>
+      </CardContent>
+    </Card>
   )
 }

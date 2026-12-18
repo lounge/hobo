@@ -1,10 +1,4 @@
-import {
-  ChevronRight,
-  Lightbulb,
-  LightbulbOff,
-  TriangleAlert,
-  Volume2,
-} from "lucide-react"
+import { ChevronRight, Lightbulb, TriangleAlert, Volume2 } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -16,18 +10,19 @@ import {
 import type { Light, Music, Room, State } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
-import { Panel } from "./panel"
+import { Empty, Panel } from "./panel"
+
+const CHEVRON =
+  "size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90"
 
 function OneLight({ light }: { light: Light }) {
-  const Icon = light.on ? Lightbulb : LightbulbOff
   return (
     <li
       className={cn(
-        "flex items-center gap-1.5",
+        "flex items-baseline gap-2",
         !light.on && "text-muted-foreground"
       )}
     >
-      <Icon className={cn("size-3.5 shrink-0", light.on && "text-warn")} />
       <span className="truncate">{light.name}</span>
       <span className="ml-auto text-xs tabular-nums">
         {light.on == null
@@ -45,107 +40,109 @@ function OneLight({ light }: { light: Light }) {
 function Speaker({ music }: { music: Music }) {
   const playing = music.state === "playing"
   return (
-    <div
+    <li
       className={cn(
-        "flex items-start gap-1.5",
+        "flex items-baseline gap-2",
         !playing && "text-muted-foreground"
       )}
     >
-      <Volume2
-        className={cn("mt-0.5 size-3.5 shrink-0", playing && "text-busy")}
-      />
       <span className="min-w-0 wrap-anywhere">
-        {playing && music.title ? music.title : music.state}
-        {music.with.length > 0 && (
-          <span className="text-muted-foreground">
-            {" "}
-            · with {music.with.join(", ")}
-          </span>
-        )}
+        {playing && music.title ? music.title : "Speaker " + music.state}
+        {music.with.length > 0 && " · with " + music.with.join(", ")}
       </span>
       {music.volume != null && (
         <span className="ml-auto shrink-0 text-xs tabular-nums">
           vol {music.volume}
         </span>
       )}
-    </div>
-  )
-}
-
-function OneRoom({ room }: { room: Room }) {
-  const on = room.lights.filter((l) => l.on).length
-  return (
-    <li className="py-2.5 first:pt-0 last:pb-0">
-      <div className="mb-1 flex items-baseline gap-2">
-        <span className="font-medium">{room.name}</span>
-        {room.lights.length > 0 && (
-          <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-            {on} of {room.lights.length} on
-          </span>
-        )}
-      </div>
-      <ul className="grid gap-0.5">
-        {room.lights.map((light) => (
-          <OneLight key={light.name} light={light} />
-        ))}
-      </ul>
-      {room.music && (
-        <div className={cn(room.lights.length > 0 && "mt-1")}>
-          <Speaker music={room.music} />
-        </div>
-      )}
     </li>
   )
 }
 
-const TRIGGER =
-  "group flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-const CHEVRON =
-  "size-3.5 transition-transform group-data-[state=open]:rotate-90"
+/** A room as one line: how many of its lights are on and whether music plays. It
+ * opens to each light and the speaker. */
+function OneRoom({ room }: { room: Room }) {
+  const on = room.lights.filter((l) => l.on).length
+  const playing = room.music?.state === "playing"
+  return (
+    <Collapsible asChild>
+      <li className="py-2.5 first:pt-0 last:pb-0">
+        <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 text-left">
+          <ChevronRight className={CHEVRON} />
+          <span className="font-medium">{room.name}</span>
+          <span className="ml-auto flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+            {playing && <Volume2 className="size-3.5 text-highlight" />}
+            {room.lights.length > 0 && (
+              <span className="flex items-center gap-1">
+                <Lightbulb
+                  className={cn("size-3.5", on > 0 && "text-highlight")}
+                />
+                {on}/{room.lights.length}
+              </span>
+            )}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <ul className="mt-2 grid gap-1 pl-5.5">
+            {room.lights.map((light) => (
+              <OneLight key={light.name} light={light} />
+            ))}
+            {room.music && <Speaker music={room.music} />}
+          </ul>
+        </CollapsibleContent>
+      </li>
+    </Collapsible>
+  )
+}
 
 export function Home({ home }: { home: State["home"] }) {
   return (
     <Panel title="Home">
-      <div className="grid gap-3">
+      <div className="grid gap-4">
         {home.notes.map((note) => (
           <Alert key={note} className="border-warn/40 text-warn">
             <TriangleAlert />
             <AlertDescription className="text-warn">{note}</AlertDescription>
           </Alert>
         ))}
-        {home.rooms.length > 0 && (
+        {home.rooms.length > 0 ? (
           <ul className="divide-y">
             {home.rooms.map((room) => (
               <OneRoom key={room.name} room={room} />
             ))}
           </ul>
+        ) : (
+          <Empty>No lights or speakers.</Empty>
         )}
-        {/* Open where there are no rooms to show: it is then all there is. */}
-        <Collapsible defaultOpen={home.rooms.length === 0}>
-          <CollapsibleTrigger className={TRIGGER}>
-            <ChevronRight className={CHEVRON} />
-            As the model is told
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-2">
-            <pre className="font-mono text-xs/relaxed wrap-anywhere whitespace-pre-wrap">
-              {home.description}
-            </pre>
-          </CollapsibleContent>
-        </Collapsible>
-        <Collapsible>
-          <CollapsibleTrigger className={TRIGGER}>
-            <ChevronRight className={CHEVRON} />
-            {home.tools.length} tools
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-2 flex flex-wrap gap-1">
-            {home.tools.map((name) => (
-              <Badge key={name} variant="secondary" className="font-mono">
+      </div>
+    </Panel>
+  )
+}
+
+/** What the model can do: the tools it is given, by name. */
+export function Tools({ tools }: { tools: string[] }) {
+  return (
+    <Panel
+      title="Tools"
+      action={
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {tools.length}
+        </span>
+      }
+    >
+      {tools.length ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {tools.map((name) => (
+            <li key={name}>
+              <Badge variant="secondary" className="font-mono font-normal">
                 {name}
               </Badge>
-            ))}
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty>None.</Empty>
+      )}
     </Panel>
   )
 }

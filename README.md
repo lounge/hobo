@@ -209,20 +209,29 @@ While Hobo runs, <http://127.0.0.1:8767> shows the bindles and what each is
 doing, what was last heard and answered and how long it took, the timers, the
 home and the log, each as it changes.
 
+- The bar at the top says which model answers, how large its context is, which
+  model it sees with and how long Hobo has been up, and whether the page is
+  still hearing from Hobo.
+- A chart across the top shows how long each of the last turns took to its first
+  spoken word, with its two parts as lines under it (hearing the command, and
+  the time from there), and the typical, the latest and the slowest in figures.
+  The pointer on it shows the turn.
 - Each bindle shows how full its conversation is, in tokens of the model's context
   with a mark where the oldest half is dropped, and whether rude mode is on.
-- The home is shown room by room: each light on or off with its brightness, and
-  what the room's speaker is playing and how loud. The lights follow at once; the
-  speakers are asked every five seconds while the page is open.
 - The button beside a bindle opens its conversation as the model is given it: the
   prompt, what was heard, what each tool answered and what Hobo said. Why it
   answered as it did is usually in there.
-- A chart shows how long each of the last turns took to its first spoken word,
-  split into hearing the command and the time from there, with the typical turn
-  drawn across.
-- A click on a turn's tools opens them: what each was asked, what it answered and
-  how long it took, and the reply as it was first worded where rude mode said it
-  otherwise.
+- The home is shown room by room: how many lights are on and whether music
+  plays, and opened, each light with its brightness and what the speaker is
+  playing and how loud. The lights follow at once; the speakers are asked every
+  five seconds while the page is open.
+- The tools the model is given are listed by name.
+- Each turn has what was heard, the reply, its time to the first word, and a bar
+  of where the time went, in the chart's colours: hearing it, from there to the
+  first word, and the rest of the reply. A slow turn has a long bar.
+- A click on a turn's time opens it: the same times in figures, what each tool
+  was asked, what it answered and how long it took, and the reply as it was
+  first worded where rude mode said it otherwise.
 - The log can be narrowed to warnings or errors, and to the lines with the words
   typed in its box ("kitchen stt").
 - The last 50 turns are kept in `config/turns.jsonl`, so they are there again

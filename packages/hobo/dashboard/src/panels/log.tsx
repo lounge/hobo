@@ -62,13 +62,13 @@ export function Log({ lines }: { lines: LogLine[] }) {
   return (
     <Panel
       title="Log"
-      note={
-        shown.length === lines.length
-          ? undefined
-          : `${shown.length} of the last ${lines.length} lines.`
-      }
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {shown.length !== lines.length && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {shown.length} of {lines.length}
+            </span>
+          )}
           <Input
             type="search"
             value={words}

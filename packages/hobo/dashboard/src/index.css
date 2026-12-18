@@ -6,10 +6,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --color-series-1: var(--series-1);
-    --color-series-2: var(--series-2);
-    --color-good: var(--good);
-    --color-busy: var(--busy);
+    --color-highlight: var(--highlight);
     --color-warn: var(--warn);
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
@@ -54,15 +51,15 @@
 }
 
 :root {
-    /* What a bindle is doing, and a warning: the three colours the theme has none for. */
-    /* The parts of a turn's time, in the bars and the chart: two hues that those who
-       see colours differently can still tell apart, stepped for each theme. */
-    --series-1: #257de0;
-    --series-2: #f47230;
-    --good: oklch(0.52 0.13 155);
-    --busy: oklch(0.52 0.15 255);
+    /* Black and white, and one colour: cyan for what is alive or lit (a bindle at
+       work, a light that is on, the chart). `--highlight` is dark enough to be read
+       as text on white; `--chart-1` is the step of it for the chart's marks, and
+       `--chart-2` the blue beside it for the chart's second part: a pair that
+       those who see colours differently can still tell apart. Amber
+       and red stay for what is wrong. */
+    --highlight: #0e7490;
     --warn: oklch(0.55 0.13 75);
-    --background: oklch(1 0 0);
+    --background: oklch(0.985 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
@@ -80,8 +77,8 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
+    --chart-1: #0891b2;
+    --chart-2: #2563eb;
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
@@ -97,16 +94,13 @@
 }
 
 .dark {
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --good: oklch(0.76 0.14 155);
-    --busy: oklch(0.75 0.12 255);
+    --highlight: #22d3ee;
     --warn: oklch(0.8 0.13 85);
-    --background: oklch(0.145 0 0);
+    --background: oklch(0.1 0 0);
     --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
+    --card: oklch(0.15 0 0);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
+    --popover: oklch(0.15 0 0);
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.922 0 0);
     --primary-foreground: oklch(0.205 0 0);
@@ -120,8 +114,8 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
+    --chart-1: #08a9c6;
+    --chart-2: #2f6fe6;
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);

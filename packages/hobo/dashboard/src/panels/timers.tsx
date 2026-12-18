@@ -14,7 +14,7 @@ export function Timers({ timers, now }: { timers: Timer[]; now: number }) {
             return (
               <li
                 key={n}
-                className="flex flex-wrap items-baseline gap-2 py-2.5 first:pt-0 last:pb-0"
+                className="flex flex-wrap items-baseline gap-2 py-3 first:pt-0 last:pb-0"
               >
                 <span>{t.label}</span>
                 {t.bindle && (
