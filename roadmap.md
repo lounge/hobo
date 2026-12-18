@@ -15,6 +15,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Lights: say which are on and how bright
 - [x] Lights: undo the last change
 - [x] Music: play an artist, album, song, playlist or radio station (Spotify through Sonos)
+- [x] Music: a genre ("play some jazz") plays a playlist of it, one of Spotify's own if there is one; a playlist of the user's with that name goes first
 - [x] Music: pause, resume, skip, previous, volume, shuffle, repeat (the queue or one song)
 - [x] Music: say what is playing
 - [x] Music: group and ungroup Sonos rooms; a silent room joins the one with music, whichever is named first
@@ -77,7 +78,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 ## Music
 
 - [ ] "Repeat this song" is answered with "which song?" by `qwen3-8b`, where "put this song on repeat" and "loop this song" repeat it. Naming the phrase in the tool's description fixed it and made "go back to the previous track" name a room nobody said (the case is in `hobo-eval`)
-- [ ] Pick music for a mood or occasion ("something calm for dinner")
+- [ ] Pick music for a mood or occasion ("something calm for dinner"). A genre from the list in `tools/sonos.py` (`GENRES`) plays a playlist whatever the model makes of it; anything else does only when the model sends `kind="genre"`, which nothing in the prompt teaches it. An example in the tool's description ("'some jazz' is name='jazz', kind='genre'") made `qwen3-8b` call "radio swiss jazz" a genre and name a room for "go back to the previous track": 90 of 94 in `hobo-eval`, 92 without it
 - [ ] Move playback from one room or device to another
 
 

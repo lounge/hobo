@@ -107,10 +107,13 @@ class SpotifyLibrary:
             self._playlists = items
         return self._playlists
 
-    def search(self, kind: str, query: str) -> list[Item]:
-        """Best matches in all of Spotify for an artist, album, track or playlist."""
+    def search(self, kind: str, query: str, count: int = 5) -> list[Item]:
+        """Best matches in all of Spotify for an artist, album, track or playlist.
+
+        A playlist's `artist` is whose it is: "Spotify" for Spotify's own.
+        """
         result = self._ms.soap_client.call(
-            "search", [("id", kind), ("term", query), ("index", 0), ("count", 5)]
+            "search", [("id", kind), ("term", query), ("index", 0), ("count", count)]
         )["searchResult"]
         return [item for item in self._items(result) if item.playable]
 

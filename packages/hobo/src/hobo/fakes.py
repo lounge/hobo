@@ -235,15 +235,24 @@ class FakeSpotify:
         "artist": [("Sleep Token", "")],
         "album": [("Take Me Back To Eden", "Sleep Token")],
         "track": [("Free Bird", "Lynyrd Skynyrd")],
-        "playlist": [("Jazz Classics", "")],
+        # Whose each is, as the real search tells: someone else's comes before Spotify's.
+        "playlist": [("jazz bar", "mishelle"), ("Jazz Classics", "Spotify"), ("rave", "Spotify"),
+                     ("Trance Classics", "Spotify"), ("Best Blues", "Kamilgla"),
+                     ("Cozy Dinner", "Spotify")],
     }
+    RELATED: ClassVar[dict] = {"rave": "trance"}  # found for a word that is not in its title
 
     def playlists(self, refresh: bool = False) -> list[Item]:
         return [Item("playlist", t, f"spotify:playlist:{t}") for t in self.PLAYLISTS]
 
-    def search(self, kind: str, query: str) -> list[Item]:
+    def search(self, kind: str, query: str, count: int = 5) -> list[Item]:
         items = [Item(kind, title, f"spotify:{kind}:{title}", artist)
                  for title, artist in self.CATALOGUE.get(kind, [])]
+        if kind == "playlist":
+            # The real search gives several, and not only those with the word in the title.
+            words = set(query.lower().split())
+            return [i for i in items if words & set(
+                f"{i.title} {self.RELATED.get(i.title, '')}".lower().split())][:count]
         found = match_name(query, items, lambda i: i.title)
         return [found] if found else []
 

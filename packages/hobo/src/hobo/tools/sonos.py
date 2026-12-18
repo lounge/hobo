@@ -38,7 +38,22 @@ GENERIC_NAMES = {"music", "musik", "something", "anything", "song", "songs", "tu
 SPECIFIC_WORDS = re.compile(
     r"\b(play ?lists?|stations?|albums?|artists?|bands?|radio|favou?rites?)\b", re.IGNORECASE
 )
-KINDS = ("playlist", "artist", "album", "song", "station")
+KINDS = ("playlist", "artist", "album", "song", "station", "genre")
+# "Play some jazz" names no artist or song: it asks for a playlist of that kind of music.
+# The model is not relied on to say so (its `kind` is often a guess, and "jazz" as an
+# artist is the first band with the word in its name), so the common ones are known here.
+GENRES = {
+    "jazz", "blues", "trance", "rock", "pop", "techno", "house", "classical", "country",
+    "reggae", "metal", "soul", "funk", "disco", "punk", "folk", "ambient", "hip hop", "hiphop",
+    "rap", "r&b", "rnb", "indie", "latin", "electronic", "electronica", "edm", "dance", "lounge",
+    "chill", "chillout", "acoustic", "instrumental", "swing", "bossa nova", "gospel", "ska",
+    "grunge", "synthwave", "dubstep", "opera", "christmas", "classic rock", "hard rock",
+    "punk rock", "heavy metal", "smooth jazz", "deep house", "drum and bass",
+}
+# Words around a genre that say nothing about which: "some jazz music", "a bit of blues".
+GENRE_FILLERS = {"some", "a", "bit", "little", "of", "the", "any", "good", "music", "musik",
+                 "songs", "tunes"}
+GENRE_RESULTS = 10  # playlists asked for: among five, none may be one of Spotify's own
 # Said for a room, these mean every room.
 EVERYWHERE = {"all", "all rooms", "all the rooms", "every room", "everywhere", "everyone",
               "whole home", "whole house", "the whole house", "home", "house"}
@@ -120,6 +135,33 @@ def _add_spotify_tracks(speaker, track_ids: list[str], service_type: int) -> Non
         ("DesiredFirstTrackNumberEnqueued", 0),
         ("EnqueueAsNext", 0),
     ])
+
+
+def _genre(name: str) -> str | None:
+    """The genre `name` asks for, if that is all it names: "some jazz music" is "jazz".
+
+    The whole name must be one: "jailhouse rock" is a song and "kid rock" an artist.
+    """
+    words = [w for w in re.sub(r"[^a-z0-9åäö& ]", " ", name.lower()).split()
+             if w not in GENRE_FILLERS]
+    genre = " ".join(words)
+    return genre if genre in GENRES else None
+
+
+def _pick_playlist(term: str, results: list[Item]) -> Item | None:
+    """The playlist to play for a genre or mood: one of Spotify's own if there is one.
+
+    Spotify's are kept up and hold what they say; anyone else's may be a few songs
+    somebody liked. The first of Spotify's is not always about what was asked for
+    (for "trance" it is one called "rave"), so one with the words in its title goes
+    before the others.
+    """
+    wanted = set(term.lower().split())
+    own = [p for p in results if p.artist == "Spotify"]
+    for playlist in own:
+        if wanted <= set(re.sub(r"[^\w&]", " ", playlist.title.lower()).split()):
+            return playlist
+    return next(iter(own or results), None)
 
 
 class Sonos:
@@ -479,8 +521,12 @@ class Sonos:
                     item_kind, item_id = spotify_id.groups()
                     return Item(item_kind, link_name, f"spotify:{item_kind}:{item_id}")
                 return link_name
-            fav = match_name(name, self.favorites(), lambda f: f.title)
-            if not fav:
+            # A genre is not looked for among the favorites: "jazz" would start a radio
+            # station that only has the word in its name. Without Spotify they are all
+            # there is, and "jazz radio" does ask for a station.
+            fav = None if skip_stations else match_name(
+                name, self.favorites(), lambda f: f.title)
+            if not fav and not skip_stations:
                 # It may have been added in the Sonos app since Hobo started.
                 fav = match_name(name, self.favorites(refresh=True), lambda f: f.title)
             if fav:
@@ -499,6 +545,15 @@ class Sonos:
             if other != kind and (results := self.spotify.search(other, name)):
                 return results[0]  # `kind` itself was searched above, and found nothing
         return None
+        # What was said decides, whatever kind the model made of it. Its own "genre" only
+        # says where to look once the name is none of the user's: it called "swiss jazz"
+        # one, and the station of that name was passed over.
+        known = _genre(name)
+        genre = known or (name if kind == "genre" else None)
+        if genre:
+            kind = None
+        skip_stations = bool(known and self.spotify
+                             and not SPECIFIC_WORDS.search(utterance.get()))
 
     def _play_item(self, speaker, item: Item, where: str) -> str:
         """Start a Spotify item at once and fill the rest of the queue afterwards.
@@ -521,6 +576,11 @@ class Sonos:
             for first in ids[:START_ATTEMPTS]:
                 # The track is queued after what is there and jumped to, and the
                 # earlier tracks are removed afterwards. The queue is never cleared
+        if genre:
+            found = _pick_playlist(
+                genre, self.spotify.search("playlist", genre, count=GENRE_RESULTS))
+            if found:
+                return found
                 # first: a speaker whose queue was cleared plays the song it had
                 # before under the new song's name, and then refuses the next one
                 # (measured with test tones and a microphone).
@@ -762,8 +822,8 @@ class Sonos:
         # heard and the lookup happens here, so it cannot pick one by itself.
         lines = [f"Sonos rooms: {self._names()}"]
         if self.spotify:
-            lines.append("Music: any of the user's playlists, and any artist, album or song "
-                         "on Spotify, can be played by name.")
+            lines.append("Music: any of the user's playlists, and any artist, album, song "
+                         "or genre on Spotify, can be played by name.")
         return "\n".join(lines)
 
     def tools(self) -> list[Tool]:
@@ -803,8 +863,8 @@ class Sonos:
             Tool(
                 "sonos_play_music",
                 "Start specific music by name: one of the user's playlists, or an artist, "
-                "album, song or radio station. Use whenever the user names what to play or "
-                "says playlist, album, artist, song or station: 'start the playlist music' "
+                "album, song, radio station or genre. Use whenever the user names what to play "
+                "or says playlist, album, artist, song or station: 'start the playlist music' "
                 "is name='music', kind='playlist'. Pass the name as the user said it.",
                 {
                     "type": "object",

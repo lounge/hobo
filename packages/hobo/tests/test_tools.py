@@ -540,6 +540,74 @@ async def test_rejected_station_address_falls_back_to_classic_tunein():
     s = Sonos(speakers, [fake_favorite("Radio Swiss Jazz", stale)])
     await s.sonos_play_music("radio swiss jazz", room="kitchen")
     assert log == [("play_uri", "Kitchen", "x-sonosapi-stream:s6814?sid=254&flags=32")]
+async def test_a_genre_plays_a_playlist_and_one_of_spotifys_own_first():
+    s, log = _spotify_sonos()
+    # Not the first playlist found, which is somebody else's, and not the radio station
+    # with the word in its name.
+    for said in ("jazz", "some jazz", "jazz music"):
+        assert "the playlist Jazz Classics" in await s.sonos_play_music(said, room="kitchen")
+    assert ("queue", "Kitchen", "spotify:playlist:Jazz Classics#1", 1) in log
+    assert not [entry for entry in log if entry[0] == "play_uri"]
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("radio swiss jazz", room="kitchen")
+
+
+async def test_among_spotifys_own_the_title_decides():
+    s, _ = _spotify_sonos()
+    # "rave" is found first for it, and is Spotify's too.
+    assert "the playlist Trance Classics" in await s.sonos_play_music("trance", room="kitchen")
+
+
+async def test_a_genre_spotify_has_no_playlist_of_its_own_for_plays_the_first_found():
+    s, _ = _spotify_sonos()
+    assert "the playlist Best Blues" in await s.sonos_play_music("blues", room="kitchen")
+
+
+async def test_the_users_own_playlist_goes_before_spotifys_for_a_genre():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "playlist": [("Hip Hop Mix", "Spotify")]}
+    assert "the playlist Hip Hop in" in await s.sonos_play_music("hip hop", room="kitchen")
+
+
+async def test_a_genre_is_one_whatever_kind_the_model_made_of_it():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "artist": [("Jazz", "")],
+                           "track": [("Jazz", "Someone")]}
+    for kind in (None, "artist", "song", "station"):
+        assert "the playlist Jazz Classics" in await s.sonos_play_music(
+            "jazz", kind=kind, room="kitchen")
+
+
+async def test_a_name_that_only_ends_in_a_genre_is_not_one():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "track": [("Jailhouse Rock", "Elvis Presley")],
+                           "playlist": [("Rock Classics", "Spotify")]}
+    assert "the song Jailhouse Rock" in await s.sonos_play_music("jailhouse rock",
+                                                                 room="kitchen")
+    assert "the playlist Rock Classics" in await s.sonos_play_music("rock", room="kitchen")
+
+
+async def test_a_mood_the_model_calls_a_genre_plays_a_playlist():
+    s, _ = _spotify_sonos()
+    assert "the playlist Cozy Dinner" in await s.sonos_play_music(
+        "cozy dinner", kind="genre", room="kitchen")
+
+
+async def test_a_station_the_model_calls_a_genre_is_still_the_station():
+    s, _ = _spotify_sonos()
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("swiss jazz", kind="genre",
+                                                          room="kitchen")
+    token = utterance.set("play jazz radio in the kitchen")
+    try:
+        assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
+    finally:
+        utterance.reset(token)
+
+
+async def test_a_genre_without_spotify_is_looked_for_among_the_favorites():
+    s = fake_sonos([], ["Radio Swiss Jazz"])
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
+
+
 
 
 def test_favorites_that_are_only_folders_are_left_out():
