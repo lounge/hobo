@@ -67,6 +67,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] `camera = 1` works on a Mac whether or not an iPhone offers itself as a camera: a number no camera has at the moment means the last camera there is
 - [x] The dashboard's page is built with React, Tailwind and shadcn/ui (`packages/hobo/dashboard/`, Vite) where it was one hand-written file, with the same things on it. The built page is kept in git (`dashboard_dist/`), so Hobo still runs without Node, at the cost of a build after each change to the page and built files in every such commit. Its script, style and fonts are now files of their own, which the content policy allows from Hobo alone. The route that serves them gave out any file beside them at first (`/assets/..%2fdashboard.py`: a `%2f` is a slash again by the time the name is looked up), and now only files of `assets`
 - [x] The dashboard opens a turn's tools: what each was asked, what it answered (the first 2000 characters) and how long it ran, and the reply as it was first worded where rude mode said it otherwise
+- [x] The dashboard charts the time to the first spoken word of the last turns, split into hearing the command and the rest, with the typical turn drawn across. Recharts, through shadcn's chart, more than doubled the page's script (290 to 660 kB), which a page served from the same machine can bear
 
 ## Talking
 

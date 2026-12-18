@@ -209,6 +209,9 @@ While Hobo runs, <http://127.0.0.1:8767> shows the bindles and what each is
 doing, what was last heard and answered and how long it took, the timers, the
 home and the log.
 
+- A chart shows how long each of the last turns took to its first spoken word,
+  split into hearing the command and the time from there, with the typical turn
+  drawn across.
 - A click on a turn's tools opens them: what each was asked, what it answered and
   how long it took, and the reply as it was first worded where rude mode said it
   otherwise.

@@ -12,8 +12,8 @@ import type { Call, Turn } from "@/lib/state"
 import { Empty, Panel } from "./panel"
 
 const KEY = [
-  ["bg-good", "hearing it"],
-  ["bg-busy", "until the first word is spoken"],
+  ["bg-series-1", "hearing it"],
+  ["bg-series-2", "until the first word is spoken"],
   ["bg-muted-foreground/40", "the rest of the reply"],
 ]
 
@@ -25,8 +25,8 @@ function Bar({ turn, longest }: { turn: Turn; longest: number }) {
   })
   return (
     <div className="mt-2 flex h-1.5 max-w-md overflow-hidden rounded-full bg-muted">
-      <i className="bg-good" style={part(turn.stt_ms)} />
-      <i className="bg-busy" style={part(first - turn.stt_ms)} />
+      <i className="bg-series-1" style={part(turn.stt_ms)} />
+      <i className="bg-series-2" style={part(first - turn.stt_ms)} />
       <i
         className="bg-muted-foreground/40"
         style={part(turn.total_ms - first)}

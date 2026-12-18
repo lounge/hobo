@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { Bindles } from "@/panels/bindles"
 import { Home } from "@/panels/home"
 import { Log } from "@/panels/log"
+import { Speed } from "@/panels/speed"
 import { Timers } from "@/panels/timers"
 import { Turns } from "@/panels/turns"
 
@@ -75,6 +76,7 @@ export function App() {
             <Home home={state.home} />
           </div>
           <div className="grid min-w-0 gap-4 lg:col-span-2">
+            <Speed turns={state.turns} />
             <Turns turns={state.turns} />
             <Log lines={state.log} />
           </div>
