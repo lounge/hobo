@@ -154,6 +154,9 @@ class Bindle:
 
     async def _listen_on(self) -> None:
         """Listen for what the person says next, as if the wake word had been said."""
+        # A `pause` can still arrive in the moment before this, when the reply has played
+        # out: Hobo takes the hold to be over once it is listened on, so it is.
+        self._play_on()
         self._turn += 1
         # Announced before the state changes, so no audio can reach Hobo first.
         await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
@@ -239,6 +242,8 @@ class Bindle:
                     return await ws.recv()  # cancelling recv() loses no message
             except TimeoutError:
                 log.warning("Hobo stopped half-way through its reply; giving up on it")
+                # A held reply would never play out, and this waits for it to.
+                self._play_on()
                 await self._end_reply(
                     listen=False, trouble="Hobo stopped half-way through its reply")
 
@@ -302,6 +307,10 @@ class Bindle:
                     return  # the reply has ended already and is playing out
                 if kind is Msg.SPEAK_END:
                     self._replied = True
+                else:
+                    # The turn is over, and the hold with it: a reply kept for someone
+                    # who talked over it would otherwise never play out, nor end.
+                    self._play_on()
                 # Not waited for here: a reply is sent faster than it is said, and a
                 # `stop` from Hobo must get through while the rest of it plays.
                 self._ending = asyncio.create_task(self._end_reply(

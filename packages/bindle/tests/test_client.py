@@ -503,6 +503,43 @@ async def test_a_hold_ends_with_the_turn_or_the_connection():
     await rig.stop()
 
 
+async def test_a_reply_held_when_hobo_fails_is_played_out_and_the_turn_ends():
+    async def failed(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Stockholm.", turn=1)[:-1], encode(Msg.PAUSE, turn=1))
+        await until(lambda: link.audio.pauses)
+        # The model failed: Hobo ends the turn, and with it the hold, without `resume`.
+        link.say(encode(Msg.ERROR, message="Something went wrong.", turn=1),
+                 encode(Msg.IDLE, turn=1))
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [failed], chunk_seconds=0.05, cancels_echo=True)
+    await rig.turn()  # and not stuck speaking a paused reply
+    assert rig.audio.held is None and rig.audio.resumes == 1
+    assert rig.bindle.state is State.IDLE
+    assert rig.bindle.trouble == "Hobo failed: Something went wrong."
+    await rig.stop()
+
+
+async def test_a_hold_that_comes_as_the_bindle_listens_on_is_given_up():
+    async def late(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Anything else?", listen=True, turn=1))
+        await until(lambda: link.audio.drains and not link.audio.playing)
+        await asyncio.sleep(0.05)  # played out, and well inside the wait before listening
+        # In the moment it waits before it listens on: Hobo takes the hold to end there.
+        link.say(encode(Msg.PAUSE, turn=1))
+        assert (await command(link))["follow_up"]
+        assert rig.audio.held is None
+        link.say(*reply(turn=2))  # so the next reply is heard, not kept for ever
+
+    rig = Rig([WAKE] + [SPEECH] * 2000, [late], chunk_seconds=0.05)
+    await rig.turn()
+    assert rig.audio.played[-1] == (b"Done.", 24000) and rig.bindle.state is State.IDLE
+    await rig.stop()
+
+
 class Camera:
     def __init__(self, picture=b"\xff\xd8 a picture"):
         self.picture, self.snaps = picture, 0
