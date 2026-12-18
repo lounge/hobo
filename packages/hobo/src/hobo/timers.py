@@ -195,9 +195,15 @@ class Timers:
             log.warning("%s cannot be read (%s); starting without timers", self.path, e)
 
     def _save(self) -> None:
-        if self.path:
-            write_private(self.path, json.dumps([asdict(t) for t in self.timers], indent=1))
         self._changed.set()
+        if not self.path:
+            return
+        try:
+            write_private(self.path, json.dumps([asdict(t) for t in self.timers], indent=1))
+        except OSError:
+            # The timers still ring, as they are held here: only a restart loses what
+            # changed. Raised, it ended the loop that rings them, and nothing rang again.
+            log.exception("the timers cannot be kept in %s", self.path)
 
     def has(self, timer: Timer) -> bool:
         """False once it has been cancelled."""
@@ -208,20 +214,34 @@ class Timers:
         self._changed.set()
 
     async def run(self) -> None:
-        """Ring each timer when it runs out, for as long as Hobo runs."""
-        while True:
-            self._changed.clear()
-            now = self.now().timestamp()
-            for timer in [t for t in self.timers if t.due <= now]:
-                # One that cannot be rung stays, and is tried again at the next change:
-                # a timer is not lost to a bindle that was away when it ran out.
-                if self.has(timer) and await self._rang(timer) and self.has(timer):
-                    self.timers.remove(timer)
-                    self._save()
-            now = self.now().timestamp()
-            ahead = [t.due - now for t in self.timers if t.due > now]
-            with suppress(TimeoutError):
-                await asyncio.wait_for(self._changed.wait(), min(ahead) if ahead else None)
+        """Ring each timer when it runs out, for as long as Hobo runs.
+
+        Each is rung by a task of its own. Saying one waits until its bindle is free and
+        has played it out, and one bindle in a long conversation held up every other
+        bindle's alarms, and the timers set to do something, which need no bindle."""
+        ringing: dict[Timer, asyncio.Task] = {}  # those being rung
+        try:
+            while True:
+                self._changed.clear()
+                now = self.now().timestamp()
+                for timer in [t for t in self.timers if t.due <= now]:
+                    if timer not in ringing:
+                        ringing[timer] = task = asyncio.create_task(self._ring(timer))
+                        task.add_done_callback(lambda _, t=timer: ringing.pop(t, None))
+                now = self.now().timestamp()
+                ahead = [t.due - now for t in self.timers if t.due > now]
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self._changed.wait(), min(ahead) if ahead else None)
+        finally:
+            for task in ringing.values():
+                task.cancel()
+
+    async def _ring(self, timer: Timer) -> None:
+        # One that cannot be rung stays, and is tried again at the next change: a timer
+        # is not lost to a bindle that was away when it ran out.
+        if self.has(timer) and await self._rang(timer) and self.has(timer):
+            self.timers.remove(timer)
+            self._save()
 
     async def _rang(self, timer: Timer) -> bool:
         if self.ring is None:

@@ -79,6 +79,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A reply held for someone talking over it no longer leaves the bindle or Hobo waiting for ever when the turn ends without a `resume`: an `idle` (a turn that failed while held) or listening on ends the hold on the bindle, as the protocol says, and on Hobo's side every `idle` does. A `pause` that reaches a bindle after it has played the reply out is let pass there, and Hobo takes a bindle that sends no audio for 2 s as holding nothing. Before, nothing was said unasked on that bindle until its next wake word, and with timers rung one at a time no timer anywhere
 - [x] One Sonos speaker that does not answer (unplugged, asleep, off the network) no longer fails "pause", "next", the volume and "what's playing" in every room: it is left out, and said to be not answering
 - [x] "Tomorrow" and the part of the day are taken from near the time that was said: "remind me at 9 to plan tomorrow's meeting" was set for the next day, "Good night, wake me up at 7" for 19:00, and "what's the weather tonight? ... wake me at 7", which reaches the timer as one, for the evening. After midnight "wake me at 7 tomorrow" is the morning ahead, not thirty hours away
+- [x] Timers ring side by side: saying one waits until its bindle is free, and one bindle in a long conversation held up every other bindle's timers, and those set to do something. A failed write of `config/timers.json` no longer ends the loop that rings them: they ring on, and only a restart loses what changed
 
 ## Talking
 

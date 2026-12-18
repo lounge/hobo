@@ -213,6 +213,46 @@ async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
     running.cancel()
 
 
+async def test_one_timer_being_said_does_not_hold_up_the_others():
+    timers = Timers()
+    rang, busy = [], asyncio.Event()
+
+    async def ring(timer):
+        rang.append(timer.label())
+        if timer.name == "egg":
+            await busy.wait()  # its bindle is in a long conversation
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await timers.set_timer(seconds=0.02, name="tea")
+    await _until(lambda: "tea timer" in rang)
+    assert [t.name for t in timers.timers] == ["egg"]  # rung once, and still waiting
+    busy.set()
+    await _until(lambda: not timers.timers)
+    assert rang == ["egg timer", "tea timer"]
+    running.cancel()
+
+
+async def test_timers_ring_on_when_they_cannot_be_written_down(tmp_path, caplog):
+    (tmp_path / "timers.json").mkdir()  # nothing can be written there
+    timers = Timers(tmp_path / "timers.json")
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    assert await timers.set_timer(seconds=0.01, name="egg") == "OK: egg timer set"
+    await timers.set_timer(seconds=0.03, name="tea")
+    await _until(lambda: len(rang) == 2)
+    assert not timers.timers and "cannot be kept" in caplog.text
+    running.cancel()
+
+
 def _engine(timers):
     return Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
                   new_assistant=lambda: None, timers=timers)

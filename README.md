@@ -151,6 +151,9 @@ it again.
   when it is said of the time ("tomorrow at 7", not "to plan tomorrow's
   meeting"), and after midnight it means the morning ahead. The reply names
   the time it took.
+- Timers that run out together are said side by side: one bindle in a long
+  conversation does not hold up another's alarm, or a timer set to do
+  something.
 - Timers survive a restart. One that ran out meanwhile is said as soon as a
   bindle connects.
 - `chime` under `[timers]`: `false` for no chime, or the path of your own
