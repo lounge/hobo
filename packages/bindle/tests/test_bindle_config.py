@@ -37,6 +37,12 @@ def test_without_files_the_defaults_apply(tmp_path, monkeypatch):
     assert load_config() == BindleConfig()
 
 
+def test_a_bindle_without_an_id_goes_by_its_machines_name(monkeypatch):
+    # Two bindles of one name are one to Hobo: a fixed default made every one "mac".
+    monkeypatch.setattr("socket.gethostname", lambda: "kitchen-pi.local")
+    assert BindleConfig().id == "kitchen-pi"
+
+
 def test_the_room_and_whether_it_speaks_the_replies_are_two_settings(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch, config='[bindle]\nroom = "Kitchen"\n')
     cfg = load_config()

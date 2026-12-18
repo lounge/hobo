@@ -105,6 +105,9 @@ it again.
 
 ### Bindle `[bindle]`
 
+- `id`: the name Hobo knows the bindle by, in its log and on the dashboard. A
+  timer is said, and a picture taken, by the bindle of that name, so each needs
+  its own. Without it, the machine's name.
 - `echo_cancel`: takes Hobo's own voice out of what the microphone hears.
   With `false`, only the wake word interrupts a reply.
 - `interrupt`: `false` switches interrupting off.

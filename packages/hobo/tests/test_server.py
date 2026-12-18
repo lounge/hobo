@@ -92,6 +92,31 @@ async def test_a_bindle_that_vanishes_is_not_an_error():
     assert ws.sent == [{"type": "ready"}]
 
 
+class StaysOpen(FakeSocket):
+    """Stays connected once all is said, as a bindle does between commands."""
+
+    async def __anext__(self):
+        return await self.recv()
+
+
+async def test_a_second_bindle_of_the_same_name_is_said_to_need_its_own(caplog):
+    engine = _engine()
+    first = asyncio.create_task(handle(StaysOpen(encode(Msg.HELLO, id="mac")), engine))
+    async with asyncio.timeout(2):
+        while "mac" not in engine.sessions:
+            await asyncio.sleep(0)
+    earlier = engine.sessions["mac"]
+    with caplog.at_level("WARNING"):
+        second = asyncio.create_task(handle(StaysOpen(encode(Msg.HELLO, id="mac")), engine))
+        async with asyncio.timeout(2):
+            while engine.sessions["mac"] is earlier:
+                await asyncio.sleep(0)
+    assert "give each its own `id`" in caplog.text
+    for task in (first, second):
+        task.cancel()
+    await asyncio.gather(first, second, return_exceptions=True)
+
+
 async def test_the_picture_after_an_image_message_is_not_taken_for_audio():
     fed = []
     engine = _engine()

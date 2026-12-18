@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import os
+import socket
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+
+def machine_name() -> str:
+    """This machine's name on the network, without its domain: "kitchen-pi"."""
+    return socket.gethostname().split(".")[0] or "bindle"
 
 
 @dataclass
 class BindleConfig:
-    id: str = "mac"
+    # The name Hobo knows the bindle by. Each needs its own: a picture is asked of, and
+    # a timer said on, the bindle of that name, and two of one name are one to Hobo.
+    # Without, the machine's name, which tells two machines apart.
+    id: str = field(default_factory=machine_name)
     hobo_url: str = "ws://127.0.0.1:8765"
     token: str = ""
     # Or "hey_hobo.tflite", the same phrase as a microWakeWord model, or the path of

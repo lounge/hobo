@@ -52,6 +52,12 @@ async def handle(ws, engine: Engine) -> None:
                       room=room)
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected%s", name, f", in {room}" if room else "")
+    if name in engine.sessions:
+        # The newer is the one asked for pictures and given timers. Right for a bindle
+        # come back before its old connection was found to have gone; for two of one
+        # name it is whichever came last.
+        log.warning("[%s] connected while a bindle of that name already was: if it is "
+                    "another one, give each its own `id` under [bindle]", name)
     engine.sessions[name] = session
     if engine.timers:
         engine.timers.retry()  # one that ran out with no bindle to say so is said now

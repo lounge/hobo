@@ -60,7 +60,8 @@ dashboard_port = 8767   # http://127.0.0.1:8767 shows the bindles, what was last
                         # answered, the timers and the log, to this machine only; 0: off
 
 [bindle]
-id = "mac"
+# id = "kitchen"        # the name Hobo knows this bindle by; each needs its own. Without,
+                        # the machine's name
 hobo_url = "ws://127.0.0.1:8765"
 # token: Hobo's [server] token. A bindle that reads the same files as Hobo finds it
 # there; one on another machine has it under [bindle] in its own secrets.toml.

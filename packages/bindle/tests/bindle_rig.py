@@ -205,7 +205,7 @@ class Rig:
                 task.cancel()
 
         self.connect = connect or connect_to_hobo
-        self.bindle = Recording(BindleConfig(token="t"), self.audio, self.wake,
+        self.bindle = Recording(BindleConfig(id="mac", token="t"), self.audio, self.wake,
                                 connect=self.connect)
         self.wake.bindle = self.bindle
         self.task = None

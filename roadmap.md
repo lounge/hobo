@@ -87,6 +87,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A light change that one system makes and the other fails (Hue and Plejd lights in one room) is said to be partly done, and "undo" puts back what did change: it was said to have failed, and left out of undo
 - [x] `config/turns.jsonl` stays short across restarts: it was written anew only once one run of Hobo had added a hundred turns, so restarts that each added fewer let it grow for ever. Only its owner can read it, as with the other files Hobo keeps
 - [x] "Not now" to a question Hobo asked ends it, as "no" does: its "now" was dropped first as a polite word, and the rest went to the model as an answer
+- [x] A bindle without an `id` goes by its machine's name, where every one was "mac", and `config.toml` no longer sets it: two bindles of one name are one to Hobo, which asked whichever had connected last for a picture and said the other's timers there. Hobo warns when a bindle connects under a name that is connected already
 
 ## Talking
 
