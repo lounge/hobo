@@ -67,7 +67,7 @@ async def test_a_wrong_or_missing_token_is_turned_away():
         assert ws.sent == [{"type": "error", "message": "not authorized"}] and ws.closed == 1008
 
 
-async def test_anything_but_a_hello_first_is_turned_away(monkeypatch):
+async def test_anything_but_a_hello_first_is_turned_away():
     ws = FakeSocket(encode(Msg.WAKE))
     await handle(ws, _engine("secret"))
     assert ws.closed == 1008

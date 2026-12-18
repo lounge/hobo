@@ -19,6 +19,7 @@ from hobo.llm import (
     with_the_hour,
 )
 from hobo.memory import Memory
+from hobo.tools.base import Tool, ToolError, utterance
 
 
 def _chunk(content=None, tool_calls=None):
@@ -104,8 +105,6 @@ async def test_errors_are_reported_to_the_model_not_raised():
 
 
 async def test_no_tools_are_offered_after_a_final_error():
-    from hobo.tools.base import Tool, ToolError
-
     async def play():
         raise ToolError("Music did NOT start.", final=True)
 
@@ -247,7 +246,9 @@ async def test_a_rude_reply_cut_short_leaves_the_reply_in_the_conversation():
     assert [m["role"] for m in assistant.history] == ["user", "assistant", "tool", "assistant"]
     assert assistant.history[-1]["content"] == "Kitchen is off."
     assistant.rude = False
-    await assistant.ask("thanks")
+    await assistant.ask("thanks")  # and the model server is given it as a whole
+    assert [m["role"] for m in client.requests[-1]["messages"]] == [
+        "system", "user", "assistant", "tool", "assistant", "user"]
 
 
 async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_path):
@@ -308,8 +309,6 @@ async def test_wrong_argument_names_are_still_reported_as_such():
 
 async def test_a_tool_call_after_a_final_error_is_not_carried_out():
     # For a model server that ignores `tool_choice: none`.
-    from hobo.tools.base import Tool, ToolError
-
     ran = []
 
     async def play():
@@ -345,8 +344,6 @@ async def test_a_turn_that_breaks_off_leaves_no_half_finished_history():
 
 async def test_a_turn_that_is_cancelled_leaves_no_half_finished_history():
     # As when the bindle goes away, or a new wake word abandons the turn.
-    from hobo.tools.base import Tool
-
     acting = asyncio.Event()
 
     async def slow():
@@ -385,8 +382,6 @@ def test_the_model_server_gets_the_patience_of_a_voice_turn():
 
 
 async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
-    from hobo.tools.base import Tool, utterance
-
     heard = []
 
     async def note(**_) -> str:
@@ -481,7 +476,6 @@ async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
     client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])],
                             [_chunk("I cannot see right now.")])
     assistant, _ = _assistant(client)
-    from hobo.tools.base import ToolError
 
     async def blind(**_):
         raise ToolError("Could not look: the camera could not be opened.", final=True)

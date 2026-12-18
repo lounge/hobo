@@ -12,6 +12,7 @@ import pytest
 from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine, Session, cuts_in, is_command, is_stop, may_cut_in
+from hobo.tools.base import asker
 from hobo.tts import Sentences, spoken
 
 
@@ -815,8 +816,6 @@ async def test_what_is_said_unasked_is_spoken_in_the_bindles_sonos_room(unasked)
 
 
 async def test_the_tools_are_told_which_bindle_is_asking():
-    from hobo.tools.base import asker
-
     session, _, assistant = _session("set a timer", "Done.", ["end"])
     session.name, seen = "kitchen", []
 

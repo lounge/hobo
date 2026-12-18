@@ -3,6 +3,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+import requests
 from hobo.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
 from hobo.tools.base import ToolError, match_name, utterance
 from hobo.tools.lights import Lights
@@ -357,8 +358,6 @@ async def test_plain_play_music_starts_the_playlist_when_nothing_can_resume(monk
 
 
 async def test_playlist_still_starts_when_the_queue_request_times_out():
-    import requests
-
     log: list = []
 
     def add_link(speaker, link):
@@ -380,9 +379,6 @@ async def test_same_link_again_does_not_reload_the_queue():
 
 
 async def test_long_playlist_answers_before_it_has_loaded(monkeypatch):
-    import asyncio
-    import threading
-
     monkeypatch.setattr("hobo.tools.sonos.LOAD_WAIT_SECONDS", 0.01)
     queued = threading.Event()
     s, log = _link_sonos(gate=queued)
@@ -547,11 +543,10 @@ async def test_rejected_station_address_falls_back_to_classic_tunein():
 
 
 def test_favorites_that_are_only_folders_are_left_out():
-    from types import SimpleNamespace as NS
-
-    folder = NS(title="Trending Now", reference=NS(resources=[]))
-    library = NS(get_sonos_favorites=lambda: [fake_favorite("Radio Swiss Jazz"), folder])
-    s = Sonos([NS(music_library=library)])
+    folder = SimpleNamespace(title="Trending Now", reference=SimpleNamespace(resources=[]))
+    library = SimpleNamespace(
+        get_sonos_favorites=lambda: [fake_favorite("Radio Swiss Jazz"), folder])
+    s = Sonos([SimpleNamespace(music_library=library)])
     assert [f.title for f in s.favorites()] == ["Radio Swiss Jazz"]
 
 

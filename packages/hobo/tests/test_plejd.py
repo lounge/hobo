@@ -78,18 +78,16 @@ async def test_a_room_switches_every_light_in_it_and_undo_puts_them_back():
                          ("on", "Taklampa", 255), ("on", "Spotlights", 255)]
 
 
-async def test_a_light_that_does_not_confirm_is_reported(monkeypatch):
-    monkeypatch.setattr("hobo.tools.plejd.CONFIRM_SECONDS", 0.05)
-    monkeypatch.setattr("hobo.tools.plejd.REPORT_WAIT_SECONDS", 0.01)
-    with pytest.raises(ToolError, match="Taklampa did NOT confirm") as e:
-        await Lights(_plejd(deaf=True)).set_lights("taklampa", on=False)
-    assert e.value.final
-
-
 @pytest.fixture
 def quick_confirm(monkeypatch):
     monkeypatch.setattr("hobo.tools.plejd.CONFIRM_SECONDS", 0.05)
     monkeypatch.setattr("hobo.tools.plejd.REPORT_WAIT_SECONDS", 0.01)
+
+
+async def test_a_light_that_does_not_confirm_is_reported(quick_confirm):
+    with pytest.raises(ToolError, match="Taklampa did NOT confirm") as e:
+        await Lights(_plejd(deaf=True)).set_lights("taklampa", on=False)
+    assert e.value.final
 
 
 async def test_one_request_to_the_mesh_at_a_time(quick_confirm):
@@ -224,9 +222,7 @@ async def test_a_brightness_with_a_colour_still_reaches_the_lights_without_colou
     assert plejd.log == [("on", "Taklampa", 51), ("on", "Spotlights", 51)]
 
 
-async def test_a_failure_in_one_system_is_not_hidden_by_the_other(monkeypatch):
-    monkeypatch.setattr("hobo.tools.plejd.CONFIRM_SECONDS", 0.05)
-    monkeypatch.setattr("hobo.tools.plejd.REPORT_WAIT_SECONDS", 0.01)
+async def test_a_failure_in_one_system_is_not_hidden_by_the_other(quick_confirm):
     hue, plejd = FakeHue(), _plejd(deaf=True)
     with pytest.raises(ToolError, match="did NOT confirm"):
         await Lights(Combined([hue, plejd])).set_lights("kitchen", on=False)
