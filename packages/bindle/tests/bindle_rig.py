@@ -91,6 +91,14 @@ class FakeWake:
         self.resets += 1
 
 
+async def until(true, seconds=5.0):
+    """Wait for something the bindle does in its own time. Not for ever: a bindle that
+    never does it fails the test, where waiting on would hang every test after it."""
+    async with asyncio.timeout(seconds):
+        while not true():
+            await asyncio.sleep(0.001)
+
+
 def is_audio(item):
     return isinstance(item, bytes)
 

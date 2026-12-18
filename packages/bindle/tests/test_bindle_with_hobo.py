@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace as NS
 
 from bindle.client import State
-from bindle_rig import Rig
+from bindle_rig import Rig, until
 from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine
@@ -140,8 +140,7 @@ async def test_stop_said_with_the_wake_word_over_a_reply_silences_it(monkeypatch
     rig, assistant, ends = _rig(["what is stockholm", "Stop."], keep_listening=True,
                                 chunk_seconds=5.0)
     rig.start()
-    while rig.bindle.state is not State.SPEAKING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(WAKE, *[SPEECH] * 3)
     await rig.turn(timeout=3)  # well before the reply would have ended by itself
     [(to_bindle, to_hobo)] = ends
@@ -166,8 +165,7 @@ async def test_a_plain_stop_over_a_reply_silences_it():
     rig, assistant, ends = _rig(["what is stockholm", "Stop.", "Stop."], chunk_seconds=5.0,
                                 cancels_echo=True)
     rig.start()
-    while rig.bindle.state is not State.SPEAKING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(*[SPEECH] * 10)
     await rig.turn(timeout=3)  # well before the reply would have ended by itself
     [(to_bindle, _)] = ends
@@ -187,16 +185,14 @@ async def test_after_a_stop_the_next_command_needs_no_wake_word_with_keep_listen
     rig, assistant, _ = _rig(["what is stockholm", "Stop.", "lights off"],
                              keep_listening=True, chunk_seconds=5.0, cancels_echo=True)
     rig.start()
-    while rig.bindle.state is not State.SPEAKING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(*[SPEECH] * 3)
-    while rig.audio.stops == 0 or rig.bindle.state is not State.LISTENING:
-        await asyncio.sleep(0.001)  # stopped, and listening without having been idle
+    # Stopped, and listening without having been idle.
+    await until(lambda: rig.audio.stops and rig.bindle.state is State.LISTENING)
     assert State.IDLE not in rig.bindle.states[2:]
     rig.audio.chunk_seconds = 0.01
     rig.audio.say(*[SPEECH] * 3)
-    while len(assistant.asked) < 2:
-        await asyncio.sleep(0.001)
+    await until(lambda: len(assistant.asked) >= 2)
     assert assistant.asked == ["what is stockholm", "lights off"]
     await rig.stop()
 
@@ -268,9 +264,7 @@ def _played(rig):
 
 
 async def _state(rig, state):
-    async with asyncio.timeout(5):
-        while rig.bindle.state is not state:
-            await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is state)
 
 
 async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monkeypatch):
@@ -369,11 +363,9 @@ async def test_a_reply_is_held_while_the_room_talks_and_then_played_to_its_end()
     rig.start()
     await _state(rig, State.SPEAKING)
     rig.audio.say(*[SPEECH] * 10)  # most of a second of talk, not for the assistant
-    while not rig.audio.pauses:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.audio.pauses)
     held_at = len(rig.bindle.states)
-    while not rig.audio.resumes:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.audio.resumes)
     assert rig.bindle.states[held_at:] == [] and rig.bindle.state is State.SPEAKING
     await rig.turn(timeout=5)
     [(to_bindle, _)] = ends
@@ -393,8 +385,7 @@ async def test_a_command_said_over_a_reply_is_answered_without_being_said_again(
     rig.start()
     await _state(rig, State.SPEAKING)
     rig.audio.say(*[SPEECH] * 10)  # said once, over the reply, and then quiet
-    while not rig.audio.pauses:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.audio.pauses)
     rig.audio.chunk_seconds = 0.01  # the next reply is a short one
     await rig.turn(timeout=5)
     [(to_bindle, to_hobo)] = ends

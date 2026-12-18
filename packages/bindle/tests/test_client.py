@@ -4,7 +4,19 @@ import asyncio
 
 import pytest
 from bindle.client import State
-from bindle_rig import GONE, QUIET, SPEECH, WAKE, Rig, command, greet, is_audio, is_wake, reply
+from bindle_rig import (
+    GONE,
+    QUIET,
+    SPEECH,
+    WAKE,
+    Rig,
+    command,
+    greet,
+    is_audio,
+    is_wake,
+    reply,
+    until,
+)
 from protocol import Msg, encode
 
 
@@ -247,8 +259,7 @@ async def test_the_wake_word_during_a_reply_stops_it_and_starts_a_new_command():
 
     rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.5)
     rig.start()
-    while rig.bindle.state is not State.SPEAKING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(WAKE, *[SPEECH] * 10)
     await rig.turn()
     assert rig.audio.stops == 1  # the speaker was cut off, not played out
@@ -276,8 +287,7 @@ async def test_the_wake_word_while_hobo_works_starts_a_new_command():
 
     rig = Rig([WAKE, SPEECH], [hobo])
     rig.start()
-    while rig.bindle.state is not State.WAITING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.WAITING)
     rig.audio.say(WAKE, *[SPEECH] * 10)
     await rig.turn()
     assert rig.audio.played == [(b"Done.", 24000)] and rig.bindle.trouble is None
@@ -295,8 +305,8 @@ async def test_a_reply_that_is_stopped_ends_the_turn_quietly():
 
     rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.5)
     rig.start()
-    while not rig.audio.drains:  # the whole reply has arrived and is playing out
-        await asyncio.sleep(0.001)
+    # The whole reply has arrived and is playing out.
+    await until(lambda: rig.audio.drains)
     rig.audio.say(WAKE, SPEECH)
     await rig.turn()
     # Stopped, and not listened on after as the reply's end had asked for.
@@ -314,8 +324,7 @@ async def test_interrupting_can_be_switched_off():
     rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.1)
     rig.bindle.cfg.interrupt = False
     rig.start()
-    while rig.bindle.state is not State.SPEAKING:
-        await asyncio.sleep(0.001)
+    await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(WAKE, SPEECH)
     await rig.turn()
     assert rig.audio.stops == 0 and rig.links[0].wakes() == [{"turn": 1}]
@@ -329,8 +338,7 @@ async def test_hobo_can_stop_a_reply_that_is_playing(listen):
         await command(link)
         # All of a long reply has arrived.
         link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
-        while not link.audio.drains:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.drains)
         await link.until(is_audio)  # Hobo hears "stop" in this
         link.say(encode(Msg.STOP, turn=1, listen=listen))
         if listen:  # "no, ...": the rest is listened for, now that it is quiet
@@ -403,11 +411,9 @@ async def test_a_reply_is_held_and_played_on_when_hobo_says_so():
         await greet(link)
         await command(link)
         link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
-        while not link.audio.drains:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.drains)
         link.say(encode(Msg.PAUSE, turn=1))  # someone talks over it
-        while not link.audio.pauses:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.pauses)
         await asyncio.sleep(0.3)  # longer than the reply would have taken to end
         assert rig.bindle.state is State.SPEAKING  # the turn does not end meanwhile
         await link.until(is_audio)  # and what they say is sent on
@@ -426,8 +432,7 @@ async def test_a_held_reply_can_be_stopped():
         await greet(link)
         await command(link)
         link.say(*reply("Stockholm is the capital of Sweden.", turn=1))
-        while not link.audio.drains:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.drains)
         link.say(encode(Msg.PAUSE, turn=1), encode(Msg.STOP, turn=1))
 
     rig = Rig([WAKE] + [SPEECH] * 2000, [hobo], chunk_seconds=5.0, cancels_echo=True)
@@ -443,8 +448,7 @@ async def test_a_reply_held_before_it_came_waits_for_the_word_to_play():
         await command(link)
         # While Hobo is still working, the person says something more.
         link.say(encode(Msg.LISTENING_END, turn=1), encode(Msg.PAUSE, turn=1))
-        while not link.audio.pauses:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.pauses)
         link.say(encode(Msg.SPEAK_START, rate=24000, turn=1), b"Done.",
                  encode(Msg.SPEAK_END, listen=False, turn=1))
         await asyncio.sleep(0.1)
@@ -474,8 +478,7 @@ async def test_a_hold_ends_with_the_turn_or_the_connection():
         await greet(link)
         await command(link)
         link.say(*reply("Stockholm.", turn=1)[:-1], encode(Msg.PAUSE, turn=1))
-        while not link.audio.pauses:
-            await asyncio.sleep(0.001)
+        await until(lambda: link.audio.pauses)
         link.say(GONE)
 
     rig = Rig([WAKE] + [SPEECH] * 2000, [gone], chunk_seconds=0.05, cancels_echo=True)
