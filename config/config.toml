@@ -33,7 +33,7 @@ end_silence_ms = 400    # quiet time that ends a command. Someone a reply is hel
                         # (pause_on_speech) has 800: people pause after "no, wait"
 # threshold = 0.5       # how sure the detector must be that a sound is speech, 0 to 1
 # no_speech_timeout_s = 4.0   # give up if nothing is said after the wake word or a question
-# max_seconds = 15.0    # the longest a command may be
+# max_seconds = 15.0    # the longest a command may be, from its first word
 
 [conversation]
 max_messages = 40       # how much of the current conversation is kept

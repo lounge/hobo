@@ -33,8 +33,11 @@ class Endpointer:
         self._chunk_ms = chunk_bytes / 2 / MIC_RATE * 1000
         self._pending = b""
         self.audio = bytearray()
-        self._elapsed_ms = 0.0
+        self._elapsed_ms = 0.0  # since the first audio: how long it has waited for speech
         self._speech_ms = 0.0
+        # Since the speech began: how long the command is. Counted from the first audio,
+        # one begun after a pause had less than `max_seconds`, and late ones next to none.
+        self._said_ms = 0.0
         self._silence_ms = 0.0
         self._started = False
 
@@ -54,16 +57,17 @@ class Endpointer:
             if not self._started:
                 self._speech_ms = self._speech_ms + self._chunk_ms if speaking else 0.0
                 if self._speech_ms >= SPEECH_START_MS:
-                    self._started = True
+                    self._started, self._said_ms = True, self._speech_ms
                     keep = int((self._speech_ms + LEAD_IN_MS) / 1000 * MIC_RATE) * 2
                     del self.audio[: max(0, len(self.audio) - keep)]
                 elif self._elapsed_ms >= self.no_speech_ms:
                     return "timeout"
             else:
+                self._said_ms += self._chunk_ms
                 self._silence_ms = 0.0 if speaking else self._silence_ms + self._chunk_ms
                 if self._silence_ms >= self.end_silence_ms:
                     return "end"
-                if self._elapsed_ms >= self.cfg.max_seconds * 1000:
+                if self._said_ms >= self.cfg.max_seconds * 1000:
                     return "end"
         return None
 

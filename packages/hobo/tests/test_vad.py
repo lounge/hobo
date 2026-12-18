@@ -73,3 +73,9 @@ def test_a_command_that_never_pauses_is_cut_off():
     ep = _endpointer(max_seconds=1.0)
     result, at = _feed(ep, *[SPEECH] * 100)
     assert result == "end" and at == 31  # 32 chunks of 32 ms pass the one second
+
+
+def test_a_command_has_its_whole_length_however_late_it_begins():
+    ep = _endpointer(max_seconds=1.0, no_speech_timeout_s=4.0)
+    result, at = _feed(ep, *[QUIET] * 100, *[SPEECH] * 100)  # begun after 3.2 s
+    assert result == "end" and at == 100 + 31
