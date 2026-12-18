@@ -910,10 +910,23 @@ async def test_a_reply_is_held_at_a_no_and_played_on_if_it_was_not_for_the_assis
     assert asked == ["what is stockholm"]
 
 
+async def test_whoever_a_reply_is_held_for_is_given_longer_to_finish():
+    session, _, _, begin, end = _talked_over("No, wait, the kitchen lights.", so_far="No")
+    endpointer = session.engine.new_endpointer()
+    endpointer.end_silence_ms = 400
+    await begin()
+    # A pause after "no, wait" is not the end of what they have to say.
+    assert session._held and endpointer.end_silence_ms == 800
+    await end()
+
+
 @pytest.mark.parametrize("heard", ["I wonder how big it is.", "Baby, no, don't go.", ""])
 async def test_talk_and_music_in_the_room_do_not_hold_a_reply(heard):
-    _, sent, asked, begin, end = _talked_over(heard, so_far=" ".join(heard.split()[:2]))
+    session, sent, asked, begin, end = _talked_over(heard, so_far=" ".join(heard.split()[:2]))
+    endpointer = session.engine.new_endpointer()
+    endpointer.end_silence_ms = 400
     await begin()
+    assert endpointer.end_silence_ms == 400  # nobody to hear out
     await end()
     assert not {"pause", "resume", "stop"} & {m["type"] for m in _dicts(sent)}
     assert asked == ["what is stockholm"]

@@ -22,6 +22,9 @@ class Endpointer:
     def __init__(self, cfg: VADConfig, speech_prob: Callable[[bytes], float],
                  chunk_bytes: int) -> None:
         self.cfg = cfg
+        # The quiet that ends what is being said. It can be made longer while someone is
+        # still talking, for one who is to be heard out (`Session._hear_out`).
+        self.end_silence_ms = cfg.end_silence_ms
         self._prob = speech_prob
         self._chunk = chunk_bytes
         self._chunk_ms = chunk_bytes / 2 / MIC_RATE * 1000
@@ -55,7 +58,7 @@ class Endpointer:
                     return "timeout"
             else:
                 self._silence_ms = 0.0 if speaking else self._silence_ms + self._chunk_ms
-                if self._silence_ms >= self.cfg.end_silence_ms:
+                if self._silence_ms >= self.end_silence_ms:
                     return "end"
                 if self._elapsed_ms >= self.cfg.max_seconds * 1000:
                     return "end"

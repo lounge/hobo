@@ -31,6 +31,12 @@ SPEAK_CHUNK_MS = 100
 # While someone talks over a reply, what they have said so far is transcribed this often,
 # so that a "stop" is obeyed while they are still talking and not when they pause.
 OVERHEAR_EVERY_MS = 300
+# Someone a reply is held for has this long a quiet before they are taken to have
+# finished, where a command has `end_silence_ms`. People pause after "no, wait", and
+# the words before the pause were then answered as if they were all of it: "No wait"
+# was heard as "No way" and "way" answered. The reply is held meanwhile, so the wait
+# costs little.
+HELD_END_SILENCE_MS = 800
 # Nothing is said unasked until the bindle's speaker has been quiet this long, as far as
 # Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
 # that its `wake` for that is here first and the listening is not spoken into.
@@ -367,6 +373,8 @@ class Session:
         """Audio that comes while a command is being answered or the answer plays."""
         if self._overhear is None:
             self._overhear, self._checked = self.engine.new_endpointer(), 0
+            if self._held:
+                self._hear_out()
         ep = self._overhear
         result = ep.feed(pcm)
         if result is None:
@@ -440,9 +448,17 @@ class Session:
         if self._held or self._in_a_room:
             return
         self._held = True
+        self._hear_out()
         self._left, self._quiet_at = max(0.0, self._quiet_at - time.monotonic()), math.inf
         log.debug("[%s] holding the reply", self.name)
         await self._tell(Msg.PAUSE, self._turn_no)
+
+    def _hear_out(self) -> None:
+        """Give the person the reply is held for longer to go on after a pause, before
+        what they have said is taken for all of it."""
+        if self._overhear is not None:
+            self._overhear.end_silence_ms = max(HELD_END_SILENCE_MS,
+                                                self.engine.cfg.vad.end_silence_ms)
 
     async def _play_on(self) -> None:
         """What was said over the reply was not for the assistant: the bindle plays on."""

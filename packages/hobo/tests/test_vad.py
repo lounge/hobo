@@ -29,6 +29,15 @@ def test_short_pause_does_not_end_the_command():
     assert result is None
 
 
+def test_the_quiet_that_ends_it_can_be_made_longer_while_someone_talks():
+    ep = _endpointer(end_silence_ms=400)
+    assert _feed(ep, *[SPEECH] * 10, *[QUIET] * 8) == (None, 18)
+    ep.end_silence_ms = 800  # they are to be heard out
+    assert _feed(ep, *[QUIET] * 10, *[SPEECH] * 10) == (None, 20)  # 576 ms: a pause
+    result, at = _feed(ep, *[QUIET] * 30)
+    assert result == "end" and at == 24  # the 25th quiet chunk of 32 ms reaches 800 ms
+
+
 def test_times_out_when_nothing_is_said():
     ep = _endpointer(no_speech_timeout_s=1.0)
     assert _feed(ep, *[QUIET] * 100)[0] == "timeout"
