@@ -794,6 +794,13 @@ async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_ov
     session, sent, _ = _session("lights off", "Done.", [None, "end"])
     # A reply that takes the bindle a fifth of a second to play.
     session.engine.tts.synthesize = lambda text: bytes(9600)
+    when, send = [], session.send
+
+    async def noted(message):
+        when.append(time.monotonic())
+        await send(message)
+
+    session.send = noted
     await session.on_wake(turn=1)
     saying = asyncio.create_task(session.announce("Time is up."))
     await asyncio.sleep(0.03)
@@ -807,8 +814,11 @@ async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_ov
     assert await saying
     assert _kinds(sent) == ["listening_end", "transcript", "speak_start", "audio", "speak_end",
                             "speak_start", "audio", "speak_end"]
-    # Not into the reply the bindle was still playing: Hobo sent it in an instant.
-    assert time.monotonic() - ended >= 0.2
+    # Not into the reply the bindle was still playing: Hobo sent it in an instant. Timed
+    # by when it began, as its own end comes after its own length whenever it began.
+    began = next(t for t, m in zip(when, sent)
+                 if isinstance(m, dict) and m["type"] == "speak_start" and "turn" not in m)
+    assert began - ended >= 0.18
     marked = ["turn" in m for m in sent if isinstance(m, dict)]
     assert marked == [True, True, True, True, False, False]
 
