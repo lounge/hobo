@@ -1,0 +1,31 @@
+# The dashboard's page
+
+The web page Hobo's dashboard serves: React, Tailwind and
+[shadcn/ui](https://ui.shadcn.com), built with Vite. Hobo itself needs none of it to
+run: the built page is in git, at `../src/hobo/dashboard_dist/`, and `dashboard.py`
+serves it from there.
+
+Needs Node 24 (`.node-version`).
+
+```sh
+npm install
+npm run dev      # the page with live reload, showing what a running Hobo answers at /state
+npm run build    # into ../src/hobo/dashboard_dist/; commit what it writes with the change
+npm run lint
+```
+
+`npm run dev` asks Hobo's dashboard at `http://127.0.0.1:8767`, so start Hobo first
+(`uv run hobo --dry-run`). `HOBO_DASHBOARD` names another address.
+
+- `src/lib/state.ts` holds the shape of `/state` and asks for it every second. A
+  field added to `Dashboard.state` in `dashboard.py` is added there too.
+- `src/panels/` has one file for each part of the page.
+- `src/components/ui/` are shadcn's components, added with
+  `npx shadcn@latest add <name>` and not edited by hand.
+
+The page is served under a content policy that lets it fetch from nowhere but Hobo
+(`POLICY` in `dashboard.py`): fonts and icons come from npm packages and are built in,
+and nothing is loaded from a CDN.
+
+Everything shown was said in a room or written by a model, so it is only ever put in
+as text: no `dangerouslySetInnerHTML`.

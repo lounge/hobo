@@ -1,0 +1,29 @@
+import { resolve } from "node:path"
+import tailwindcss from "@tailwindcss/vite"
+import react from "@vitejs/plugin-react"
+import { defineConfig } from "vite"
+
+// Where Hobo's own dashboard answers: `npm run dev` asks it for `/state`.
+const HOBO = process.env.HOBO_DASHBOARD ?? "http://127.0.0.1:8767"
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  // Relative, so the page works wherever Hobo serves it from.
+  base: "./",
+  resolve: {
+    alias: {
+      "@": resolve(import.meta.dirname, "./src"),
+    },
+  },
+  build: {
+    // Built into the Python package and kept in git: Hobo serves these files, and
+    // running it needs no Node.
+    outDir: resolve(import.meta.dirname, "../src/hobo/dashboard_dist"),
+    emptyOutDir: true,
+  },
+  server: {
+    // Hobo turns away a request under any name but its machine's, so the request is
+    // passed on under Hobo's own.
+    proxy: { "/state": { target: HOBO, changeOrigin: true } },
+  },
+})
