@@ -9,6 +9,7 @@ from contextlib import suppress
 
 import pytest
 from bindle.audio import SoundDeviceAudio, WavAudio
+from bindle_rig import FakeAudio
 
 
 class PortAudioError(Exception):
@@ -248,3 +249,60 @@ async def test_stopping_a_paused_speaker_drops_what_it_kept(sd, speaker):
     speaker.play(b"next", 24000)  # and it is not left paused for the next reply
     await asyncio.wait_for(speaker.drain(), 1)
     assert _written(sd) == held + len(b"next") and held < len(STEP) * 20
+
+
+# The rig's speaker (`FakeAudio`) is what the bindle's tests play replies on, so what they
+# rely on of it must hold of the real one. Each test below is run on both: the real one
+# over the pretend device, and the rig's. The rig's drain once waited for audio put in
+# after it, and for a pause that came when all had been played, as the real one does not.
+@pytest.fixture(params=["real", "rig"])
+def either(request):
+    """A speaker, and how to put 30 ms of audio in it."""
+    if request.param == "rig":
+        audio = FakeAudio(chunk_seconds=0.03)
+        yield audio, lambda: audio.play(b"pcm", 24000)
+        return
+    sd = request.getfixturevalue("sd")
+    sd.write_seconds = 0.01  # a step of 10 ms takes 10 ms to play
+    audio = SoundDeviceAudio(output_device="USB Speaker")
+    yield audio, lambda: audio.play(STEP * 3, 24000)
+    audio.close()
+
+
+async def test_drain_waits_for_what_was_put_in_before_it_and_not_after(either):
+    audio, put = either
+    put()
+    draining = asyncio.create_task(audio.drain())
+    await asyncio.sleep(0)  # it has begun
+    for _ in range(10):
+        put()  # 300 ms more
+    assert not draining.done()
+    await asyncio.wait_for(draining, 0.2)
+    audio.stop()
+
+
+async def test_a_pause_holds_up_drain_only_while_some_of_its_audio_is_left(either):
+    audio, put = either
+    put()
+    put()
+    audio.pause()
+    draining = asyncio.create_task(audio.drain())
+    await asyncio.sleep(0.15)
+    assert not draining.done()
+    audio.resume()
+    await asyncio.wait_for(draining, 1)
+    put()
+    await asyncio.sleep(0.1)  # played out
+    audio.pause()
+    await asyncio.wait_for(audio.drain(), 0.1)  # none of it is left to hold up
+    audio.stop()
+
+
+async def test_stop_ends_a_drain_held_up_by_a_pause(either):
+    audio, put = either
+    put()
+    audio.pause()
+    draining = asyncio.create_task(audio.drain())
+    await asyncio.sleep(0.05)
+    audio.stop()
+    await asyncio.wait_for(draining, 0.5)

@@ -28,6 +28,7 @@ class FakeAudio:
         self.pauses, self.resumes = 0, 0
         self.held = None  # while paused: the seconds left to play
         self.quiet_at = 0.0  # when the speaker falls silent
+        self.queued = 0.0  # seconds of audio put in so far, for drain()
         self.opened_at = None  # when the microphone was opened
 
     @property
@@ -46,15 +47,25 @@ class FakeAudio:
 
     def play(self, pcm, rate):
         self.played.append((pcm, rate))
+        self.queued += self.chunk_seconds
         if self.held is not None:
             self.held += self.chunk_seconds
         else:
             self.quiet_at = max(self.quiet_at, time.monotonic()) + self.chunk_seconds
 
+    def _left(self):
+        """Seconds of what was put in that are still to be played."""
+        return self.held if self.held is not None else max(0.0, self.quiet_at - time.monotonic())
+
     async def drain(self):
+        """As the real speaker's: it waits for what was put in before it, not for what
+        comes after, and a pause holds it up only while some of that is still to be
+        played. Waiting for later audio, and for a pause that came once all had played,
+        it took longer than the real one, which hid bugs that wait on it."""
         self.drains += 1
-        # stop() can cut it short, and a pause makes it longer.
-        while self.held is not None or self.quiet_at > time.monotonic():
+        until = self.queued
+        # stop() cuts it short, and a pause makes it longer.
+        while self.queued - self._left() < until - 1e-9:
             await asyncio.sleep(0.002)
 
     def stop(self):
