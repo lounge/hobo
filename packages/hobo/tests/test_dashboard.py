@@ -95,8 +95,9 @@ async def _say(engine, name="kitchen"):
 
 async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     assistant = FakeAssistant("The kitchen lights are on.",
-                              [ToolCall("set_light", {}, "ok", True),
-                               ToolCall("play_music", {}, "no speaker", False)])
+                              [ToolCall("set_light", {"room": "kitchen", "on": True}, "ok",
+                                        True, took=0.25),
+                               ToolCall("play_music", {}, "x" * 5000, False)])
     engine = _engine(assistant)
     _, url = await shown(engine, pretend=True)
     session = await _say(engine)
@@ -110,8 +111,13 @@ async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     [turn] = state["turns"]
     assert turn["bindle"] == "kitchen" and turn["heard"] == "turn on the kitchen lights"
     assert turn["reply"] == "The kitchen lights are on."
-    assert turn["tools"] == [{"name": "set_light", "ok": True},
-                             {"name": "play_music", "ok": False}]
+    # Each tool with what it was asked and what it answered, and how long it took.
+    light, music = turn["tools"]
+    assert light == {"name": "set_light", "ok": True, "ms": 250.0, "result": "ok",
+                     "arguments": {"room": "kitchen", "on": True}}
+    assert music["name"] == "play_music" and not music["ok"]
+    assert len(music["result"]) == 2000  # a long result is not kept whole
+    assert turn["kept"] == ""  # the reply was said as it was given
     assert 0 <= turn["stt_ms"] <= turn["first_audio_ms"] <= turn["total_ms"]
     assert state["home"] == {"description": "Kitchen: ceiling, counter",
                              "notes": ["Sonos: no speakers found."], "tools": ["set_light"]}

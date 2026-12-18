@@ -45,6 +45,9 @@ HELD_END_SILENCE_MS = 800
 SPEAKER_SPARE_SECONDS = 1.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
 KEPT_TURNS = 50  # the last commands answered, which the dashboard shows
+# As much of a tool's result as the dashboard is given: the news is long, and is kept
+# for every one of those turns.
+KEPT_RESULT = 2000
 
 
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
@@ -831,7 +834,11 @@ class Session:
         )
         e.turns.append({
             "at": time.time(), "bindle": self.name, "heard": text, "reply": turn.reply,
-            "tools": [{"name": c.name, "ok": c.ok} for c in turn.calls],
+            # The reply as the conversation keeps it, where rude mode said it otherwise.
+            "kept": turn.kept if turn.kept != turn.reply else "",
+            "tools": [{"name": c.name, "ok": c.ok, "arguments": c.arguments,
+                       "result": c.result[:KEPT_RESULT], "ms": c.took * 1000}
+                      for c in turn.calls],
             "stt_ms": stt_ms, "tool_ms": tool_ms, "first_audio_ms": first_audio_ms,
             "total_ms": since(),
         })

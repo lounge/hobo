@@ -13,12 +13,24 @@ export type Bindle = {
   saying: string
 }
 
+export type Call = {
+  name: string
+  ok: boolean
+  arguments: Record<string, unknown>
+  /** What the tool answered the model, cut short if it was long. */
+  result: string
+  /** How long the tool itself ran. */
+  ms: number
+}
+
 export type Turn = {
   at: number
   bindle: string
   heard: string
   reply: string
-  tools: { name: string; ok: boolean }[]
+  /** The reply as the conversation keeps it, where rude mode said it otherwise. */
+  kept: string
+  tools: Call[]
   stt_ms: number
   tool_ms: number | null
   first_audio_ms: number | null

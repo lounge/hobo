@@ -393,6 +393,24 @@ async def test_wrong_argument_names_are_still_reported_as_such():
     assert turn.calls[0].result.startswith("Error: bad arguments") and actions == []
 
 
+async def test_how_long_a_tool_took_is_kept_whether_it_worked_or_not():
+    async def slow():
+        await asyncio.sleep(0.02)
+        return "OK"
+
+    async def fails():
+        await asyncio.sleep(0.02)
+        raise ToolError("No.")
+
+    assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow),
+                                                  Tool("fails", "", {}, fails)], "",
+                          client=ScriptedClient())
+    for name, ok in (("slow", True), ("fails", False)):
+        call = await assistant._run_tool(name, "{}")
+        assert call.ok is ok and 0.015 < call.took < 1
+    assert (await assistant._run_tool("no_such", "{}")).took == 0
+
+
 async def test_a_tool_call_after_a_final_error_is_not_carried_out():
     # For a model server that ignores `tool_choice: none`.
     ran = []

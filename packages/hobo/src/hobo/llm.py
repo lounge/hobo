@@ -213,6 +213,7 @@ class ToolCall:
     ok: bool
     final: bool = False  # failed with nothing else worth trying
     spoken: bool = False  # the result was said as it is: it is the reply
+    took: float = 0.0  # seconds the tool itself ran, for the dashboard
 
 
 @dataclass
@@ -348,18 +349,20 @@ class Assistant:
             running = tool.handler(**args)
         except TypeError as e:
             return ToolCall(name, args, f"Error: bad arguments: {e}", False)
+        started = time.perf_counter()
         try:
-            started = time.perf_counter()
             result = await running
-            log.debug("tool %s took %.0fms", name, (time.perf_counter() - started) * 1000)
             if speaks and not said:  # a tool that did not say it piece by piece
                 aloud(result)
-            return ToolCall(name, args, result, True, spoken=speaks)
+            call = ToolCall(name, args, result, True, spoken=speaks)
         except ToolError as e:
-            return ToolCall(name, args, f"Error: {e}", False, e.final)
+            call = ToolCall(name, args, f"Error: {e}", False, e.final)
         except Exception as e:
             log.exception("tool %s failed", name)
-            return ToolCall(name, args, f"Error: {e}", False)
+            call = ToolCall(name, args, f"Error: {e}", False)
+        call.took = time.perf_counter() - started
+        log.debug("tool %s took %.0fms", name, call.took * 1000)
+        return call
 
     def _request(self, allow_tools: bool = True) -> dict:
         return {
