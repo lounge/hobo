@@ -55,7 +55,7 @@ Three packages under `packages/`:
   - `turns.py`: `KeptTurns` is the `Engine.turns` of a real home with a dashboard: the last turns, each also written to `config/turns.jsonl` as it is added, and read back at the start. `build_engine` puts it in; an `Engine` made any other way (a test, `--dry-run`) keeps its turns in memory.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply and starts each tool the moment its arguments are complete. Works with any OpenAI-compatible server.
   - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carries on without any that fail, and returns a `Home`: the tools plus a description of rooms and devices that goes into the system prompt. `fake_home` builds the pretend home.
-  - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`).
+  - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`). A change one system makes and another fails is `PartlyDone`, and kept for "undo" all the same.
 
 ### Things that span files
 

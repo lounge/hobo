@@ -228,6 +228,17 @@ async def test_a_failure_in_one_system_is_not_hidden_by_the_other(quick_confirm)
         await Lights(Combined([hue, plejd])).set_lights("kitchen", on=False)
 
 
+async def test_a_change_made_in_one_system_only_is_said_so_and_can_be_undone(quick_confirm):
+    hue, plejd = FakeHue(), _plejd(deaf=True)
+    lights = Lights(Combined([hue, plejd]))
+    with pytest.raises(ToolError, match="Only some of the lights in Kitchen changed") as e:
+        await lights.set_lights("kitchen", on=False)
+    assert e.value.final  # as the failure itself was: nothing else is to be tried
+    assert hue.log == [("set_state", "Kitchen", {"on": False})]
+    assert "Kitchen restored" in await lights.undo_lights()
+    assert hue.log[-1] == ("restore", "Kitchen")
+
+
 async def test_scenes_still_work_through_the_combined_systems():
     lights, hue, _ = _both()
     await lights.activate_scene("relax", room="bedroom")

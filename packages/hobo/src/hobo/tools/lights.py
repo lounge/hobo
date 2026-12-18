@@ -60,6 +60,10 @@ class Unsupported(ToolError):
     """The lights asked cannot do this at all, such as a colour on a plain dimmer."""
 
 
+class PartlyDone(ToolError):
+    """The change was made by one light system and failed in another: some lights changed."""
+
+
 class LightClient(Protocol):
     """One light system. `Lights` offers the tools on top of it."""
 
@@ -123,16 +127,20 @@ class Combined:
         # A system that cannot do this is skipped when another one can, so "make the
         # kitchen red" still works there. A real failure is always reported.
         real = [e for e in errors if not isinstance(e, Unsupported)]
-        if real:
-            raise real[0]
         if errors and len(errors) == len(results):
-            raise errors[0]
+            raise (real or errors)[0]
         # The colour went to the lights that have colour. The others still take a
         # brightness asked with it, or the answer's brightness would not be true of them.
         plain = {k: v for k, v in state.items() if k not in COLOUR_KEYS}
         if errors and "brightness" in plain:
             await asyncio.gather(*(c.set_state(t, **plain) for (c, t), r in zip(parts, results)
                                    if isinstance(r, Unsupported)))
+        if real:
+            # Not said as a plain failure: the lights of the other system did change, and
+            # the user is to hear so, and be able to have them put back.
+            raise PartlyDone(f"Only some of the lights in {target.name} changed; the others "
+                             f"failed: {real[0]}",
+                             final=getattr(real[0], "final", False)) from real[0]
 
     async def recall_scene(self, scene: Scene) -> None:
         for client in self.clients:
@@ -257,7 +265,11 @@ class Lights:
         if not state:
             raise ToolError("Nothing to change: give on, brightness or color.")
         before = self.client.snapshot(t)
-        await self.client.set_state(t, **state)
+        try:
+            await self.client.set_state(t, **state)
+        except PartlyDone:
+            self._remember(t, before)  # some did change: "undo" is to put them back
+            raise
         self._remember(t, before)
         done = [f"{k}={v}" for k, v in (("on", on), ("brightness", brightness), ("color", color))
                 if v is not None]
