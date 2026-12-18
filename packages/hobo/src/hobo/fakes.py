@@ -6,7 +6,7 @@ be compared without touching the real home.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -215,8 +215,9 @@ class FakeSpotify:
         found = match_name(query, items, lambda i: i.title)
         return [found] if found else []
 
-    def tracks(self, item: Item, limit: int, shuffle: bool) -> list[str]:
-        return [item.id] if item.kind == "track" else [f"{item.id}#{n}" for n in range(1, 6)]
+    def tracks(self, item: Item, shuffle: bool) -> Iterator[list[str]]:
+        # In parts, as the real one gives them. Everything here is short: one part.
+        yield [item.id] if item.kind == "track" else [f"{item.id}#{n}" for n in range(1, 6)]
 
 
 # What the outside world answers in the pretend home, by address.

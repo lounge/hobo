@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import random
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ..config import config_dir
@@ -16,7 +17,7 @@ from ..config import config_dir
 log = logging.getLogger(__name__)
 
 PAGE = 100  # most entries the service returns per request
-SHUFFLE_PAGES = 2  # random pages sampled from a long playlist
+SHUFFLE_PAGES = 2  # random pages of a long playlist read before the music starts
 
 
 @dataclass(frozen=True)
@@ -113,21 +114,45 @@ class SpotifyLibrary:
         )["searchResult"]
         return [item for item in self._items(result) if item.playable]
 
-    def tracks(self, item: Item, limit: int, shuffle: bool) -> list[str]:
-        """Track ids to queue for an item: at most `limit`, random ones if `shuffle`."""
+    def tracks(self, item: Item, shuffle: bool) -> Iterator[list[str]]:
+        """Track ids to queue for an item, in parts: all of them, in random order if `shuffle`.
+
+        The first part costs a request or two, so music can start on it. The
+        rest of a long playlist or album is only read when the next part is
+        asked for, which the caller does once the music plays.
+        """
         if item.kind == "track":
-            return [item.id]
+            yield [item.id]
+            return
         container = item.id.replace("spotify:artist:", "spotify:artistTopTracks:")
+
+        def playable(start: int, count: int = PAGE) -> tuple[int, int, list[str]]:
+            total, page = self._browse(container, start, count)
+            return total, len(page), [t.id for t in page if t.kind == "track" and t.playable]
+
         if not shuffle:
-            _, page = self._browse(container, 0, min(limit, PAGE))
-            return [t.id for t in page if t.kind == "track" and t.playable][:limit]
-        total, _ = self._browse(container, 0, 1)
-        # A playlist can hold thousands of tracks. Look at a few random stretches
-        # of it rather than reading it all.
+            start = 0
+            while True:
+                total, read, ids = playable(start)
+                if ids:
+                    yield ids
+                start += read
+                if not read or start >= total:
+                    return
+        total, _, _ = playable(0, 1)
+        # A playlist can hold thousands of tracks, and reading it all would keep
+        # the user waiting. Music starts on a few random stretches of it.
         starts = list(range(0, max(total, 1), PAGE))
-        ids: list[str] = []
-        for start in random.sample(starts, min(SHUFFLE_PAGES, len(starts))):
-            ids += [t.id for t in self._browse(container, start)[1]
-                    if t.kind == "track" and t.playable]
-        random.shuffle(ids)
-        return ids[:limit]
+        random.shuffle(starts)
+
+        def mixed(pages: list[int]) -> list[str]:
+            ids = [t for start in pages for t in playable(start)[2]]
+            random.shuffle(ids)
+            return ids
+
+        if first := mixed(starts[:SHUFFLE_PAGES]):
+            yield first
+        # The rest is mixed as a whole, so that it is not one stretch of the
+        # playlist after another.
+        if rest := mixed(starts[SHUFFLE_PAGES:]):
+            yield rest

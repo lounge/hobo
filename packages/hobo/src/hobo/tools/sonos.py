@@ -13,7 +13,7 @@ import random
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import requests
 
@@ -39,7 +39,6 @@ EVERYWHERE_SAID = re.compile(
     r"(whole|entire) (house|home|apartment|flat))\b", re.IGNORECASE)
 # "In the bedroom only": the room is to leave the rooms it plays together with.
 ALONE = re.compile(r"\b(only|alone|by itself|nowhere else)\b", re.IGNORECASE)
-QUEUE_TRACKS = 50  # tracks queued for a playlist or artist: a few hours of music
 START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
 START_ATTEMPTS = 3  # tracks tried before giving up on starting
 QUEUE_BATCH = 8  # tracks added per request while topping up the queue
@@ -461,10 +460,12 @@ class Sonos:
         """Start a Spotify item at once and fill the rest of the queue afterwards.
 
         Queueing a whole long playlist takes a speaker from twenty seconds to
-        minutes, so only a selection is queued, one track first.
+        minutes, so one track is queued first. Only a part of a long playlist is
+        even read before that: the rest is, and is queued, while the music plays.
         """
         began = time.monotonic()
-        ids = self.spotify.tracks(item, QUEUE_TRACKS, shuffle=item.kind == "playlist")
+        parts = self.spotify.tracks(item, shuffle=item.kind == "playlist")
+        ids = next(parts, [])
         if not ids:
             raise ToolError(f"{item.title} has nothing that can be played.", final=True)
         looked_up = time.monotonic()
@@ -503,22 +504,33 @@ class Sonos:
                      where, time.monotonic() - began, looked_up - began, len(refused))
             rest = [t for t in ids if t != first and t not in refused]
             return (f"OK: playing {item.label} in {where}",
-                    lambda: self._top_up(speaker, lock, ticket, rest, item.title))
+                    lambda: self._top_up(speaker, lock, ticket,
+                                         itertools.chain([rest], parts), item.title))
 
         return self._with_queue(speaker, lock, ticket, start, item.label, where)
 
-    def _top_up(self, speaker, lock: threading.Lock, ticket: int, rest: list[str],
-                title: str) -> None:
-        """Queue the rest of the tracks, in batches, until other music is put on there."""
+    def _top_up(self, speaker, lock: threading.Lock, ticket: int,
+                parts: Iterable[list[str]], title: str) -> None:
+        """Queue the rest of the tracks, in batches, until other music is put on there.
+
+        `parts` may read the rest of a long playlist as it is gone through, so
+        that too happens here, after the music has started. A playlist of
+        thousands takes minutes, a few tracks at a time with a pause between.
+        """
         def top_up() -> None:
+            began, queued = time.monotonic(), 0
             try:
-                for i in range(0, len(rest), QUEUE_BATCH):
-                    with lock:
-                        if self._generation.get(speaker.uid) != ticket:
-                            return  # something else has been started since
-                        self._add_tracks(speaker, rest[i:i + QUEUE_BATCH])
-                    if self._background:
-                        time.sleep(TOP_UP_PAUSE_SECONDS)
+                for part in parts:
+                    for i in range(0, len(part), QUEUE_BATCH):
+                        with lock:
+                            if self._generation.get(speaker.uid) != ticket:
+                                return  # something else has been started since
+                            self._add_tracks(speaker, part[i:i + QUEUE_BATCH])
+                        queued += len(part[i:i + QUEUE_BATCH])
+                        if self._background:
+                            time.sleep(TOP_UP_PAUSE_SECONDS)
+                log.info("%s: %d more tracks queued after %.0fs", title, queued,
+                         time.monotonic() - began)
             except Exception:
                 log.exception("could not queue the rest of %s", title)
 

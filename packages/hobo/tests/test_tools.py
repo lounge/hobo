@@ -367,6 +367,49 @@ async def test_own_playlist_starts_on_one_track_then_fills_the_queue():
                    ("queue", "Bedroom", "spotify:playlist:musik#2", 4)]
 
 
+async def test_the_rest_of_a_long_playlist_is_read_and_queued_once_the_music_plays():
+    log: list = []
+
+    class LongPlaylists(FakeSpotify):
+        def tracks(self, item, shuffle):
+            yield [f"{item.id}#{n}" for n in range(1, 4)]
+            log.append("read the rest")
+            yield [f"{item.id}#{n}" for n in range(4, 24)]
+
+    s = fake_sonos(log, spotify=LongPlaylists())
+    await s.sonos_play_music("musik", room="bedroom")
+    assert log == [("queue", "Bedroom", "spotify:playlist:musik#1", 1),
+                   ("play_from_queue", "Bedroom"),
+                   ("drop", "Bedroom", 1, 3),
+                   ("queue", "Bedroom", "spotify:playlist:musik#2", 2),
+                   "read the rest",
+                   ("queue", "Bedroom", "spotify:playlist:musik#4", 8),
+                   ("queue", "Bedroom", "spotify:playlist:musik#12", 8),
+                   ("queue", "Bedroom", "spotify:playlist:musik#20", 4)]
+    assert s.speakers[0].queue_size == 23
+
+
+async def test_other_music_started_meanwhile_leaves_the_rest_of_a_playlist_unread():
+    log: list = []
+
+    class LongPlaylists(FakeSpotify):
+        def tracks(self, item, shuffle):
+            yield [f"{item.id}#{n}" for n in range(1, 4)]
+            log.append("read the rest")
+            yield [f"{item.id}#4"]
+
+    s = fake_sonos(log, spotify=LongPlaylists())
+    real_add = s._add_tracks
+
+    def add_then_switch(speaker, ids):
+        real_add(speaker, ids)
+        s._generation[speaker.uid] += 1  # the user asks for something else
+
+    s._add_tracks = add_then_switch
+    await s.sonos_play_music("musik", room="bedroom")
+    assert "read the rest" not in log
+
+
 async def test_name_is_looked_up_as_playlist_then_station_then_artist_song_album():
     s, log = _spotify_sonos()
     assert "the playlist Jobb" in await s.sonos_play_music("jobb", room="kitchen")
