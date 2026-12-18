@@ -66,6 +66,11 @@ def _alone(text: str) -> bool:
     return len(words.split()) <= ALONE_WORDS and not MORE.search(words)
 
 
+def asks_to_look(text: str) -> bool:
+    """Whether what was said plainly asks for a look through the camera."""
+    return bool(LOOKS.search(_plain(text)))
+
+
 def _rude_case(asked: str, reply: str, name: str) -> str:
     return f"Asked: {asked}\nReply: {reply}\nName: {name}"
 
@@ -113,6 +118,20 @@ LEAVES_RUDE = re.compile(
 MORE = re.compile(r"\b(and|then|also|plus)\b")
 ALONE_WORDS = 12
 BACK_TO_NORMAL = "Okay, back to normal."
+# What plainly asks for a look through the camera. Not left to the model either: asked
+# alone it looks every time, but after a few questions it had answered with the same stock
+# line ("what are you doing?", "what are you saying?") it took "what are you seeing?" for
+# one more of them and said it had no camera, and told that it has one it asked what to
+# look for. Asked a second time it gave the first answer again, of a picture by then old.
+# Only these are taken here; anything else about what is in front of it ("is there anyone
+# at the door?") is the model's to read.
+LOOKS = re.compile(
+    r"\bwhat (do|can) you see\b"
+    r"|\bwhat are you (seeing|looking at)\b"
+    r"|\bwhat am i (holding|wearing)\b"
+    r"|\b(do|can) you see (me|us|this|that|it|anything|anyone|anybody|someone|somebody)\b"
+    r"|\blook(ing)? (at|through|into|in) (the|your|my) cameras?\b"
+    r"|\b(use|check) (the|your) cameras?\b")
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
 # Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
 GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
@@ -377,6 +396,8 @@ class Assistant:
                 if alone:
                     return await self._back_to_normal(turn, start, on_text)
                 self.rude = False
+            elif alone and "look" in self.tools and asks_to_look(text):
+                return await self._look(turn, start, on_text)
             try:
                 return await self._answer(turn, start, on_text)
             except Exception as e:
@@ -435,6 +456,17 @@ class Assistant:
         if on_text:
             on_text(BACK_TO_NORMAL)
         return self._said_as_it_is(turn, start, BACK_TO_NORMAL)
+
+    async def _look(self, turn: Turn, start: float,
+                    on_text: Callable[[str], None] | None) -> Turn:
+        """Look through the camera and answer with what is seen, without the model: the
+        tool says it while it is being made, as when the model calls it alone."""
+        call = await self._call(turn, start, "look", {}, on_text)
+        if call.spoken:
+            return self._said_as_it_is(turn, start, speakable(call.result).strip())
+        # It could not look, or there is nobody to say it to as it comes: the model
+        # puts it into words, as it does what any tool gives.
+        return await self._answer(turn, start, on_text, allow_tools=not call.final)
 
     def _cut_short(self, before: int, partial: str) -> None:
         """Tidy the conversation after a turn that was interrupted.
@@ -498,10 +530,9 @@ class Assistant:
         return rude if rude != groan else hear(reply, rude)
 
     async def _answer(
-        self, turn: Turn, start: float, on_text: Callable[[str], None] | None
+        self, turn: Turn, start: float, on_text: Callable[[str], None] | None,
+        allow_tools: bool = True,
     ) -> Turn:
-        allow_tools = True
-
         def hear(text: str, so_far: str = "") -> str:
             """Pass on a piece of the reply that is said. Returns the reply with it."""
             if turn.first_text_at is None and (so_far + text).strip():

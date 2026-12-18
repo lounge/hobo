@@ -135,6 +135,10 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("what do you see", [asks("look")]),
     ("is there anyone at the door", [asks("look")]),
     ("what am I holding", [asks("look")]),
+    # Asked after small talk that was answered with a stock line or two: "what are you
+    # seeing" was then one more of those, and answered "I don't have access to cameras".
+    (("what are you doing", "turn off the bedroom lights", "what are you saying",
+      "what are you seeing"), [("set_state", "Bedroom", {"on": False}), asks("look")]),
     # Something to do and something to answer, in one breath.
     ("turn on the kitchen lights and tell me the weather",
      [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),

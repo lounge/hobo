@@ -92,8 +92,9 @@ class Vision:
     def tools(self) -> list[Tool]:
         return [Tool(
             "look",
-            "Look through the camera now. For \"what do you see\", who is there, what the "
-            "user is holding up. Never ask what to look for: call it.",
+            "Look through the camera now: this is how you see. For \"what do you see\" or "
+            "\"what are you seeing\", who is there, what the user is holding up. Never ask "
+            "what to look for: call it.",
             {
                 "type": "object",
                 "properties": {"question": {"type": "string",

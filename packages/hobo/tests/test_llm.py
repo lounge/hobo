@@ -14,6 +14,7 @@ from hobo.llm import (
     NAMES,
     RUDE,
     Assistant,
+    asks_to_look,
     leaves_rude,
     new_client,
     part_of_day,
@@ -514,12 +515,91 @@ async def test_what_a_tool_that_speaks_found_is_the_reply_without_asking_the_mod
     client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])])
     assistant, _ = _assistant(client)
     spoken = []
-    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    turn = await assistant.ask("is anyone at the door", on_text=spoken.append)
     assert turn.reply == SEEN and spoken == [SEEN] and turn.first_text_at is not None
     assert len(client.requests) == 1  # the model was not asked to say it in its own words
     # And knows afterwards what it told the user.
     assert [m["role"] for m in assistant.history] == ["user", "assistant", "tool", "assistant"]
     assert assistant.history[-1] == {"role": "assistant", "content": SEEN}
+
+
+@pytest.mark.parametrize("said", [
+    "What are you seeing?", "Hey, Hobo, what are you seeing?", "What do you see?",
+    "what am I holding", "Can you see me?", "what are you looking at",
+    "Me, look at the cameras, what are you saying?",  # as it was heard
+])
+async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
+    client = ScriptedClient()  # the model is not asked: it has nothing to answer with
+    assistant, actions = _assistant(client)
+    # After small talk answered with a stock line or two, the model took "what are you
+    # seeing?" for more of it and said that it had no camera.
+    assistant.history += [{"role": "user", "content": "what are you doing"},
+                          {"role": "assistant", "content": "I'm here to help."}] * 3
+    spoken = []
+    turn = await assistant.ask(said, on_text=spoken.append)
+    assert turn.reply == SEEN and spoken == [SEEN] and [c.name for c in turn.calls] == ["look"]
+    assert turn.first_tool_at is not None and turn.first_text_at is not None
+    # Asked what the person said, not a wording of the model's.
+    assert actions == [("info", "look", {})] and utterance.get() == said
+    # In the conversation as if the model had called it: the call with its result, which
+    # the model server insists on having together, and what was said.
+    call, result, reply = assistant.history[-3:]
+    assert call["tool_calls"][0]["function"] == {"name": "look", "arguments": "{}"}
+    assert result == {"role": "tool", "tool_call_id": call["tool_calls"][0]["id"],
+                      "content": SEEN}
+    assert reply == {"role": "assistant", "content": SEEN}
+
+
+async def test_asked_again_it_looks_again():
+    assistant, actions = _assistant(ScriptedClient())
+    for _ in range(2):  # the model gave its first answer a second time, of an old picture
+        await assistant.ask("what are you seeing", on_text=lambda text: None)
+    assert actions == [("info", "look", {})] * 2
+
+
+@pytest.mark.parametrize("said", [
+    "What are you saying?", "What are you doing?", "you have a camera", "look up Ada Lovelace",
+    "can you see if the kitchen lights are on", "do you see what I mean", "see you later",
+    "is there anyone at the door", "look at the weather", "turn on the kitchen lights",
+])
+def test_what_is_not_taken_for_a_request_to_look(said):
+    assert not asks_to_look(said)
+
+
+async def test_a_look_asked_for_with_something_else_is_left_to_the_model():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":false}', "a")]),
+         _chunk(tool_calls=[_tool(1, "look", "{}", "b")])],
+        [_chunk("The office is off, and someone is at the door.")],
+    )
+    assistant, actions = _assistant(client)
+    turn = await assistant.ask("turn off the lights in the office and tell me what you see")
+    assert [c.name for c in turn.calls] == ["set_lights", "look"] and len(actions) == 2
+
+
+async def test_a_look_that_fails_is_explained_by_the_model_which_may_try_nothing_else():
+    client = ScriptedClient([_chunk("I cannot see right now.")])
+    assistant, _ = _assistant(client)
+
+    async def blind(**_):
+        raise ToolError("Could not look: the camera could not be opened.", final=True)
+
+    assistant.tools["look"].handler = blind
+    spoken = []
+    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    assert spoken == ["I cannot see right now."] == [turn.reply]
+    assert [(c.name, c.ok) for c in turn.calls] == [("look", False)]
+    [request] = client.requests
+    assert request["tool_choice"] == "none"
+    assert request["messages"][-1]["content"].startswith("Error: Could not look")
+
+
+async def test_without_a_camera_tool_the_question_is_the_models():
+    client = ScriptedClient([_chunk("I have no eyes.")])
+    assistant, _ = _assistant(client)
+    del assistant.tools["look"]  # no vision model is set
+    turn = await assistant.ask("what do you see")
+    assert turn.reply == "I have no eyes." and not turn.calls
 
 
 async def test_a_tool_that_speaks_does_not_when_more_was_asked_for():
@@ -544,7 +624,7 @@ async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
 
     assistant.tools["look"].handler = blind
     spoken = []
-    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    turn = await assistant.ask("is anyone at the door", on_text=spoken.append)
     assert spoken == ["I cannot see right now."] == [turn.reply]
 
 
