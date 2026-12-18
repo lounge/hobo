@@ -73,6 +73,9 @@ LOAD_WAIT_SECONDS = 2.5  # how long to wait for a playlist to queue before answe
 LOAD_TIMEOUT_SECONDS = 120  # how long a very long playlist may take to queue
 QUEUE_WAIT_SECONDS = 3.0  # how long new music waits for an earlier change to the queue
 TOP_UP_PAUSE_SECONDS = 0.5  # between batches, to leave the speaker room for other commands
+# Waits before a batch the speaker refused is tried again. Each is longer than SoCo
+# keeps the rooms' grouping (5 s), so the check whether the speaker still leads is fresh.
+QUEUE_RETRY_SECONDS = (10, 60, 180)
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -117,6 +120,15 @@ def _add_share_link(speaker, link: str) -> None:
     # A playlist of thousands of tracks takes the speaker longer to queue than
     # the library's default 20 s request timeout.
     ShareLinkPlugin(speaker).add_share_link_to_queue(link, timeout=LOAD_TIMEOUT_SECONDS)
+
+
+def _follows(speaker) -> str | None:
+    """The room `speaker` now plays along with, if it no longer leads its own."""
+    try:
+        leader = speaker.group.coordinator
+    except Exception:  # noqa: BLE001 - out of reach for now: it may well still lead
+        return None
+    return None if leader.uid == speaker.uid else leader.player_name
 
 
 def _drop_from_queue(speaker, first: int, count: int) -> None:
@@ -719,10 +731,9 @@ class Sonos:
             try:
                 for part in parts:
                     for i in range(0, len(part), QUEUE_BATCH):
-                        with lock:
-                            if self._generation.get(speaker.uid) != ticket:
-                                return  # something else has been started since
-                            self._add_tracks(speaker, part[i:i + QUEUE_BATCH])
+                        if not self._add_batch(speaker, lock, ticket, part[i:i + QUEUE_BATCH],
+                                               title, queued):
+                            return
                         queued += len(part[i:i + QUEUE_BATCH])
                         if self._background:
                             time.sleep(TOP_UP_PAUSE_SECONDS)
@@ -736,6 +747,41 @@ class Sonos:
             threading.Thread(target=top_up, daemon=True).start()
         else:
             top_up()
+
+    def _add_batch(self, speaker, lock: threading.Lock, ticket: int, ids: list[str],
+                   title: str, queued: int) -> bool:
+        """Queue one batch of a top-up; False when the rest is not to be queued.
+
+        A speaker refuses a batch now and then (UPnP 800, "not a coordinator") with
+        nothing changed that Hobo knows of, and one refusal lost the rest of a
+        4000-track playlist. It is tried again a little later, and only given up on
+        if it is still refused. A speaker that now follows another room is no longer
+        playing its own queue: that refusal is the end of it, not a failure.
+        """
+        from soco.exceptions import SoCoException
+
+        for wait in (*QUEUE_RETRY_SECONDS, None):
+            with lock:  # not held while waiting: commands in the meantime need it
+                if self._generation.get(speaker.uid) != ticket:
+                    return False  # something else has been started since
+                try:
+                    self._add_tracks(speaker, ids)
+                    return True
+                except (SoCoException, requests.exceptions.RequestException) as e:
+                    refused = e
+            if leader := _follows(speaker):
+                log.info("%s: no more queued, as %s now plays with %s", title,
+                         speaker.player_name, leader)
+                return False
+            if wait is None:
+                break
+            log.info("%s: %s refused %d tracks (%s), trying again in %ds", title,
+                     speaker.player_name, len(ids), refused, wait)
+            if self._background:
+                time.sleep(wait)
+        log.warning("%s: stopped queueing after %d more tracks, as %s kept refusing them "
+                    "(%s)", title, queued, speaker.player_name, refused)
+        return False
 
     def _started(self, speaker) -> bool:
         """True once the speaker is really playing; False if it gave up or stalled."""

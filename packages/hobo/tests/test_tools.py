@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -701,6 +702,59 @@ async def test_starting_something_else_stops_the_previous_top_up():
     await s.sonos_play_music("musik", room="bedroom")
     assert [e for e in log if e[0] == "queue"] == [
         ("queue", "Bedroom", "spotify:playlist:musik#1", 1)]
+
+
+def _refusing(s, log: list, times: int):
+    """Have the speaker refuse the first `times` batches after the track that starts."""
+    from soco.exceptions import SoCoUPnPException
+
+    real_add, refusals = s._add_tracks, [times]
+
+    def add(sp, ids):
+        if len(log) > 1 and refusals[0] > 0:  # not the first track: that one starts it
+            refusals[0] -= 1
+            log.append(("refused", sp.player_name))
+            raise SoCoUPnPException("UPnP Error 800 received:  from 192.168.0.7", "800", "")
+        real_add(sp, ids)
+
+    s._add_tracks = add
+
+
+async def test_a_batch_the_speaker_refuses_once_is_queued_on_the_next_try():
+    # A Sonos Amp refused one batch near the end of a 4000-track playlist, and the
+    # rest went unqueued.
+    s, log = _spotify_sonos()
+    _refusing(s, log, 1)
+    await s.sonos_play_music("musik", room="bedroom")
+    assert [e[0] for e in log if e[0] in ("queue", "refused")] == ["queue", "refused", "queue"]
+    assert s.speakers[0].queue_size == 5
+
+
+async def test_a_speaker_that_keeps_refusing_is_given_up_on_without_a_traceback(caplog):
+    s, log = _spotify_sonos()
+    _refusing(s, log, 99)
+    await s.sonos_play_music("musik", room="bedroom")
+    assert [e[0] for e in log].count("refused") == 4  # the first try and three more
+    assert "kept refusing" in caplog.text and "Traceback" not in caplog.text
+
+
+async def test_a_speaker_that_now_follows_another_room_is_not_tried_again(caplog):
+    # Grouped in the Sonos app, so Hobo did not know: it refuses as "not a coordinator".
+    caplog.set_level(logging.INFO, logger="hobo.tools.sonos")
+    s, log = _spotify_sonos()
+    bedroom, kitchen, _ = s.speakers
+    _refusing(s, log, 99)
+    real_add = s._add_tracks
+
+    def add(sp, ids):
+        if len(log) > 1:  # the music has started: now the user groups the rooms
+            bedroom.group = SimpleNamespace(coordinator=kitchen, members=[kitchen, bedroom])
+        real_add(sp, ids)
+
+    s._add_tracks = add
+    await s.sonos_play_music("musik", room="bedroom")
+    assert [e[0] for e in log].count("refused") == 1
+    assert "now plays with Kitchen" in caplog.text and "kept refusing" not in caplog.text
 
 
 async def test_play_saved_with_unknown_name_starts_nothing(sonos):

@@ -94,6 +94,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The dashboard says Hobo does not answer once its stream has been silent for 25 seconds, and connects again: a Hobo that hung, or a connection lost while the machine slept, left the page saying "live" over what it had last been sent. A part of the page that fails on what it was sent says so in its place, where one turn of an unexpected shape left the page blank
 - [x] A bindle with the wrong token stops and says why, where it tried again every two seconds for ever, with a warning each time
 - [x] A command may be `max_seconds` (15) long from its first word: they were counted from the wake word, so one begun after a pause had less
+- [x] A batch of a long playlist that the speaker refuses while the rest is queued is tried again (after 10 s, a minute, three minutes), and only then given up on, in one line of the log: a Sonos Amp leading three rooms refused one (UPnP 800, "not a coordinator") twelve minutes into a 4000-track playlist, with nothing changed that Hobo knew of, and the rest went unqueued with a traceback. Why it refused is not known; the same playlist queued whole after a restart. A speaker that now plays along with another room (grouped in the Sonos app) is no longer playing its own queue: the queueing stops there, as it does when Hobo groups it
 
 ## Talking
 
