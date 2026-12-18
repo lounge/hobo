@@ -107,10 +107,35 @@ def _number(value) -> float:
 _CLOCK = re.compile(r"(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?(?::\d{2})?\s*(a|p)?\.?\s*(?:m\.?)?",
                     re.IGNORECASE)
 # In what the user said: "7 pm" as Whisper writes it ("7 p.m.", "7PM"), or the part of the day.
-_HALF = re.compile(r"\d\s*(a|p)\.?\s?m\b", re.IGNORECASE)
+_HALF = re.compile(r"\b(\d{1,2})(?:[:.]\d{2})?\s*(a|p)\.?\s?m\b", re.IGNORECASE)
 _AT = re.compile(r"\bat\s+(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?\b", re.IGNORECASE)  # "at 2110"
-_MORNING = re.compile(r"\b(morning)\b", re.IGNORECASE)
-_EVENING = re.compile(r"\b(afternoon|evening|tonight|night)\b", re.IGNORECASE)
+_MORNING = re.compile(r"^morning$")
+_EVENING = re.compile(r"^(afternoon|evening|tonight|night)$")
+# Not "tomorrow's meeting": that is what to be reminded of, not when.
+_TOMORROW = re.compile(r"^tomorrow$")
+_TODAY = re.compile(r"^(today|tonight)$")
+# "Good night, wake me at 7" is said at night, and means the morning.
+_GREETING = re.compile(r"\bgood (morning|afternoon|evening|night)\b", re.IGNORECASE)
+# How many words from the hour a word about it may be: "at 7 tomorrow morning",
+# "tomorrow at 7", "7 in the evening". What was said before a question the assistant
+# asked is in `said` too ("what's the weather tonight? ... wake me at 7"), and is not.
+_NEAR = 4
+# Before this hour "tomorrow" is the day about to begin: at one at night, "wake me at 7
+# tomorrow" is in six hours, not thirty.
+_SMALL_HOURS = 5
+
+
+def _near(word: re.Pattern, said: str, hour: int) -> bool:
+    """Whether a word matching `word` was said about the hour: near where it was said,
+    or anywhere when the hour was not said in figures (Whisper writes it so, mostly)."""
+    words = [w.strip(".,!?;:'\"").lower() for w in _GREETING.sub(" ", said).split()]
+    hours = [i for i, w in enumerate(words)
+             if (m := re.match(r"(\d{1,2})(?:[:.]?\d{2})?(?:[ap]\.?m\.?)?$", w))
+             and int(m[1]) % 12 == hour % 12]
+    found = [i for i, w in enumerate(words) if word.match(w)]
+    if not hours:
+        return bool(found)
+    return any(abs(i - j) <= _NEAR for i in found for j in hours)
 
 
 def clock_time(at: str, now: datetime, said: str = "") -> datetime:
@@ -125,10 +150,13 @@ def clock_time(at: str, now: datetime, said: str = "") -> datetime:
     if hour > 23 or minute > 59:
         raise ToolError(f"'{at}' is not a time of day. Give it as hours and minutes, like 19:00.")
     half = (found[3] or "").lower()
-    if not half and (heard := _HALF.search(said)):
-        half = heard[1].lower()
     if not half:
-        half = "a" if _MORNING.search(said) else "p" if _EVENING.search(said) else ""
+        # "7 pm" said of this hour, not of another one in the same breath.
+        half = next((m[2].lower() for m in _HALF.finditer(said)
+                     if int(m[1]) % 12 == hour % 12), "")
+    if not half:
+        half = ("a" if _near(_MORNING, said, hour)
+                else "p" if _near(_EVENING, said, hour) else "")
     if hour > 12 or hour == 0:
         hours = [hour]  # only one reading: 19:00, 00:30
     elif half:
@@ -136,13 +164,11 @@ def clock_time(at: str, now: datetime, said: str = "") -> datetime:
     else:
         hours = [hour, (hour + 12) % 24]
     day = now.date()
-    tomorrow = "tomorrow" in said.lower()
-    if tomorrow:
+    tomorrow = _near(_TOMORROW, said, hour) and not _near(_TODAY, said, hour)
+    if tomorrow and now.hour >= _SMALL_HOURS:
         day += timedelta(days=1)
     times = [datetime(day.year, day.month, day.day, h, minute) for h in hours]
-    if not tomorrow:
-        times = [t if t > now else t + timedelta(days=1) for t in times]
-    return min(times)
+    return min(t if t > now else t + timedelta(days=1) for t in times)
 
 
 class Timers:

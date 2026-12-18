@@ -146,7 +146,10 @@ it again.
 - It is said once. Nothing rings until stopped.
 - "Stop" or the wake word silences it. After the wake word it is said once
   more after your command.
-- "At seven" is the next seven o'clock, morning or evening. The reply names
+- "At seven" is the next seven o'clock, morning or evening, unless you say
+  which: "7 pm", "seven in the morning", "at 7 tonight". "Tomorrow" counts
+  when it is said of the time ("tomorrow at 7", not "to plan tomorrow's
+  meeting"), and after midnight it means the morning ahead. The reply names
   the time it took.
 - Timers survive a restart. One that ran out meanwhile is said as soon as a
   bindle connects.

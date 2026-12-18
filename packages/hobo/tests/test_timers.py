@@ -43,6 +43,18 @@ def _at(day: int, hour: int, minute: int = 0) -> datetime:
     # "Tomorrow" is tomorrow, also when that time is still to come today.
     ("9", _at(17, 8), "remind me tomorrow at 9", _at(18, 9)),
     ("19:00", NOON, "tomorrow at 7 pm", _at(18, 19)),
+    ("7", _at(17, 22), "wake me up tomorrow morning at 7", _at(18, 7)),
+    # Except in the small hours, when it is the day about to begin.
+    ("7", _at(17, 1), "wake me up at 7 tomorrow", _at(17, 7)),
+    # A word about something else is not about when.
+    ("9", _at(17, 8), "remind me at 9 to plan tomorrow's meeting", _at(17, 9)),
+    ("10", _at(17, 20), "remind me at 10 tonight to pack for tomorrow", _at(17, 22)),
+    ("7", _at(17, 23), "Good night, wake me up at 7", _at(18, 7)),
+    ("7", _at(17, 10), "Good morning. Remind me at 7 to call mom", _at(17, 19)),
+    # Nor is what was said before a question the assistant asked, which is in it too.
+    ("7", _at(17, 15), "what's the weather tonight yes, wake me up at 7", _at(17, 19)),
+    ("8", _at(17, 15), "the show is at 7 pm. Remind me at 8", _at(17, 20)),
+    ("8", _at(17, 6), "the show is at 7 pm. Remind me at 8", _at(17, 8)),
 ])
 def test_a_time_of_day_is_the_next_time_the_clock_shows_it(at, now, said, expected):
     assert clock_time(at, now, said) == expected
