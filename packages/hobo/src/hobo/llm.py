@@ -50,6 +50,22 @@ open with a groan. A reply that asks them something still ends with that questio
 never end on a question."""
 
 
+def _plain(text: str) -> str:
+    """What was said as bare words: "Don't, Hobo!" is "dont hobo"."""
+    return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
+
+
+def leaves_rude(text: str) -> bool:
+    """Whether what was said asks for rude mode to end."""
+    return bool(LEAVES_RUDE.search(_plain(text)))
+
+
+def _alone(text: str) -> bool:
+    """Whether what was said is one request and no more, as far as can be told."""
+    words = _plain(text)
+    return len(words.split()) <= ALONE_WORDS and not MORE.search(words)
+
+
 def _rude_case(asked: str, reply: str, name: str) -> str:
     return f"Asked: {asked}\nReply: {reply}\nName: {name}"
 
@@ -75,6 +91,28 @@ GROANS = ("Ugh.", "Christ.", "Oh, for fuck's sake.", "Oh, great.", "Jesus.", "Fo
           "Bloody hell.", "Not this again.")
 
 MODES = ("normal", "rude")
+# What ends rude mode, whatever the model makes of it. Left to the model, the way out was
+# lost in two ways. "Rude mode" is heard as "Brood Mode", "Rood Mode" and "Roadmood", which
+# the model takes for a light that does not exist. And nothing in the conversation says
+# which mode it is in, since the replies are kept as they were first given: it answered
+# "I am already in normal mode", or said that it had switched and called no tool. So while
+# rude mode is on, these are acted on here: a mode asked for by a polite name, any mode
+# asked to end (there is only the one to leave, so a misheard name is that one), and being
+# told to stop being rude or to be nice.
+_ENDS = ("stop|end|exit|quit|leave|deactivate|disable|cancel|turn off|switch off|shut off|"
+         "get out of|no more")
+LEAVES_RUDE = re.compile(
+    r"\b(normal|standard|polite|nice|regular|default|friendly) modes?\b"
+    rf"|\b({_ENDS})( \w+){{0,2}}? \w*(mode|mood)s?\b"
+    r"|\w*(mode|mood)s? off\b"
+    r"|\b(stop|quit|dont|do not|no more|enough)\b.*\b(rude|rudeness|swearing|cursing|insult\w*)\b"
+    r"|\bbe (nice|polite|kind|friendly)( to me| again| now| please)*$")
+# Such a request is answered here when it is all that was asked. One with more to it ("stop
+# being rude and turn on the kitchen lights") goes on to the model, with rude mode off, for
+# the rest of it: told by an "and" or a "then", or by its length.
+MORE = re.compile(r"\b(and|then|also|plus)\b")
+ALONE_WORDS = 12
+BACK_TO_NORMAL = "Okay, back to normal."
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
 # Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
 GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
@@ -331,6 +369,14 @@ class Assistant:
         heard = with_the_hour(text, self.now())
         self.history.append({"role": "user", "content": heard})
         try:
+            # Done here when it is all that was asked. One with more to it is the
+            # model's to read: "stop being rude and turn on the kitchen lights".
+            alone = _alone(text)
+            if self.rude and leaves_rude(text):
+                # Not left to the model: see `LEAVES_RUDE`.
+                if alone:
+                    return await self._back_to_normal(turn, start, on_text)
+                self.rude = False
             try:
                 return await self._answer(turn, start, on_text)
             except Exception as e:
@@ -354,6 +400,41 @@ class Assistant:
             raise
         finally:
             self._last_turn = time.monotonic()
+
+    async def _call(self, turn: Turn, start: float, name: str, arguments: dict,
+                    speak: Callable[[str], None] | None = None) -> ToolCall:
+        """Call a tool that the model was not asked about: what was said left no doubt.
+        The conversation gets the call and its result as the model would have put them
+        there itself, so that it knows what was asked and what was done."""
+        turn.first_tool_at = time.perf_counter() - start
+        raw = json.dumps(arguments)
+        # In a task of its own, as when the model calls it: what a tool that speaks is
+        # given to speak through (`say`) is then gone with the call, not left for the next.
+        call = await asyncio.create_task(self._run_tool(name, raw, speak))
+        self.history += [
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": f"call_{name}", "type": "function",
+                 "function": {"name": name, "arguments": raw}}]},
+            {"role": "tool", "tool_call_id": f"call_{name}", "content": call.result},
+        ]
+        turn.calls.append(call)
+        log.info("tool %s(%s) -> %s (not asked of the model)", name, call.arguments, call.result)
+        return call
+
+    def _said_as_it_is(self, turn: Turn, start: float, reply: str) -> Turn:
+        """End a turn with a reply the model did not write."""
+        self.history.append({"role": "assistant", "content": reply})
+        turn.reply = turn.partial = reply
+        turn.first_text_at = turn.total = time.perf_counter() - start
+        return turn
+
+    async def _back_to_normal(self, turn: Turn, start: float,
+                              on_text: Callable[[str], None] | None) -> Turn:
+        """End rude mode and say so, without the model."""
+        await self._call(turn, start, "set_mode", {"mode": "normal"})
+        if on_text:
+            on_text(BACK_TO_NORMAL)
+        return self._said_as_it_is(turn, start, BACK_TO_NORMAL)
 
     def _cut_short(self, before: int, partial: str) -> None:
         """Tidy the conversation after a turn that was interrupted.

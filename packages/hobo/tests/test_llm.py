@@ -14,6 +14,7 @@ from hobo.llm import (
     NAMES,
     RUDE,
     Assistant,
+    leaves_rude,
     new_client,
     part_of_day,
     with_the_hour,
@@ -155,13 +156,11 @@ async def test_a_conversation_starts_fresh_after_a_quiet_while():
     assert _said(client.requests[1]) == ["q0", "q1"] and _said(client.requests[2]) == ["q2"]
 
 
-async def test_rude_mode_is_switched_on_and_off_by_the_model():
+async def test_rude_mode_is_switched_on_by_the_model_and_off_without_it():
     client = ScriptedClient(
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "rude"}', "a")])],
         [_chunk("Rude "), _chunk("mode is on.")],
         [_chunk("Rude mode is on, "), _chunk("dumbass. Happy now.")],
-        [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "b")])],
-        [_chunk("Back to normal.")],
         [_chunk("You are welcome.")],
     )
     assistant, actions = _assistant(client, pick=lambda names: names[0])
@@ -177,16 +176,79 @@ async def test_rude_mode_is_switched_on_and_off_by_the_model():
     assert asked["messages"][-1]["content"] == (
         f"Asked: activate rude mode\nReply: Rude mode is on.\nName: {NAMES[0]}")
 
+    # The way out is not left to the model, which was not always found to take it.
     spoken.clear()
-    await assistant.ask("normal mode", on_text=spoken.append)
+    turn = await assistant.ask("normal mode", on_text=spoken.append)
+    assert not assistant.rude and len(client.requests) == 3
+    assert turn.reply == "Okay, back to normal." and [c.name for c in turn.calls] == ["set_mode"]
     await assistant.ask("thanks", on_text=spoken.append)
-    assert spoken == ["Back to normal.", "You are welcome."] and actions == []
+    assert spoken == ["Okay, back to normal.", "You are welcome."] and actions == []
     # The prompt is the same in both modes, and the conversation never held an insult:
     # the model chooses its tools as ever, and has no roasting to carry on with.
     assert len({r["messages"][0]["content"] for r in client.requests if "tools" in r}) == 1
-    assert _said(client.requests[5]) == ["activate rude mode", "normal mode", "thanks"]
-    assert [m["content"] for m in client.requests[5]["messages"] if m["role"] == "assistant"
-            and m["content"]] == ["Rude mode is on.", "Back to normal."]
+    assert _said(client.requests[3]) == ["activate rude mode", "normal mode", "thanks"]
+    assert [m["content"] for m in client.requests[3]["messages"] if m["role"] == "assistant"
+            and m["content"]] == ["Rude mode is on.", "Okay, back to normal."]
+    # What it did is in the conversation as the model would have put it there itself: a
+    # tool call with its result, which the model server insists on having together.
+    call, result = client.requests[3]["messages"][-4:-2]
+    assert call["tool_calls"][0]["function"] == {"name": "set_mode",
+                                                 "arguments": '{"mode": "normal"}'}
+    assert result == {"role": "tool", "tool_call_id": call["tool_calls"][0]["id"],
+                      "content": "OK: normal mode"}
+
+
+@pytest.mark.parametrize("said", [
+    # As they were said to it, and heard, one night when it would not stop.
+    "Deactivate Brood Mode", "Hey Hobb, stop rude mode.", "Hey, Hobot Stop Roadmood.",
+    "Hey hobo, deactivate Rood Mode.", "Set yourself to standard mode.",
+    "Yeah, stop being rude.", "Are you in normal mode now?", "switch to normal modes please",
+    "Please turn to normal mode, please.",
+    "normal mode", "turn off rude mode", "Rude mode off.", "Don't be so rude", "be nice",
+    "Be polite, please.", "get out of rude mode", "stop insulting me", "exit this mode",
+    "That's enough swearing.",
+])
+async def test_rude_mode_ends_when_asked_to_whatever_the_model_would_make_of_it(said):
+    client = ScriptedClient()  # the model is not asked: it has nothing to answer with
+    assistant, actions = _assistant(client)
+    assistant.rude = True
+    spoken = []
+    turn = await assistant.ask(said, on_text=spoken.append)
+    assert not assistant.rude and spoken == ["Okay, back to normal."] and actions == []
+    assert turn.reply == "Okay, back to normal." and turn.calls[0].ok
+
+
+@pytest.mark.parametrize("said", [
+    "turn off the kitchen lights", "activate rude mode", "rude mode", "stop", "stop the music",
+    "stop the music, I'm not in the mood", "that was rude", "how rude", "be rude",
+    "it would be nice to have the lights on", "end the timer", "cancel the pasta timer",
+    "set the relax scene in the bedroom", "movie time in the living room",
+])
+def test_what_does_not_end_rude_mode(said):
+    assert not leaves_rude(said)
+
+
+async def test_in_normal_mode_the_same_words_are_the_models_to_answer():
+    client = ScriptedClient([_chunk("I am in normal mode.")])
+    assistant, _ = _assistant(client)
+    turn = await assistant.ask("normal mode")
+    assert turn.reply == "I am in normal mode." and not turn.calls
+
+
+async def test_rude_mode_ended_in_the_same_breath_as_a_command_leaves_that_to_the_model():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": true}', "a")])],
+        [_chunk("The kitchen lights are on.")],
+    )
+    assistant, actions = _assistant(client)
+    assistant.rude = True
+    spoken = []
+    turn = await assistant.ask("stop being rude and turn on the lights in the kitchen",
+                               on_text=spoken.append)
+    assert not assistant.rude and actions == [("set_state", "Kitchen", {"on": True})]
+    # Said as it is: no groan, and no request for a rude wording of it.
+    assert spoken == ["The kitchen lights are on."] and len(client.requests) == 2
+    assert turn.reply == "The kitchen lights are on."
 
 
 async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():
