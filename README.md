@@ -234,10 +234,12 @@ home and the log, each as it changes.
 - The button beside a bindle opens its conversation as the model is given it: the
   prompt, what was heard, what each tool answered and what Hobo said. Why it
   answered as it did is usually in there.
+- What the speakers play is shown on its own: the title, who it is by, and the
+  rooms that play it.
 - The home is shown room by room: how many lights are on and whether music
-  plays, and opened, each light with its brightness and what the speaker is
-  playing and how loud. The lights follow at once; the speakers are asked every
-  five seconds while the page is open.
+  plays, and opened, each light with its brightness and the speaker with its
+  volume. The lights follow at once; the speakers are asked every five seconds
+  while the page is open.
 - The tools the model is given are listed by name.
 - Each turn has what was heard, the reply, its time to the first word, and a bar
   of where the time went, in the chart's colours: hearing it, from there to the

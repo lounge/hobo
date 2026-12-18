@@ -959,15 +959,16 @@ class Sonos:
             if not getattr(s, "is_visible", True):
                 continue  # a surround speaker, or the second of a pair
             room = {"room": s.player_name, "state": "", "volume": None, "title": "",
-                    "with": []}
+                    "artist": "", "with": []}
             try:
                 room["state"] = self._state(s).lower().replace("_", " ")
                 room["volume"] = s.volume
                 room["with"] = [m.player_name for m in _rooms(s.group) if m is not s]
                 if room["state"] == "playing":
+                    # Apart, so the page can show the title over who it is by.
                     track = s.group.coordinator.get_current_track_info()
-                    room["title"] = " by ".join(
-                        x for x in (track.get("title"), track.get("artist")) if x)
+                    room["title"] = track.get("title") or ""
+                    room["artist"] = track.get("artist") or ""
             except Exception as e:  # noqa: BLE001 - one that is away does not hide the rest
                 log.debug("could not ask %s what it is playing: %s", s.player_name, e)
                 room["state"] = "not answering"

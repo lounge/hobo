@@ -1,4 +1,10 @@
-import { ChevronRight, Lightbulb, TriangleAlert, Volume2 } from "lucide-react"
+import {
+  AudioLines,
+  ChevronRight,
+  Lightbulb,
+  TriangleAlert,
+  Volume2,
+} from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -15,14 +21,19 @@ import { Empty, Panel } from "./panel"
 const CHEVRON =
   "size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90"
 
+// The icon a light or a speaker is listed by: what it is at a glance, in the one
+// colour while it is on or playing.
+const ICON = "size-3.5 shrink-0"
+
 function OneLight({ light }: { light: Light }) {
   return (
     <li
       className={cn(
-        "flex items-baseline gap-2",
+        "flex items-center gap-2",
         !light.on && "text-muted-foreground"
       )}
     >
+      <Lightbulb className={cn(ICON, light.on && "text-highlight")} />
       <span className="truncate">{light.name}</span>
       <span className="ml-auto text-xs tabular-nums">
         {light.on == null
@@ -37,24 +48,24 @@ function OneLight({ light }: { light: Light }) {
   )
 }
 
+/** A room's speaker by its name and how loud it is set. What it plays is in the
+ * `Playing` panel, where it was the one long line in a list of short ones. */
 function Speaker({ music }: { music: Music }) {
   const playing = music.state === "playing"
   return (
     <li
       className={cn(
-        "flex items-baseline gap-2",
+        "flex items-center gap-2",
         !playing && "text-muted-foreground"
       )}
     >
-      <span className="min-w-0 wrap-anywhere">
-        {playing && music.title ? music.title : "Speaker " + music.state}
-        {music.with.length > 0 && " · with " + music.with.join(", ")}
+      <Volume2 className={cn(ICON, playing && "text-highlight")} />
+      <span className="truncate">{music.room}</span>
+      <span className="ml-auto shrink-0 text-xs tabular-nums">
+        {music.state === "not answering"
+          ? "not answering"
+          : music.volume != null && music.volume + "%"}
       </span>
-      {music.volume != null && (
-        <span className="ml-auto shrink-0 text-xs tabular-nums">
-          vol {music.volume}
-        </span>
-      )}
     </li>
   )
 }
@@ -115,6 +126,59 @@ export function Home({ home }: { home: State["home"] }) {
           <Empty>No lights or speakers.</Empty>
         )}
       </div>
+    </Panel>
+  )
+}
+
+type Group = { title: string; artist: string; rooms: string[] }
+
+/** What plays, once for each set of rooms that play it together: each speaker of a
+ * group says the same, and with whom. */
+function groups(rooms: Room[]): Group[] {
+  const found: Group[] = []
+  const placed = new Set<string>()
+  for (const { music } of rooms) {
+    if (music?.state !== "playing" || placed.has(music.room)) continue
+    const together = [music.room, ...music.with]
+    together.forEach((room) => placed.add(room))
+    found.push({ title: music.title, artist: music.artist, rooms: together })
+  }
+  return found
+}
+
+/** What the speakers play and where. Not shown in a home without speakers. */
+export function Playing({ rooms }: { rooms: Room[] }) {
+  if (!rooms.some((room) => room.music)) return null
+  const playing = groups(rooms)
+  return (
+    <Panel title="Playing">
+      {playing.length ? (
+        <ul className="divide-y">
+          {playing.map((group) => (
+            <li
+              key={group.rooms.join()}
+              className="flex gap-2.5 py-3 first:pt-0 last:pb-0"
+            >
+              <AudioLines className="mt-0.5 size-3.5 shrink-0 text-highlight" />
+              <div className="grid min-w-0 gap-0.5">
+                <span className="font-medium wrap-anywhere">
+                  {group.title || "No title"}
+                </span>
+                {group.artist && (
+                  <span className="text-muted-foreground wrap-anywhere">
+                    {group.artist}
+                  </span>
+                )}
+                <span className="text-xs text-muted-foreground">
+                  {group.rooms.join(", ")}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty>Nothing.</Empty>
+      )}
     </Panel>
   )
 }

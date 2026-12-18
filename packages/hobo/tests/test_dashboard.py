@@ -200,7 +200,7 @@ async def test_it_shows_each_rooms_lights_and_what_its_speaker_plays():
         playing = home.music.speakers[0].player_name
         assert rooms[playing]["music"] == {
             "room": playing, "state": "playing", "volume": 35, "with": [],
-            "title": "Blue in Green by Miles Davis"}
+            "title": "Blue in Green", "artist": "Miles Davis"}
         # A room of lights and the speaker of the same name are one room.
         assert len(rooms) == len({r.casefold() for r in rooms})
         assert rooms["Living Room"]["lights"]

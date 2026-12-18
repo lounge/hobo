@@ -85,7 +85,9 @@ export type Music = {
   room: string
   state: string
   volume: number | null
+  /** What it plays, and who by: "" when it plays nothing, or does not say. */
   title: string
+  artist: string
   /** The other rooms it plays together with. */
   with: string[]
 }

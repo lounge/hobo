@@ -6,7 +6,7 @@ import { span } from "@/lib/format"
 import { useHobo, type State } from "@/lib/state"
 import { cn } from "@/lib/utils"
 import { Bindles } from "@/panels/bindles"
-import { Home, Tools } from "@/panels/home"
+import { Home, Playing, Tools } from "@/panels/home"
 import { Log } from "@/panels/log"
 import { Speed } from "@/panels/speed"
 import { Timers } from "@/panels/timers"
@@ -90,6 +90,9 @@ export function App() {
               </Guard>
               <Guard name="The timers" data={state.timers}>
                 <Timers timers={state.timers} now={state.now} />
+              </Guard>
+              <Guard name="The music" data={state.home}>
+                <Playing rooms={state.home?.rooms} />
               </Guard>
               <Guard name="The home" data={state.home}>
                 <Home home={state.home} />
