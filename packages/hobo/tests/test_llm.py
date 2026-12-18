@@ -446,24 +446,71 @@ async def test_a_turn_that_breaks_off_leaves_no_half_finished_history():
     assert assistant.history == []  # no tool call without its result for the next turn
 
 
-async def test_a_turn_that_is_cancelled_leaves_no_half_finished_history():
-    # As when the bindle goes away, or a new wake word abandons the turn.
-    acting = asyncio.Event()
+async def test_a_turn_that_is_cancelled_stops_its_tools_and_keeps_them_answered():
+    # As when the bindle goes away, or a "stop" or a new wake word abandons the turn.
+    acting, stopped = asyncio.Event(), []
 
-    async def slow():
+    async def slow(n):
         acting.set()
-        await asyncio.sleep(3600)
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            stopped.append(n)
+            raise
 
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "slow", "{}", "a")])], [_chunk("ok")])
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "slow", '{"n": 0}', "a"),
+                                                _tool(1, "slow", '{"n": 1}', "b")])],
+                            [_chunk("ok")])
     assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow)], "", client=client)
-    turn = asyncio.create_task(assistant.ask("do the slow thing"))
+    turn = asyncio.create_task(assistant.ask("do the slow things"))
     await asyncio.wait_for(acting.wait(), 2)
-    assert assistant.history[-1]["tool_calls"]  # the call is in, its result is not
+    assert assistant.history[-1]["tool_calls"]  # the calls are in, their results are not
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
-    assert turn.cancelled() and assistant.history == []
+    await asyncio.sleep(0)  # the one not waited on is stopped as well
+    assert turn.cancelled() and sorted(stopped) == [0, 1]
+    # No call is left without its result, which would make the server refuse the rest.
+    assert [(m["role"], m.get("tool_call_id")) for m in assistant.history] == [
+        ("user", None), ("assistant", None), ("tool", "a"), ("tool", "b"), ("assistant", None)]
+    assert assistant.history[2]["content"].startswith("Error: stopped part-way")
     await assistant.ask("hello")
-    assert [m["role"] for m in client.requests[-1]["messages"]] == ["system", "user"]
+    assert [m["role"] for m in client.requests[-1]["messages"]] == [
+        "system", "user", "assistant", "tool", "tool", "assistant", "user"]
+
+
+async def test_a_tool_done_before_the_model_had_finished_writing_is_kept():
+    # Cut off while the model was writing its second call: the first had been done.
+    writing = asyncio.Event()
+
+    class Client(ScriptedClient):
+        async def _create(self, **kwargs):
+            stream = await super()._create(**kwargs)
+
+            async def then_hang():
+                async for chunk in stream:
+                    yield chunk
+                writing.set()
+                await asyncio.sleep(3600)
+
+            return then_hang()
+
+    client = Client([_chunk("Turning them on. "),
+                     _chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":true}',
+                                              "a")]),
+                     _chunk(tool_calls=[_tool(1, "set_lights", '{"target":"kitch', "b")])])
+    assistant, actions = _assistant(client)
+    turn = asyncio.create_task(assistant.ask("turn on the office and kitchen lights"))
+    await asyncio.wait_for(writing.wait(), 2)
+    while not actions:
+        await asyncio.sleep(0)
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+    assert actions == [("set_state", "Office", {"on": True})]
+    calls = assistant.history[1]
+    assert calls["content"] == "Turning them on. " and [
+        c["id"] for c in calls["tool_calls"]] == ["a"]  # the half-written one was not done
+    assert [(m["role"], m.get("content")) for m in assistant.history[2:]] == [
+        ("tool", "OK: Office (room) on=True"), ("assistant", "Okay.")]
 
 
 async def test_a_model_server_that_does_not_answer_is_given_up_on():

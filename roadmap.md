@@ -82,6 +82,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Timers ring side by side: saying one waits until its bindle is free, and one bindle in a long conversation held up every other bindle's timers, and those set to do something. A failed write of `config/timers.json` no longer ends the loop that rings them: they ring on, and only a restart loses what changed
 - [x] "Everywhere" is where the music goes only when it is said of the music: "turn on the lights everywhere and play jazz in the kitchen" played jazz in every room. A part of the command about the lights is not looked in, and a room the user names for the music is the one meant. Music that is not found leaves the rooms as they were, where they had been grouped for it first
 - [x] A "No." over a reply that says "now" or "not" stops it: Hobo told its own voice in the microphone by letters, and took the "no" for its own
+- [x] A turn cut off by "stop" or a new wake word stops the tools it had started, and the conversation keeps each call with what came of it ("stopped part-way" for one still at work). A tool went on after the turn had ended, and the whole round of calls was dropped from the conversation, so "no, the kitchen" had nothing to correct
 
 ## Talking
 

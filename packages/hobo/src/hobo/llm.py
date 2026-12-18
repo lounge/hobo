@@ -178,6 +178,18 @@ def speakable(text: str) -> str:
 
 
 MAX_ROUNDS = 4
+# What the conversation keeps as the result of a tool still at work when the user cut the
+# turn off, and which was stopped with it.
+INTERRUPTED = ("Error: stopped part-way, as the user interrupted: it may have been done in "
+               "part, or not at all.")
+
+
+def _calling(content: str, calls) -> dict:
+    """The model's message that calls tools, as the conversation keeps it."""
+    return {"role": "assistant", "content": content or None, "tool_calls": [
+        {"id": c["id"], "type": "function",
+         "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+        for c in calls]}
 
 
 def new_client(cfg: LLMConfig):
@@ -510,22 +522,40 @@ class Assistant:
         # puts it into words, as it does what any tool gives.
         return await self._answer(turn, start, on_text, allow_tools=not call.final)
 
+    def _keep_started(self, turn: Turn, begun: int, content: str, pending: dict[int, dict],
+                      running: dict[int, asyncio.Task]) -> None:
+        """Keep the tool calls of a round that was cut off, each with what came of it.
+
+        A tool still at work is stopped with the turn. One that had finished did what
+        it did, and the conversation is to say so: the "no, the kitchen" that cut it
+        off has to know what it corrects. Every call is kept with a result, or the
+        model server would refuse every later request. One the model had not finished
+        writing was never started, and is left out."""
+        for task in running.values():
+            task.cancel()  # nothing to one that has finished
+        if not running:
+            return
+        if len(self.history) == begun:  # cut off while the model was still writing
+            self.history.append(_calling(content, [pending[i] for i in running]))
+        answered = {m.get("tool_call_id") for m in self.history[begun + 1:]}
+        for index, task in running.items():
+            call = pending[index]
+            if call["id"] in answered:
+                continue
+            done = task.done() and not task.cancelled()
+            log.info("tool %s(%s) %s with the turn", call["name"], call["arguments"],
+                     "done" if done else "stopped")
+            self.history.append({"role": "tool", "tool_call_id": call["id"],
+                                 "content": task.result().result if done else INTERRUPTED})
+        turn.partial = ""  # kept with the calls, which it was said with
+
     def _cut_short(self, before: int, partial: str) -> None:
         """Tidy the conversation after a turn that was interrupted.
 
         What was asked stays, with what had been done and said about it, so that the
-        "no, the kitchen" which interrupted has something to refer to. A turn cut off
-        before it did or said anything is dropped."""
-        # A tool call left without its result would make the model server refuse
-        # every later request: drop the round that was still waiting for one.
-        for i in range(len(self.history) - 1, before, -1):
-            message = self.history[i]
-            if message["role"] == "tool":
-                continue
-            calls = message.get("tool_calls") or []
-            if len(self.history) - 1 - i < len(calls):
-                del self.history[i:]
-            break
+        "no, the kitchen" which interrupted has something to refer to: a round of tool
+        calls is there whole (`_keep_started`). A turn cut off before it did or said
+        anything is dropped."""
         last = self.history[-1] if len(self.history) > before + 1 else {}
         if last.get("role") == "assistant" and not last.get("tool_calls"):
             return  # the reply is there: it was the rude wording of it that was cut off
@@ -589,13 +619,10 @@ class Assistant:
             # In rude mode the model answers as it always does, unheard, and is then
             # asked to say it again rudely (`_reword`).
             unheard = self.rude
-            stream = await self.client.chat.completions.create(
-                **self._request(allow_tools), stream=True,
-                stream_options={"include_usage": True},  # for `_forget_old`
-            )
             content = turn.partial = ""
             pending: dict[int, dict] = {}  # tool calls being streamed, by index
             running: dict[int, asyncio.Task] = {}
+            begun = len(self.history)  # where the round's messages go
 
             def launch(index: int, pending=pending, running=running, alone=False) -> None:
                 # Start the tool the moment its arguments are complete, so the
@@ -607,82 +634,82 @@ class Assistant:
                     self._run_tool(call["name"], call["arguments"], on_text if alone else None)
                 )
 
-            async for chunk in stream:
-                if usage := getattr(chunk, "usage", None):
-                    # The most of the turn's requests: one made without the tools,
-                    # after a final error, is counted without them too.
-                    self._used = max(self._used, usage.total_tokens)
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                text = speakable(delta.content or "")
-                if text and not unheard:
-                    content = hear(text, content)
-                elif text:
-                    content += text
-                    if not groan and not pending and content.strip():
-                        # A reply is on its way. The groan it opens with is said now,
-                        # and covers the wait for the rude wording of the rest.
-                        groan = hear(self.pick(GROANS) + " ")
-                        turn.partial = ""  # no reply to keep, should the turn end here
-                # After a final error only an explanation may follow, even from a
-                # model server that ignores `tool_choice: none`.
-                for tc in (delta.tool_calls or []) if allow_tools else []:
-                    if tc.index not in pending:
-                        for earlier in pending:
-                            if earlier not in running:
-                                launch(earlier)
-                        pending[tc.index] = {"id": tc.id or f"call_{tc.index}", "name": "",
-                                             "arguments": ""}
-                    call = pending[tc.index]
-                    if tc.id:
-                        call["id"] = tc.id
-                    if tc.function and tc.function.name:
-                        call["name"] += tc.function.name
-                    if tc.function and tc.function.arguments:
-                        call["arguments"] += tc.function.arguments
-            for index in pending:
-                if index not in running:
-                    # The one thing asked for, with nothing said before it: a tool
-                    # that speaks may then give the reply itself.
-                    launch(index, alone=len(pending) == 1 and not content.strip()
-                           and on_text is not None)
-
-            if not pending:
-                # The reply as it was first given is what the conversation keeps.
-                self.history.append({"role": "assistant", "content": content})
-                if groan:
-                    turn.kept = content.strip()
-                    content = await self._reword(content, groan, hear)
-                turn.reply = content.strip()
-                break
-
-            self.history.append({
-                "role": "assistant",
-                "content": content or None,
-                "tool_calls": [
-                    {"id": c["id"], "type": "function",
-                     "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-                    for c in pending.values()
-                ],
-            })
-            for index, call in pending.items():
-                result = await running[index]
-                turn.calls.append(result)
-                if result.final:
-                    allow_tools = False  # only an explanation may follow
-                log.info("tool %s(%s) -> %s", result.name, result.arguments, result.result)
-                self.history.append(
-                    {"role": "tool", "tool_call_id": call["id"], "content": result.result}
+            try:
+                stream = await self.client.chat.completions.create(
+                    **self._request(allow_tools), stream=True,
+                    stream_options={"include_usage": True},  # for `_forget_old`
                 )
-            if turn.calls and turn.calls[-1].spoken:
-                # Said already, as the tool gave it: kept as the reply, so the model
-                # knows what it told the user.
-                turn.reply = turn.partial = speakable(turn.calls[-1].result).strip()
-                if turn.first_text_at is None:
-                    turn.first_text_at = time.perf_counter() - start
-                self.history.append({"role": "assistant", "content": turn.reply})
-                break
+                async for chunk in stream:
+                    if usage := getattr(chunk, "usage", None):
+                        # The most of the turn's requests: one made without the tools,
+                        # after a final error, is counted without them too.
+                        self._used = max(self._used, usage.total_tokens)
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    text = speakable(delta.content or "")
+                    if text and not unheard:
+                        content = hear(text, content)
+                    elif text:
+                        content += text
+                        if not groan and not pending and content.strip():
+                            # A reply is on its way. The groan it opens with is said now,
+                            # and covers the wait for the rude wording of the rest.
+                            groan = hear(self.pick(GROANS) + " ")
+                            turn.partial = ""  # no reply to keep, should the turn end here
+                    # After a final error only an explanation may follow, even from a
+                    # model server that ignores `tool_choice: none`.
+                    for tc in (delta.tool_calls or []) if allow_tools else []:
+                        if tc.index not in pending:
+                            for earlier in pending:
+                                if earlier not in running:
+                                    launch(earlier)
+                            pending[tc.index] = {"id": tc.id or f"call_{tc.index}", "name": "",
+                                                 "arguments": ""}
+                        call = pending[tc.index]
+                        if tc.id:
+                            call["id"] = tc.id
+                        if tc.function and tc.function.name:
+                            call["name"] += tc.function.name
+                        if tc.function and tc.function.arguments:
+                            call["arguments"] += tc.function.arguments
+                for index in pending:
+                    if index not in running:
+                        # The one thing asked for, with nothing said before it: a tool
+                        # that speaks may then give the reply itself.
+                        launch(index, alone=len(pending) == 1 and not content.strip()
+                               and on_text is not None)
+
+                if not pending:
+                    # The reply as it was first given is what the conversation keeps.
+                    self.history.append({"role": "assistant", "content": content})
+                    if groan:
+                        turn.kept = content.strip()
+                        content = await self._reword(content, groan, hear)
+                    turn.reply = content.strip()
+                    break
+
+                self.history.append(_calling(content, pending.values()))
+                for index, call in pending.items():
+                    result = await running[index]
+                    turn.calls.append(result)
+                    if result.final:
+                        allow_tools = False  # only an explanation may follow
+                    log.info("tool %s(%s) -> %s", result.name, result.arguments, result.result)
+                    self.history.append(
+                        {"role": "tool", "tool_call_id": call["id"], "content": result.result}
+                    )
+                if turn.calls and turn.calls[-1].spoken:
+                    # Said already, as the tool gave it: kept as the reply, so the model
+                    # knows what it told the user.
+                    turn.reply = turn.partial = speakable(turn.calls[-1].result).strip()
+                    if turn.first_text_at is None:
+                        turn.first_text_at = time.perf_counter() - start
+                    self.history.append({"role": "assistant", "content": turn.reply})
+                    break
+            except asyncio.CancelledError:
+                self._keep_started(turn, begun, content, pending, running)
+                raise
         else:
             turn.reply = "Sorry, I got stuck on that."
             if on_text:  # said aloud too; otherwise the turn ends in silence
