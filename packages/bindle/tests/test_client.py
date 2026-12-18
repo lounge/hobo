@@ -453,12 +453,16 @@ async def test_a_reply_held_before_it_came_waits_for_the_word_to_play():
                  encode(Msg.SPEAK_END, listen=False, turn=1))
         await asyncio.sleep(0.1)
         assert rig.audio.held is not None and rig.bindle.state is State.SPEAKING
+        # What they go on to say is sent on, by a bindle that cannot take its own voice
+        # out as well: the reply makes no sound while it is held.
+        sent = len(link.received)
+        await until(lambda: any(is_audio(item) for item in link.received[sent:]))
         link.say(encode(Msg.RESUME, turn=1))
 
     rig = Rig([WAKE] + [SPEECH] * 2000, [hobo])
     await rig.turn()
     assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.resumes == 1
-    assert rig.bindle.state is State.IDLE
+    assert rig.bindle.state is State.IDLE and rig.audio.echoes == 0
     await rig.stop()
 
 

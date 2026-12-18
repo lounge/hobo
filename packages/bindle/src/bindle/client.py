@@ -49,6 +49,7 @@ class Bindle:
         self._ws = None
         self._rate = 24000  # of the reply being played; Hobo says it in speak_start
         self._remote = False  # the reply being given is spoken elsewhere, by a Sonos room
+        self._held = False  # Hobo has said to hold the reply: someone is talking over it
         self.ready = asyncio.Event()  # Hobo has accepted the bindle at least once
         self.turn_done = asyncio.Event()
         # Counts the wakes sent. Hobo marks what it sends with the number of the
@@ -95,10 +96,12 @@ class Bindle:
                     self._start_turn()
                     await self._send(encode(Msg.WAKE, turn=self._turn, interrupted=True))
                 elif self.state is State.WAITING or (
-                        self.audio.cancels_echo and not self._remote):
+                        not self._remote and (self._held or self.audio.cancels_echo)):
                     # For Hobo to hear a "stop" in. Over a reply that needs the
                     # speaker's sound taken out, or Hobo would hear only itself; of a
-                    # reply spoken by a Sonos room it cannot be.
+                    # reply spoken by a Sonos room it cannot be. A reply that is held
+                    # makes no sound to take out, and Hobo must hear the person finish
+                    # to say what is to become of it.
                     await self._send(frame)
             if (self.state in (State.LISTENING, State.WAITING)
                     and time.monotonic() - self._since > STUCK_SECONDS):
@@ -146,6 +149,7 @@ class Bindle:
     def _hush(self) -> None:
         """Stop the speaker at once, and stop waiting for it to finish."""
         self._stop_waiting()
+        self._held = False
         self.audio.stop()
 
     async def _listen_on(self) -> None:
@@ -169,8 +173,13 @@ class Bindle:
         else:
             self._finish_turn(trouble)
 
+    def _play_on(self) -> None:
+        """Play what is left of a reply that was held, if one was."""
+        self._held = False
+        self.audio.resume()
+
     def _finish_turn(self, trouble: str | None = None) -> None:
-        self.audio.resume()  # a reply held for someone talking, which never came or ended
+        self._play_on()  # a reply held for someone talking, which never came or ended
         self.wake.reset()
         self._set(State.IDLE)
         self._turn_over(trouble)
@@ -236,7 +245,7 @@ class Bindle:
         mid_turn = self.state in (State.LISTENING, State.WAITING, State.SPEAKING)
         self._stop_waiting()
         self._set(State.OFFLINE)
-        self.audio.resume()  # nobody is left to say so
+        self._play_on()  # nobody is left to say so
         # What had arrived of a reply is still playing, and the wake word must not be
         # listened for over it once Hobo is back.
         try:
@@ -321,10 +330,11 @@ class Bindle:
                 # Someone is talking over the reply, or over Hobo's work on it. It is
                 # kept, not dropped: Hobo says which it is to be when they have finished.
                 log.info("holding the reply")
+                self._held = True
                 self.audio.pause()
         elif kind is Msg.RESUME:
             log.info("playing on")
-            self.audio.resume()
+            self._play_on()
         elif kind is Msg.ERROR:
             self._error = self.last_error = str(data.get("message"))
             log.error("hobo: %s", data.get("message"))
