@@ -15,16 +15,24 @@ extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; i
 timeout_s = 30          # longest wait for the server to start or go on answering
 # context = 16384       # tokens the model is loaded with room for; the conversation is cut
                         # back before it fills them. Not needed with LM Studio, which is asked
+# api_key: only for a server that asks for one. It goes under [llm] in secrets.toml.
 
 [stt]
 model = "distil-large-v3"
 device = "mps"          # Mac GPU. On the PC use "cuda"; "cpu" works anywhere but is slow.
+# compute_type = "default"   # the precision faster-whisper runs the model at, such as
+                             # "float16" or "int8"; "default" is the one it was saved with
+# language = "en"       # the language commands are spoken in
 
 [tts]
 voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
+# speed = 1.0           # how fast it talks; above 1 is faster
 
 [vad]
 end_silence_ms = 400    # quiet time that ends a command
+# threshold = 0.5       # how sure the detector must be that a sound is speech, 0 to 1
+# no_speech_timeout_s = 4.0   # give up if nothing is said after the wake word
+# max_seconds = 15.0    # the longest a command may be
 
 [conversation]
 max_messages = 40       # how much of the current conversation is kept
@@ -40,12 +48,18 @@ pause_on_speech = true  # hold a reply when someone says "no", "wait" or "hobo" 
 [server]
 host = "127.0.0.1"      # use "0.0.0.0" to accept bindles on the LAN (needs a token)
 port = 8765
+# token: a password the bindles must give. Hobo will not listen beyond this machine
+# without one. It goes under [server] in secrets.toml.
 # audio_port = 8766     # where a Sonos speaker fetches a reply (see sonos_room); opened
                         # on the LAN only once a bindle asks for its replies in a room
 
 [bindle]
 id = "mac"
 hobo_url = "ws://127.0.0.1:8765"
+# token: Hobo's [server] token. A bindle that reads the same files as Hobo finds it
+# there; one on another machine has it under [bindle] in its own secrets.toml.
+# input_device = "MacBook Pro Microphone"   # the microphone and the speaker, each by
+# output_device = "MacBook Pro Speakers"    # name or number; without, the system's own
 wake_word = "hey_hobo"  # or the path of another openWakeWord .onnx model
 wake_threshold = 0.5
 interrupt = true        # "stop" cuts a reply off; so does the wake word, for a new command
