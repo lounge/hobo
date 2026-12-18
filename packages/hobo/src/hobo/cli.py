@@ -1,4 +1,5 @@
-"""Text harness for Hobo: type a command instead of speaking it."""
+"""Hobo from the command line: `hobo-cli`, where a command is typed instead of
+spoken, and the one-time setup commands for Hue, Spotify and Plejd."""
 
 from __future__ import annotations
 

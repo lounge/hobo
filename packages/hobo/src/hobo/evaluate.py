@@ -11,9 +11,6 @@ from .devices import fake_home
 from .llm import Assistant, new_client
 
 
-# (what is said, actions the home must record). An expected action matches a
-# recorded one when the kind and name agree and its state is a subset. Several
-# things said, as a tuple, are one conversation.
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
     """What starting a Spotify item records: one track, play, then the rest."""
     first = item if tracks == 1 else f"{item}#1"
@@ -32,6 +29,9 @@ def asks(tool: str, arguments: dict | None = None) -> tuple:
     return ("info", tool, arguments)
 
 
+# (what is said, actions the home must record). An expected action matches a
+# recorded one when the kind and name agree and its state is a subset. Several
+# things said, as a tuple, are one conversation.
 CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("turn on the living room lights", [("set_state", "Living Room", {"on": True})]),
     ("turn off the kitchen lights", [("set_state", "Kitchen", {"on": False})]),

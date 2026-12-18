@@ -1,4 +1,5 @@
-"""A whole turn through Session, with stand-ins for the models."""
+"""A whole turn through Session, with stand-ins for the models, and the parts a turn
+is made of: sentences, what is said aloud, and what counts as "stop" or a command."""
 
 import asyncio
 import json

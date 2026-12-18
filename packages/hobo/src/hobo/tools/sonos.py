@@ -60,7 +60,9 @@ def discover(timeout: float = 3.0) -> list:
     import soco
 
     found = soco.discover(timeout=timeout) or set()
-    return sorted(found, key=lambda s: s.player_name)  # visible speakers only, by default
+    # Sorted, so that the rooms come in the same order each time. `discover` leaves out
+    # the speakers nobody can name: the second of a stereo pair, the surrounds of a TV.
+    return sorted(found, key=lambda s: s.player_name)
 
 
 def _rooms(group) -> list:

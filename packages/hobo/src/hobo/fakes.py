@@ -1,4 +1,5 @@
-"""Stand-ins for Hue and Sonos that record what was asked of them.
+"""The pretend home: stand-ins for the lights, the speakers, Spotify, the internet,
+the camera and the timers, that record what was asked of them.
 
 Used by the tests, by `hobo-cli --dry-run`, and by `hobo-eval` so models can
 be compared without touching the real home.

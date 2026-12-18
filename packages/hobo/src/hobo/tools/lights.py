@@ -102,7 +102,7 @@ class Combined:
         return [(c, t) for c in self.clients for t in c.targets() if _key(t) == key]
 
     def targets(self) -> list[Target]:
-        merged: dict[tuple[str, str], Target] = {}
+        merged: dict[tuple[str, str, str], Target] = {}
         for client in self.clients:
             for t in client.targets():
                 merged.setdefault(_key(t), t)
