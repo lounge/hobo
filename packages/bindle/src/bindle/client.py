@@ -13,6 +13,7 @@ import time
 from enum import Enum
 
 from protocol import Msg, decode, encode
+from protocol.sounds import chime
 
 from .audio import Audio
 from .config import BindleConfig
@@ -24,6 +25,8 @@ RECONNECT_SECONDS = 2
 # the last thing Hobo sent, so a long reply that keeps coming is not cut short.
 STUCK_SECONDS = 30
 SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
+# The chime's rate is the voice's: the speaker goes on to the reply without opening anew.
+CHIME_RATE = 24000
 
 
 class TurnedAway(Exception):
@@ -45,6 +48,7 @@ class Bindle:
         self.cfg, self.audio, self.wake = cfg, audio, wake
         self.camera = camera  # a `Camera`, or None: Hobo is then not offered one
         self._connect = connect
+        self._chime = chime(CHIME_RATE, cfg.chime)  # b"" for none
         # A picture is two messages that must arrive together, and the microphone's
         # audio is sent all the while: one sender at a time.
         self._sending = asyncio.Lock()
@@ -154,7 +158,18 @@ class Bindle:
         self.woke = True
         self._turn += 1
         self._replied, self._error, self._heard = False, None, ""
+        self._listening()
+
+    def _listening(self) -> None:
+        """Listen to what is said, with the chime: the person hears that the bindle is
+        on and listens. The microphone's audio goes to Hobo all the same while it plays,
+        or the first words of "hey hobo, lights off" said in one breath would be lost.
+        Hobo is not misled by it: Silero scores the chime as next to no speech, and
+        Whisper hears a command word for word with the chime under its first words, at
+        full loudness and with no echo cancelling."""
         self._set(State.LISTENING)
+        if self._chime:
+            self.audio.play(self._chime, CHIME_RATE)
 
     def _stop_waiting(self) -> None:
         """Stop waiting for the reply to have played."""
@@ -176,7 +191,7 @@ class Bindle:
         self._turn += 1
         # Announced before the state changes, so no audio can reach Hobo first.
         await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
-        self._set(State.LISTENING)
+        self._listening()
 
     async def _end_reply(self, listen: bool, trouble: str | None = None) -> None:
         """Let the reply play out, then listen for the answer or for the wake word. The

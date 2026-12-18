@@ -13,12 +13,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from protocol import MIC_RATE, Msg, encode
+from protocol.sounds import chime
 
 from .config import Config
 from .llm import ASKS, Assistant
 from .timers import doing
 from .tools.base import asker
-from .tts import Sentences, chime
+from .tts import Sentences
 from .turns import KEPT_TURNS
 from .vad import Endpointer
 from .vision import LookError

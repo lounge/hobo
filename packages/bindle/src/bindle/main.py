@@ -23,6 +23,7 @@ async def _run(args: argparse.Namespace) -> str | None:
     wake = load(cfg.wake_word, cfg.wake_threshold)
     if args.wav_in:
         audio = WavAudio(args.wav_in, args.wav_out)
+        cfg.chime = False  # nobody listens for it, and --wav-out is the reply alone
     else:
         audio = SoundDeviceAudio(cfg.input_device, cfg.output_device,
                                  _echo_canceller() if cfg.echo_cancel else None)

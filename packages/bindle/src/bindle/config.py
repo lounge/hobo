@@ -32,6 +32,10 @@ class BindleConfig:
     # Take the speaker's sound out of the microphone's. Without it, only the wake word
     # can interrupt a reply that is playing.
     echo_cancel: bool = True
+    # The sound played as the bindle starts listening, after the wake word or a question,
+    # so the person hears that it is on and listening: true for the two notes Hobo plays
+    # before a timer, false for none, or the path of a WAV file (16-bit) to play instead.
+    chime: bool | str = True
     # The room this bindle is in, by the name the lights or the Sonos speaker there go
     # by. What is asked for with no room named ("turn on the lights", "play some jazz")
     # is then meant for this room.

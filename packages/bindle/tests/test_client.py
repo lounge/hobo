@@ -1,7 +1,9 @@
 """The bindle state machine, with a scripted hobo and no audio hardware."""
 
 import asyncio
+import wave
 
+import numpy as np
 import pytest
 from bindle.client import State
 from bindle_rig import (
@@ -18,6 +20,7 @@ from bindle_rig import (
     until,
 )
 from protocol import Msg, encode
+from protocol.sounds import chime
 
 
 async def answer_once(link):
@@ -83,6 +86,51 @@ async def test_a_question_is_answered_without_the_wake_word(monkeypatch):
     # The answer is listened for only once the question has been played out.
     assert rig.audio.echoes == 0 and rig.audio.drains == 2
     assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
+async def test_the_chime_plays_whenever_the_bindle_starts_listening(monkeypatch):
+    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
+
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        # Sent while the chime plays: the first words of a command said in one breath
+        # with the wake word are not lost to it, and Hobo takes no notice of it.
+        assert link.audio.playing
+        link.say(*reply("Which room?", listen=True, turn=1))
+        assert await command(link) == {"turn": 2, "follow_up": True}
+        link.say(*reply("Stockholm is the capital of Sweden.", turn=2)[:-1])
+        assert await command(link) == {"turn": 3, "interrupted": True}
+        link.say(*reply("Done.", turn=3))
+
+    rig = Rig([WAKE, SPEECH], [hobo], chime=True, chunk_seconds=0.1)
+    rig.start()
+    await until(lambda: (b"Stockholm is the capital of Sweden.", 24000) in rig.audio.played)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    # After the wake word, after a question, and after the wake word over a reply.
+    ding = (chime(24000), 24000)
+    assert rig.audio.played == [ding, (b"Which room?", 24000),
+                                ding, (b"Stockholm is the capital of Sweden.", 24000),
+                                ding, (b"Done.", 24000)]
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
+@pytest.mark.parametrize("sound", [False, "own.wav"])
+async def test_the_chime_can_be_switched_off_or_be_a_sound_of_ones_own(tmp_path, sound):
+    own = np.full(2400, 1000, "<i2").tobytes()
+    if sound:
+        sound = str(tmp_path / sound)
+        with wave.open(sound, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(24000)
+            w.writeframes(own)
+    rig = Rig([WAKE, SPEECH], [answer_once], chime=sound)
+    await rig.turn()
+    assert rig.audio.played == [(own, 24000)] * bool(sound) + [(b"Done.", 24000)]
     await rig.stop()
 
 

@@ -194,7 +194,7 @@ class Rig:
     """A bindle wired to fakes. Each of `hobos` serves one connection, in turn: a
     coroutine function given the Link, or None for a hobo that is not there."""
 
-    def __init__(self, frames=(), hobos=(), connect=None, word=WAKE, **audio):
+    def __init__(self, frames=(), hobos=(), connect=None, word=WAKE, chime=False, **audio):
         self.audio = FakeAudio(frames, **audio)
         self.wake = FakeWake(self.audio, word)
         self.links, self.attempts, self._hobos = [], 0, []
@@ -216,8 +216,9 @@ class Rig:
                 task.cancel()
 
         self.connect = connect or connect_to_hobo
-        self.bindle = Recording(BindleConfig(id="mac", token="t"), self.audio, self.wake,
-                                connect=self.connect)
+        # Without the chime unless asked for: what the speaker plays is then the reply alone.
+        self.bindle = Recording(BindleConfig(id="mac", token="t", chime=chime), self.audio,
+                                self.wake, connect=self.connect)
         self.wake.bindle = self.bindle
         self.task = None
 

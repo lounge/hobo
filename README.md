@@ -51,8 +51,8 @@ The speech models download themselves on the first run.
 
 | Say | What happens |
 | --- | --- |
-| "Hey hobo, ..." | It listens for a command. |
-| An answer to a question Hobo asked | No wake word needed. |
+| "Hey hobo, ..." | It chimes and listens for a command. Go on talking over the chime if you like. |
+| An answer to a question Hobo asked | No wake word needed. It chimes when it listens. |
 | A command right after a reply | No wake word needed either, with `keep_listening`. |
 | "Okay", "thanks", or nothing | It stops listening. |
 | "No", "no thanks", "nothing else", "not now" to a question Hobo asked | It leaves it at that and stops listening. |
@@ -111,6 +111,8 @@ it again.
 - `echo_cancel`: takes Hobo's own voice out of what the microphone hears.
   With `false`, only the wake word interrupts a reply.
 - `interrupt`: `false` switches interrupting off.
+- `chime`: the sound as the bindle starts listening, the same two notes a timer
+  rings with. `false` for none, or the path of your own 16-bit WAV file.
 - `wake_threshold`: lower misses fewer calls, higher gives fewer false ones.
 - `wake_word`: the path of another openWakeWord `.onnx` model, or
   `"hey_hobo.tflite"` for the same phrase as a microWakeWord model (below).

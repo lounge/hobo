@@ -1,9 +1,9 @@
 [project]
 name = "hobo-protocol"
 version = "0.1.0"
-description = "Messages exchanged between a bindle and Hobo"
+description = "Messages exchanged between a bindle and Hobo, and the chime both play"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["numpy>=1.26"]  # the chime
 
 [build-system]
 requires = ["hatchling"]

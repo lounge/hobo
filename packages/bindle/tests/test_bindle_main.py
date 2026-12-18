@@ -120,6 +120,7 @@ async def test_a_recording_is_played_and_the_reply_saved(tmp_path, monkeypatch, 
                               wav_out=str(tmp_path / "out.wav"), timeout=2)
     assert await bindle_main._run(args) == problem
     with wave.open(str(tmp_path / "out.wav"), "rb") as w:
+        # The reply alone: no chime before it, though the settings have one.
         assert w.readframes(4) == (b"\x01\x00" * 4 if heard else b"")
 
 

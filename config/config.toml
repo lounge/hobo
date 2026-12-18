@@ -73,6 +73,9 @@ wake_threshold = 0.5
 interrupt = true        # "stop" cuts a reply off; so does the wake word, for a new command
 echo_cancel = true      # take the speaker's sound out of the microphone's, so that a
                         # "stop" is heard over a reply; without it only the wake word is
+chime = true            # the sound as it starts listening, after the wake word or a question:
+                        # the two notes a timer rings with. false: none; or the path of a WAV
+                        # file (16-bit) to play in its place
 room = "Bedroom"        # the room this bindle is in, as the lights or the Sonos speaker
                         # there are named: "turn on the lights" and "play some jazz" are
                         # then for this room, unless another is named
