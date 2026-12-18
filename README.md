@@ -220,6 +220,8 @@ home and the log.
 - A click on a turn's tools opens them: what each was asked, what it answered and
   how long it took, and the reply as it was first worded where rude mode said it
   otherwise.
+- The log can be narrowed to warnings or errors, and to the lines with the words
+  typed in its box ("kitchen stt").
 - It only shows: nothing can be said or changed through it.
 - It is served to Hobo's own machine and no other.
 - `dashboard_port` under `[server]` moves it, and `0` switches it off.

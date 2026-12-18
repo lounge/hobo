@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 
+import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock } from "@/lib/format"
 import type { LogLine } from "@/lib/state"
 
-import { Panel } from "./panel"
+import { Empty, Panel } from "./panel"
 
 const LOOKS: Record<string, string> = {
   warning: "text-warn",
@@ -12,15 +14,32 @@ const LOOKS: Record<string, string> = {
   critical: "text-destructive",
 }
 
+// Which lines each choice lets through.
+const LEVELS: Record<string, (level: string) => boolean> = {
+  all: () => true,
+  warnings: (level) => level in LOOKS,
+  errors: (level) => level === "error" || level === "critical",
+}
+
 // As near the end as this counts as being at it.
 const NEAR_PX = 30
 
 export function Log({ lines }: { lines: LogLine[] }) {
+  const [level, setLevel] = useState("all")
+  const [words, setWords] = useState("")
   const area = useRef<HTMLDivElement>(null)
   // The log follows its end only if it was there: someone reading further up is
   // left where they are.
   const atEnd = useRef(true)
-  const last = lines.length ? lines[lines.length - 1].at : 0
+
+  // Every word asked for, anywhere in the line: "kitchen stt" finds a bindle's turns.
+  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = lines.filter((line) => {
+    if (!LEVELS[level](line.level)) return false
+    const text = `${line.from} ${line.said}`.toLowerCase()
+    return wanted.every((word) => text.includes(word))
+  })
+  const last = shown.length ? shown[shown.length - 1].at : 0
 
   const view = () =>
     area.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
@@ -28,7 +47,7 @@ export function Log({ lines }: { lines: LogLine[] }) {
   useLayoutEffect(() => {
     const v = view()
     if (v && atEnd.current) v.scrollTop = v.scrollHeight
-  }, [lines.length, last])
+  }, [shown.length, last])
 
   useLayoutEffect(() => {
     const v = view()
@@ -41,14 +60,49 @@ export function Log({ lines }: { lines: LogLine[] }) {
   }, [])
 
   return (
-    <Panel title="Log">
+    <Panel
+      title="Log"
+      note={
+        shown.length === lines.length
+          ? undefined
+          : `${shown.length} of the last ${lines.length} lines.`
+      }
+      action={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Input
+            type="search"
+            value={words}
+            onChange={(event) => setWords(event.target.value)}
+            placeholder="Find"
+            aria-label="Find in the log"
+            className="h-7 w-36"
+          />
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={level}
+            // A second click on the one chosen would choose none: it stays.
+            onValueChange={(next) => next && setLevel(next)}
+            aria-label="Which lines to show"
+          >
+            {Object.keys(LEVELS).map((name) => (
+              <ToggleGroupItem key={name} value={name} className="text-xs">
+                {name}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+      }
+    >
       {/* No taller than its lines until there are many. */}
       <ScrollArea
         ref={area}
         className="*:data-[slot=scroll-area-viewport]:max-h-80"
       >
+        {shown.length === 0 && lines.length > 0 && <Empty>No such line.</Empty>}
         <pre className="pr-3 font-mono text-xs/relaxed wrap-anywhere whitespace-pre-wrap">
-          {lines.map((line, n) => (
+          {shown.map((line, n) => (
             <div key={`${line.at}-${n}`} className={LOOKS[line.level]}>
               <span className="text-muted-foreground">{clock(line.at)} </span>
               {line.from} {line.said}

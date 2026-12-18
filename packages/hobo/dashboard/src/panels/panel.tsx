@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -12,10 +13,13 @@ import {
 export function Panel({
   title,
   note,
+  action,
   children,
 }: {
   title: string
   note?: string
+  /** Something to work the panel with, at its top right. */
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -23,6 +27,7 @@ export function Panel({
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {note && <CardDescription>{note}</CardDescription>}
+        {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
