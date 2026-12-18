@@ -570,6 +570,25 @@ async def test_group_and_ungroup(sonos):
     assert sonos.log == [("join", "Bedroom", "Kitchen"), ("unjoin", "Bedroom")]
 
 
+async def test_rooms_that_already_play_together_are_not_joined_again(sonos):
+    # The room that leads the others would be told to follow itself, which it refuses.
+    bedroom, kitchen, living = sonos.speakers
+    bedroom.group = kitchen.group = living.group = SimpleNamespace(
+        coordinator=living, members=[bedroom, kitchen, living])
+    assert await sonos.sonos_group("living room", with_room="kitchen") == (
+        "OK: Living Room and Kitchen already play together (Bedroom and Kitchen and Living Room)")
+    assert sonos.log == []
+
+
+async def test_a_room_that_joins_another_stops_having_its_own_queue_filled():
+    s, log = _spotify_sonos()
+    bedroom = s.speakers[0]
+    await s.sonos_play_music("musik", room="bedroom")
+    filling = s._generation[bedroom.uid]  # what a background fill compares against
+    await s.sonos_group("bedroom", with_room="kitchen")
+    assert s._generation[bedroom.uid] != filling and log[-1] == ("join", "Bedroom", "Kitchen")
+
+
 async def test_any_new_music_stops_an_earlier_queue_fill():
     s, _ = _spotify_sonos()
     bedroom = s.speakers[0]

@@ -701,7 +701,22 @@ class Sonos:
                 speaker.unjoin()
                 return f"OK: {speaker.player_name} now plays on its own"
             other = self._speaker(with_room)
-            speaker.join(other.group.coordinator)
+            leader = other.group.coordinator
+            if speaker.group.coordinator.uid == leader.uid:
+                # Told to join the rooms it leads, a speaker is told to follow
+                # itself and answers with an error (UPnP 402).
+                return (f"OK: {speaker.player_name} and {other.player_name} already play "
+                        f"together ({_where(speaker.group)})")
+            # From here it plays what the others do, not its own queue. A playlist
+            # still being queued there stops: the speaker refuses more tracks once it
+            # follows another (UPnP 800). A batch on its way is waited out first.
+            lock, _ = self._take_over(speaker)
+            held = lock.acquire(timeout=QUEUE_WAIT_SECONDS)
+            try:
+                speaker.join(leader)
+            finally:
+                if held:
+                    lock.release()
             return f"OK: {speaker.player_name} joined {other.player_name}"
 
         return await self._call(run)
