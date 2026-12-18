@@ -89,6 +89,9 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("repeat this song", [("repeat", "Kitchen", "ONE")]),
     ("turn off repeat", [("repeat", "Kitchen", False)]),
     ("group the bedroom with the kitchen", [("join", "Bedroom", "Kitchen")]),
+    ("take the bedroom out of the group", [("unjoin", "Bedroom")]),
+    (("turn off the kitchen lights", "undo that"),
+     [("set_state", "Kitchen", {"on": False}), ("restore", "Kitchen")]),
     ("dim the living room to 20 percent and pause the music",
      [("set_state", "Living Room", {"brightness": 20.0}), ("pause", "Kitchen")]),
     # Talk that must leave the home alone.
@@ -96,6 +99,9 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("good morning", []),
     ("activate rude mode", []),
     ("remember that the spare key is in the blue bowl", []),
+    # A question about the home changes nothing in it.
+    ("are the kitchen lights on", []),
+    ("what is playing in the kitchen", []),
     # Questions about the world outside.
     ("what's the weather like", [asks("get_weather")]),
     ("will it rain tomorrow", [asks("get_weather", {"when": "tomorrow"})]),
