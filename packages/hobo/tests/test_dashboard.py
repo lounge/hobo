@@ -365,14 +365,23 @@ async def test_no_other_file_is_served(shown, name):
     assert answer.status == 404 and "<title>" not in body and "import" not in body
 
 
+# The ways a page puts text in as HTML. Without regard to case: React's own is
+# `dangerouslySetInnerHTML`, which "innerHTML" alone is not found in.
+AS_HTML = re.compile(r"innerhtml|outerhtml|insertadjacenthtml|createcontextualfragment|"
+                     r"document\.write|srcdoc", re.IGNORECASE)
+
+
 def test_what_is_shown_goes_in_as_text():
     # What is shown was said in a room or written by a model. The page's own source
     # is looked at: the components it is built with (`ui`) are not ours to word.
+    for way in ("<p dangerouslySetInnerHTML={{ __html: turn.heard }} />",
+                "row.innerHTML = turn.reply", "document.write(line)"):
+        assert AS_HTML.search(way), way  # it would be found
     source = Path(__file__).parents[1] / "dashboard" / "src"
     ours = [p for p in source.rglob("*.ts*") if "ui" not in p.parts]
     assert ours
     for path in ours:
-        assert "innerHTML" not in path.read_text(encoding="utf-8"), path
+        assert not AS_HTML.search(path.read_text(encoding="utf-8")), path
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8767", "192.168.1.20:8767"])
