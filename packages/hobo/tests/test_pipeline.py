@@ -1063,6 +1063,50 @@ async def test_nothing_is_said_unasked_into_a_held_reply(unasked):
     assert time.monotonic() - resumed >= 0.3  # after what was left of the reply
 
 
+async def test_a_turn_that_fails_while_its_reply_is_held_lets_the_hold_go(unasked):
+    session, sent, asked, _, _ = _talked_over("unused", so_far="No")
+    failing, held = asyncio.Event(), asyncio.Event()
+
+    async def ask(text, on_text=None):
+        asked.append(text)
+        held.set()
+        await failing.wait()
+        raise RuntimeError("the model server went away")
+
+    session.assistant.ask = ask
+    endpointer = session.engine.new_endpointer()
+    endpointer.feed = lambda pcm: "end" if not session._answering_now else None
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await held.wait()
+    # Someone says "no ..." while Hobo is still working: the reply is held from its start.
+    endpointer.started = True
+    session.engine.stt.transcribe = lambda pcm: "No"
+    for _ in range(3):
+        endpointer.audio += bytes(16000)
+        await session.on_audio(b"more")
+        await asyncio.gather(*session._overheard)
+    assert session._held
+    failing.set()
+    await asyncio.gather(session._turn, return_exceptions=True)
+    assert [m["type"] for m in _dicts(sent)][-3:] == ["pause", "error", "idle"]
+    # The turn is over, and the hold with it: what is said unasked is not kept waiting.
+    assert not session._held
+    assert await asyncio.wait_for(session.announce("Time is up."), 2)
+
+
+async def test_a_hold_the_bindle_is_not_keeping_does_not_keep_hobo_waiting(
+        unasked, monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.HOLD_LOST_SECONDS", 0.1)
+    # The `pause` reached the bindle after it had played the reply out and gone quiet.
+    session, sent, _, begin, _ = _talked_over("unused", so_far="No")
+    await begin()
+    assert session._held and _dicts(sent)[-1] == {"type": "pause", "turn": 1}
+    saying = asyncio.create_task(session.announce("Time is up."))
+    assert await asyncio.wait_for(saying, 2)  # and no more audio came
+    assert not session._held and _dicts(sent)[-1]["type"] == "speak_end"
+
+
 async def test_a_command_after_the_assistants_name_over_a_reply_is_done():
     session, sent, asked, begin, end = _talked_over("Hobo, turn on the kitchen lights.")
     await begin()

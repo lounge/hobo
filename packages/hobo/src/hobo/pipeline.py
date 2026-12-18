@@ -44,6 +44,10 @@ HELD_END_SILENCE_MS = 800
 # Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
 # that its `wake` for that is here first and the listening is not spoken into.
 SPEAKER_SPARE_SECONDS = 1.0
+# A bindle sends audio for as long as it holds a reply. One that has sent none for this
+# long holds nothing: the `pause` reached it after it had played the reply out, and it
+# let it pass. Without this, nothing would be said unasked until its next wake word.
+HOLD_LOST_SECONDS = 2.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
@@ -339,6 +343,7 @@ class Session:
         # With `pause_on_speech`: the bindle has been told to hold the reply, because
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
+        self._heard_at = 0.0  # when the bindle last sent audio
         # The reply being given is spoken by a Sonos room, which cannot be held.
         self._in_a_room = False
         # A command heard whole over a held reply. The bindle is told to stop and
@@ -351,7 +356,7 @@ class Session:
         answering = self._turn is not None and not self._turn.done()
         if self._endpointer is not None:
             doing = "listening"
-        elif self._held:
+        elif self._held and not self._hold_lost():
             doing = "held"
         elif answering:
             doing = "speaking" if self._saying else "thinking"
@@ -421,6 +426,7 @@ class Session:
             log.debug("warm-up failed: %s", e)
 
     async def on_audio(self, pcm: bytes) -> None:
+        self._heard_at = time.monotonic()
         ep = self._endpointer
         if ep is None:
             if self._answering_now:
@@ -538,10 +544,26 @@ class Session:
         """What was said over the reply was not for the assistant: the bindle plays on."""
         if not self._held:
             return
-        self._held = False
-        self._quiet_at = time.monotonic() + self._left
-        self._free.set()
+        self._let_go()
         await self._tell(Msg.RESUME, self._turn_no)
+
+    def _let_go(self) -> None:
+        """Give up a hold, if there is one: the bindle plays out what it kept. Anything
+        that ends the turn ends the hold there too, without a `resume` (see protocol)."""
+        if self._held:
+            self._held = False
+            self._quiet_at = time.monotonic() + self._left
+            self._free.set()
+
+    def _hold_lost(self) -> bool:
+        """True for a hold the bindle is not keeping (see `HOLD_LOST_SECONDS`)."""
+        return self._held and time.monotonic() - self._heard_at >= HOLD_LOST_SECONDS
+
+    async def _idle(self, no: int | None) -> None:
+        """End the turn with nothing more to say, and the hold with it."""
+        self._answering_now = False
+        self._let_go()
+        await self._tell(Msg.IDLE, no)
 
     def _listens_on(self) -> bool:
         """Whether the next command may follow without the wake word (`keep_listening`).
@@ -651,11 +673,19 @@ class Session:
     async def _until_free(self) -> None:
         while not self._closed:
             busy = self._endpointer is not None or (self._turn and not self._turn.done())
+            if not busy and self._hold_lost():
+                self._let_go()
             # A command and its answer end with an event; the speaker just falls quiet.
-            wait = (None if busy or self._held
-                    else self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic())
-            if wait is not None and wait <= 0:
-                return
+            # A hold ends with an event too, or is found not to be kept: looked at again
+            # once the bindle could have been silent for long enough.
+            if busy:
+                wait = None
+            elif self._held:
+                wait = max(0.01, self._heard_at + HOLD_LOST_SECONDS - time.monotonic())
+            else:
+                wait = self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic()
+                if wait <= 0:
+                    return
             self._free.clear()
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._free.wait(), wait)
@@ -704,9 +734,10 @@ class Session:
         except Exception:
             log.exception("[%s] turn failed", self.name)
             self._answering_now = False
+            self._let_go()  # also when the bindle cannot be told
             try:
                 await self._tell(Msg.ERROR, no, message="Something went wrong.")
-                await self._tell(Msg.IDLE, no)
+                await self._idle(no)
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
 
@@ -729,8 +760,7 @@ class Session:
         await self._tell(Msg.TRANSCRIPT, no, text=text)
         if not is_command(text, self._answering):
             # Silence, a cough or a false wake word: stay quiet instead of asking "what?".
-            self._answering_now = False
-            await self._tell(Msg.IDLE, no)
+            await self._idle(no)
             return
         # Said over the reply, or right after a "stop" that cut it off: "stop, stop" is
         # no command, and of "stop, what's Africa?" only the question is.
@@ -739,9 +769,8 @@ class Session:
             # Being quiet is the whole answer. The model is not asked: it would pause
             # the music, or say "okay".
             log.info("[%s] %r -> quiet", self.name, text)
-            self._answering_now = False
             # It ends the listening too, as a "stop" over the reply does: see there.
-            await self._tell(Msg.IDLE, no)
+            await self._idle(no)
             return
         if self._answering and declines(rest or text):
             # "No" to what the reply asked ends it there. The model is not asked: to
@@ -749,8 +778,7 @@ class Session:
             # and all, for every "no", and so was never done being answered.
             log.info("[%s] %r -> declined", self.name, text)
             self.assistant.declined(text)
-            self._answering_now = False
-            await self._tell(Msg.IDLE, no)
+            await self._idle(no)
             return
         text = rest or text
         asker.set(self.name)  # for the tools; this task's own, as each turn is one
@@ -821,8 +849,7 @@ class Session:
             if saying and not heard_out:
                 saying.cut()
         if first_audio_ms is None:
-            self._answering_now = False
-            await self._tell(Msg.IDLE, no)
+            await self._idle(no)
         else:
             # A reply that ends in a question is answered without a new wake word, and
             # with `keep_listening` so is every reply: the next command can follow at once.

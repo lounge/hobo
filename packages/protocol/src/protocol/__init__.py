@@ -44,10 +44,13 @@ but keeps what it has and what still comes, and goes on sending the microphone's
 now without its own voice in it. Then either `resume`, if what was said was not for
 Hobo, and the bindle plays on from where it stopped; or `stop` as above. A `pause` can
 come before the reply does, while Hobo is still working: the reply is then held from
-its start. Anything that ends the turn or starts another ends the hold as well.
+its start. Anything that ends the turn or starts another ends the hold as well: `idle`,
+listening on after the reply, the wake word, a lost connection. A `pause` that comes
+once the bindle has played the reply out is let pass.
 While it holds a reply the bindle sends audio whether or not it can take the speaker's
 sound out of it: there is none, and without the audio Hobo would not hear the person
-finish. A reply that a Sonos room speaks is not held, as the room would speak on: a
+finish. So Hobo takes a bindle that has sent no audio for two seconds as holding
+nothing. A reply that a Sonos room speaks is not held, as the room would speak on: a
 `pause` sent before such a reply began is taken back with `resume` as it starts.
 
 A bindle with a camera says so with `camera` in `hello`. Hobo then asks it for a
