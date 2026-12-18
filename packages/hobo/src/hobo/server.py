@@ -199,6 +199,22 @@ async def _warm_up(engine: Engine, url: str) -> None:
                     engine.cfg.llm.model, room, prompt, engine.cfg.llm.model)
 
 
+async def _dashboard(engine: Engine, home, port: int, dry_run: bool):
+    """The web page that shows what Hobo is doing, or None: it is switched off, or its
+    port is taken. Hobo serves the bindles all the same."""
+    if not port:
+        return None
+    from .dashboard import Dashboard
+
+    dashboard = Dashboard(engine, home, port, pretend=dry_run)
+    try:
+        await dashboard.start()
+    except OSError as e:
+        log.warning("no dashboard: port %d cannot be opened (%s)", port, e)
+        return None
+    return dashboard
+
+
 async def serve(cfg: Config, dry_run: bool) -> None:
     s = cfg.server
     if s.host not in ("127.0.0.1", "localhost", "::1") and not s.token:
@@ -207,7 +223,10 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             "Set [server] token in config/secrets.toml."
         )
     engine, home = await build_engine(cfg, dry_run)
+    dashboard = None
     try:
+        # Before the bindles are let in, so that its log has them connecting.
+        dashboard = await _dashboard(engine, home, s.dashboard_port, dry_run)
         async with listen(engine, s.host, s.port):
             log.info("listening on ws://%s:%d%s", s.host, s.port,
                      " (pretend home)" if dry_run else "")
@@ -222,6 +241,8 @@ async def serve(cfg: Config, dry_run: bool) -> None:
                 if ticking:
                     ticking.cancel()
     finally:
+        if dashboard:
+            await dashboard.close()
         if engine.voice:
             await engine.voice.close()
         await home.close()

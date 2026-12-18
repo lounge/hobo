@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ HELD_END_SILENCE_MS = 800
 # that its `wake` for that is here first and the listening is not spoken into.
 SPEAKER_SPARE_SECONDS = 1.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
+KEPT_TURNS = 50  # the last commands answered, which the dashboard shows
 
 
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
@@ -206,6 +208,9 @@ class Engine:
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
+        # What was last heard and answered, by any bindle, with how long each step took:
+        # for the dashboard. Only in memory, and gone when Hobo stops.
+        self.turns: deque[dict] = deque(maxlen=KEPT_TURNS)
         if self.timers:
             self.timers.ring = self._ring
         if self.vision:
@@ -296,6 +301,23 @@ class Session:
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
         self._closed = False
+
+    def status(self) -> dict:
+        """What the bindle is doing now, as far as Hobo can tell: for the dashboard."""
+        answering = self._turn is not None and not self._turn.done()
+        if self._endpointer is not None:
+            doing = "listening"
+        elif self._held:
+            doing = "held"
+        elif answering:
+            doing = "speaking" if self._saying else "thinking"
+        elif self._quiet_at > time.monotonic():
+            doing = "speaking"  # the reply has been sent, and is still being played
+        else:
+            doing = "idle"
+        return {"name": self.name, "doing": doing, "camera": self.camera,
+                "room": self.voice.name if self.voice else "",
+                "saying": self._saying if doing in ("speaking", "held") else ""}
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
                       turn: int | None = None) -> None:
@@ -766,3 +788,9 @@ class Session:
             self.name, text, [c.name for c in turn.calls], turn.reply,
             f(stt_ms), f(tool_ms), f(first_audio_ms), f(since()), e.cfg.vad.end_silence_ms,
         )
+        e.turns.append({
+            "at": time.time(), "bindle": self.name, "heard": text, "reply": turn.reply,
+            "tools": [{"name": c.name, "ok": c.ok} for c in turn.calls],
+            "stt_ms": stt_ms, "tool_ms": tool_ms, "first_audio_ms": first_audio_ms,
+            "total_ms": since(),
+        })

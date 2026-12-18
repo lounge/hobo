@@ -53,6 +53,8 @@ port = 8765
 # without one. It goes under [server] in secrets.toml.
 # audio_port = 8766     # where a Sonos speaker fetches a reply (see sonos_room); opened
                         # on the LAN only once a bindle asks for its replies in a room
+dashboard_port = 8767   # http://127.0.0.1:8767 shows the bindles, what was last said and
+                        # answered, the timers and the log, to this machine only; 0: off
 
 [bindle]
 id = "mac"
