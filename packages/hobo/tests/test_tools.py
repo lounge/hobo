@@ -925,6 +925,33 @@ async def test_a_room_only_leaves_the_rooms_it_played_with():
         utterance.reset(token)
 
 
+@pytest.mark.parametrize("said, room, where", [
+    ("Turn on the lights everywhere and play jazz in the kitchen.", "kitchen", "Kitchen"),
+    ("Lights everywhere, and some jazz.", None, "Bedroom"),  # the room the user is in
+    ("Play jazz in the kitchen and turn it up everywhere.", "Kitchen", "Kitchen"),
+])
+async def test_everywhere_said_of_something_else_is_not_where_the_music_goes(said, room, where):
+    s, log = _spotify_sonos()
+    room_of_bindle = here.set("Bedroom")
+    token = utterance.set(said)
+    try:
+        assert await s.sonos_play_music("jazz", room=room) == (
+            f"OK: playing the playlist Jazz Classics in {where}")
+    finally:
+        utterance.reset(token)
+        here.reset(room_of_bindle)
+    assert not [entry for entry in log if entry[0] == "join"]
+
+
+async def test_music_not_found_leaves_the_rooms_as_they_were():
+    s, log = _link_sonos()
+    with pytest.raises(ToolError, match="Found nothing called 'no such thing'"):
+        await s.sonos_play_music("no such thing", room="all")
+    with pytest.raises(ToolError, match="Found nothing"):
+        await s.sonos_play_music("no such thing", room="bedroom")
+    assert log == []
+
+
 async def test_all_rooms_as_said_counts_when_the_model_names_one_room_or_none(sonos):
     token = utterance.set("Lower the volume in all rooms.")
     try:

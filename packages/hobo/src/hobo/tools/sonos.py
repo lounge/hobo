@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 
 import requests
 
-from .base import Tool, ToolError, here, match_name, utterance
+from .base import Tool, ToolError, here, match_name, significant, utterance
 from .spotify import Item, SpotifyLibrary
 
 log = logging.getLogger(__name__)
@@ -60,6 +60,10 @@ EVERYWHERE = {"all", "all rooms", "all the rooms", "every room", "everywhere", "
 EVERYWHERE_SAID = re.compile(
     r"\b(all (of )?(the )?(rooms|speakers)|every (room|speaker)|everywhere|"
     r"(whole|entire) (house|home|apartment|flat))\b", re.IGNORECASE)
+# The parts of a command with several things asked in it, and what tells a part that is
+# about the lights: there "everywhere" is the lights', not the music's.
+PARTS = re.compile(r"\b(?:and|then|but|also|plus)\b|[,.;:!?]", re.IGNORECASE)
+LIGHTS_SAID = re.compile(r"\b(lights?|lamps?|lighting)\b", re.IGNORECASE)
 # "In the bedroom only": the room is to leave the rooms it plays together with.
 ALONE = re.compile(r"\b(only|alone|by itself|nowhere else)\b", re.IGNORECASE)
 START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
@@ -87,6 +91,10 @@ def _name_of(speaker) -> str:
         return speaker.player_name
     except Exception:  # noqa: BLE001 - SoCo raises many unrelated types
         return getattr(speaker, "_player_name", None) or str(speaker)
+
+
+def _squashed(text: str) -> str:
+    return re.sub(r"\W", "", text.lower())
 
 
 def _rooms(group) -> list:
@@ -273,10 +281,20 @@ class Sonos:
 
     @staticmethod
     def _everywhere(room: str | None) -> bool:
-        # What was said counts too: the model tends to leave "all rooms" out of the
-        # call, or to pick one room for it.
-        named = bool(room) and " ".join(room.lower().split()) in EVERYWHERE
-        return named or bool(EVERYWHERE_SAID.search(utterance.get()))
+        """Whether the music is meant in every room. What was said counts too: the
+        model tends to leave "all rooms" out of the call, or to pick one room for it.
+
+        But only where it is said of the music. "Lights everywhere and jazz in the
+        kitchen" played jazz in every room: a part about the lights is not looked in,
+        and a room the model gives that the user said is the one meant.
+        """
+        if room and " ".join(room.lower().split()) in EVERYWHERE:
+            return True
+        said = utterance.get()
+        if room and _squashed(significant(room) or room) in _squashed(said):
+            return False
+        return any(EVERYWHERE_SAID.search(part) and not LIGHTS_SAID.search(part)
+                   for part in PARTS.split(said))
 
     def _coordinators(self) -> list:
         """One speaker for each set of rooms playing together, of those that answer."""
@@ -457,6 +475,16 @@ class Sonos:
                     raise
 
         def run() -> str:
+            # Looked for before the rooms are grouped for it: a search that finds
+            # nothing is to leave every room as it was.
+            found = self._find(name, kind)
+            if found is None:
+                known = ", ".join(self._saved_names()[:25]) or "none"
+                raise ToolError(
+                    f"Found nothing called '{name}', so nothing was started. "
+                    f"The user's playlists and stations: {known}.",
+                    final=True,
+                )
             alone = ""
             if self._everywhere(room):
                 # Everywhere is one set of rooms: the others join the first.
@@ -473,14 +501,6 @@ class Sonos:
                 else:
                     speaker = speaker.group.coordinator
             where = alone or _where(speaker.group)
-            found = self._find(name, kind)
-            if found is None:
-                known = ", ".join(self._saved_names()[:25]) or "none"
-                raise ToolError(
-                    f"Found nothing called '{name}', so nothing was started. "
-                    f"The user's playlists and stations: {known}.",
-                    final=True,
-                )
             if isinstance(found, Item):
                 return self._play_item(speaker, found, where)
             if isinstance(found, str):
