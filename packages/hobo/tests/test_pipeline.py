@@ -513,7 +513,7 @@ def _long_reply(heard_over_it):
 
 
 @pytest.mark.parametrize("heard, keep, listen", [
-    ("Stop.", False, False), ("No, I meant Goth", False, True), ("Stop.", True, True)])
+    ("Stop.", False, False), ("No, I meant Goth", False, True), ("Stop.", True, False)])
 async def test_stop_said_over_a_reply_without_the_wake_word_silences_it(heard, keep, listen):
     session, sent, asked, start = _long_reply(heard)
     session.engine.cfg.conversation.keep_listening = keep
@@ -521,7 +521,8 @@ async def test_stop_said_over_a_reply_without_the_wake_word_silences_it(heard, k
     await asyncio.gather(session._turn, return_exceptions=True)
     assert session._turn.cancelled() and asked == ["what is stockholm"]
     # After more than a "stop" it listens: over the reply only part of that was heard.
-    # And with `keep_listening`, after a lone "stop" too: the next command can follow.
+    # After a lone "stop" it does not, even with `keep_listening`: the sounds of the
+    # room were taken for the next command, and that one stopped, and so on.
     assert sent[-1] == {"type": "stop", "listen": listen, "turn": 1}
     await session.on_audio(b"d")  # and nothing more is overheard
     assert session._overhear is None
@@ -551,18 +552,15 @@ async def test_a_reply_that_says_stop_does_not_stop_itself():
     await session.close()
 
 
-async def test_stop_after_the_wake_word_over_a_reply_is_listened_on_after_with_keep_listening():
-    session, sent, assistant = _session("Stop.", "unused", ["end", "end"])
+async def test_stop_after_the_wake_word_over_a_reply_ends_the_listening():
+    session, sent, assistant = _session("Stop.", "unused", ["end"])
     session.engine.cfg.conversation.keep_listening = True
     await session.on_wake(interrupted=True, turn=2)
     await session.on_audio(b"a")
     await session._turn
-    assert assistant.asked == [] and sent[-1] == {"type": "stop", "listen": True, "turn": 2}
-    # More of the same right after is still no command, and "stop" is not for the music.
-    await session.on_wake(follow_up=True, turn=3)
-    await session.on_audio(b"b")
-    await session._turn
-    assert assistant.asked == [] and sent[-1] == {"type": "stop", "listen": True, "turn": 3}
+    # No command, "stop" is not for the music, and nothing is listened for after it.
+    assert assistant.asked == [] and sent[-1] == {"type": "idle", "turn": 2}
+    assert not session._after_stop
 
 
 async def test_a_command_right_after_a_stop_is_answered_without_the_stops():
@@ -609,9 +607,9 @@ async def test_stop_is_obeyed_while_the_person_is_still_saying_it():
         await asyncio.gather(*session._overheard)
         if session._turn.cancelled():
             break
-    # "No" so far could be the start of anything; at "stop" the reply is cut, and what
-    # the person goes on to say is listened to.
-    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    # "No" so far could be the start of anything; at "stop" the reply is cut, and
+    # nothing more is listened for: they want quiet.
+    assert sent[-1] == {"type": "stop", "listen": False, "turn": 1}
     assert next(heard) == "Stop, stop"  # acted on at the first "stop" heard
 
 

@@ -151,21 +151,18 @@ async def test_stop_said_with_the_wake_word_over_a_reply_silences_it(monkeypatch
     assert assistant.asked == ["what is stockholm"]  # "stop" is obeyed, not answered
     wakes = [data for kind, data in (m for m in _kinds(to_hobo.got) if m != "audio")
              if kind is Msg.WAKE]
-    # After the stop it listens on, as after any reply with keep_listening, and nothing
-    # more is said.
-    assert wakes == [{"turn": 1}, {"turn": 2, "interrupted": True},
-                     {"turn": 3, "follow_up": True}]
-    assert _kinds(to_bindle.got)[-2:] == [
-        (Msg.STOP, {"listen": True, "turn": 2}), (Msg.IDLE, {"turn": 3})]
-    # Silenced at the wake word; Hobo's `stop` then finds nothing left to silence.
-    assert rig.audio.stops == 2 and rig.bindle.state is State.IDLE
+    # After the stop it does not listen on, as it would after a reply with
+    # keep_listening: nothing more is heard or said until the wake word.
+    assert wakes == [{"turn": 1}, {"turn": 2, "interrupted": True}]
+    assert _kinds(to_bindle.got)[-1] == (Msg.IDLE, {"turn": 2})
+    assert rig.audio.stops == 1 and rig.bindle.state is State.IDLE  # at the wake word
     await rig.stop()
 
 
 async def test_a_plain_stop_over_a_reply_silences_it():
     # No wake word: the bindle takes its own voice out of what it hears, sends that
     # on while the reply plays, and Hobo hears the "stop" in it.
-    rig, assistant, ends = _rig(["what is stockholm", "Stop.", "Stop."], chunk_seconds=5.0,
+    rig, assistant, ends = _rig(["what is stockholm", "Stop."], chunk_seconds=5.0,
                                 cancels_echo=True)
     rig.start()
     await until(lambda: rig.bindle.state is State.SPEAKING)
@@ -174,27 +171,29 @@ async def test_a_plain_stop_over_a_reply_silences_it():
     [(to_bindle, _)] = ends
 
     assert assistant.asked == ["what is stockholm"]
-    # Cut off while the person is still speaking, so the rest is listened to: more of
-    # the same, which is no command.
-    stops = [m for m in _kinds(to_bindle.got) if m != "audio" and m[0] is Msg.STOP]
-    assert stops == [(Msg.STOP, {"listen": True, "turn": 1})]
-    assert _kinds(to_bindle.got)[-1] == (Msg.IDLE, {"turn": 2})
+    # Cut off while the person is still speaking, and what they go on to say is not
+    # listened to.
+    assert _kinds(to_bindle.got)[-1] == (Msg.STOP, {"listen": False, "turn": 1})
     assert rig.audio.stops == 1 and rig.bindle.state is State.IDLE
     assert rig.bindle.trouble is None
     await rig.stop()
 
 
-async def test_after_a_stop_the_next_command_needs_no_wake_word_with_keep_listening():
+async def test_after_a_stop_the_next_command_needs_the_wake_word_with_keep_listening():
+    # In a room full of sound there is always a next "command" otherwise, which is
+    # answered and stopped in its turn.
     rig, assistant, _ = _rig(["what is stockholm", "Stop.", "lights off"],
                              keep_listening=True, chunk_seconds=5.0, cancels_echo=True)
     rig.start()
     await until(lambda: rig.bindle.state is State.SPEAKING)
     rig.audio.say(*[SPEECH] * 3)
-    # Stopped, and listening without having been idle.
-    await until(lambda: rig.audio.stops and rig.bindle.state is State.LISTENING)
-    assert State.IDLE not in rig.bindle.states[2:]
+    await until(lambda: rig.audio.stops and rig.bindle.state is State.IDLE)
+    assert rig.bindle.states.count(State.LISTENING) == 1  # for the first command
     rig.audio.chunk_seconds = 0.01
-    rig.audio.say(*[SPEECH] * 3)
+    rig.audio.say(*[SPEECH] * 3)  # the room: not heard
+    await asyncio.sleep(0.1)
+    assert assistant.asked == ["what is stockholm"]
+    rig.audio.say(WAKE, *[SPEECH] * 3)
     await until(lambda: len(assistant.asked) >= 2)
     assert assistant.asked == ["what is stockholm", "lights off"]
     await rig.stop()

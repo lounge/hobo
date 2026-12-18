@@ -54,7 +54,7 @@ The speech models download themselves on the first run.
 | "Hey hobo, ..." | It listens for a command. |
 | A command right after a reply | No wake word needed. |
 | "Okay", "thanks", or nothing | It stops listening. |
-| "Stop", "shut up", "never mind", "be quiet" | It falls silent at once and listens. |
+| "Stop", "shut up", "never mind", "be quiet" | It falls silent at once and stops listening, until the wake word. |
 | "Hey hobo, ..." over a reply | It drops the reply and takes the new command. |
 | "Set a timer for ten minutes" | A timer. Name it if you like: "a pasta timer". |
 | "Remind me at seven to call mom" | A reminder. |

@@ -445,12 +445,14 @@ class Session:
         if self._turn and not self._turn.done():
             self._turn.cancel()
         self._answering_now, self._overhear = False, None
-        # The person may still be talking, or have more to say: a new command, or a
-        # correction. Over the reply only part of a sentence gets through, and half a
-        # command is worse than none, so the rest is listened for, now that it is
-        # quiet. With `keep_listening` a lone "stop" is listened on after as well, as
-        # any reply is.
-        listen = unfinished or bool(rest) or self._listens_on()
+        # With more than a "stop" there is a new command, or a correction. Over the
+        # reply only part of a sentence gets through, and half a command is worse than
+        # none, so the rest is listened for, now that it is quiet.
+        # A "stop" and nothing else ends the listening too, also with `keep_listening`
+        # and while the person is still talking: in a room full of sound there was
+        # always something to hear next, which was answered, and stopped, and so on.
+        # The wake word is the way back in.
+        listen = bool(rest)
         self._after_stop = listen
         if self._held and rest and not unfinished:
             self._carry = rest  # heard whole, the reply having been held: not asked for again
@@ -688,12 +690,8 @@ class Session:
             # the music, or say "okay".
             log.info("[%s] %r -> quiet", self.name, text)
             self._answering_now = False
-            if self._interrupting and self._listens_on():
-                # It was cut off, not sent away: the next command needs no wake word.
-                self._after_stop = True
-                await self._tell(Msg.STOP, no, listen=True)
-            else:
-                await self._tell(Msg.IDLE, no)  # "never mind" ends the listening too
+            # It ends the listening too, as a "stop" over the reply does: see there.
+            await self._tell(Msg.IDLE, no)
             return
         text = rest or text
         asker.set(self.name)  # for the tools; this task's own, as each turn is one
