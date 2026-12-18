@@ -553,6 +553,12 @@ async def test_other_music_started_meanwhile_leaves_the_rest_of_a_playlist_unrea
     assert "read the rest" not in log
 
 
+async def test_a_playlist_not_the_users_is_looked_for_on_spotify():
+    s, _ = _spotify_sonos()
+    assert await s.sonos_play_music("cozy dinner", kind="playlist", room="kitchen") == (
+        "OK: playing the playlist Cozy Dinner in Kitchen")
+
+
 async def test_name_is_looked_up_as_playlist_then_station_then_artist_song_album():
     s, log = _spotify_sonos()
     assert "the playlist Jobb" in await s.sonos_play_music("jobb", room="kitchen")

@@ -83,6 +83,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] "Everywhere" is where the music goes only when it is said of the music: "turn on the lights everywhere and play jazz in the kitchen" played jazz in every room. A part of the command about the lights is not looked in, and a room the user names for the music is the one meant. Music that is not found leaves the rooms as they were, where they had been grouped for it first
 - [x] A "No." over a reply that says "now" or "not" stops it: Hobo told its own voice in the microphone by letters, and took the "no" for its own
 - [x] A turn cut off by "stop" or a new wake word stops the tools it had started, and the conversation keeps each call with what came of it ("stopped part-way" for one still at work). A tool went on after the turn had ended, and the whole round of calls was dropped from the conversation, so "no, the kitchen" had nothing to correct
+- [x] A playlist that is not the user's is looked for on all of Spotify: asked for as a playlist, one by Spotify or anyone else was never found, and a song or an album of the name played in its place
 
 ## Talking
 

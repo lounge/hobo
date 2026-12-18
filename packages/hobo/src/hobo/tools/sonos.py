@@ -639,8 +639,10 @@ class Sonos:
             if found:
                 return found
         # The kind is the LLM's reading of the request and is often a guess, so
-        # it only decides where to look first.
-        if kind in ("artist", "album", "track") and (results := self.spotify.search(kind, name)):
+        # it only decides where to look first. A playlist not the user's may be anyone's
+        # on Spotify: that is looked for before a song or an album of the name.
+        if (kind in ("artist", "album", "track", "playlist")
+                and (results := self.spotify.search(kind, name))):
             return results[0]
         # An artist if the name is one, otherwise a song, an album, a public playlist.
         artists = self.spotify.search("artist", name)
