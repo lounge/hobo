@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.pipeline import Engine
-from hobo.timers import Timer, Timers, clock_time
+from hobo.timers import Timer, Timers, clock_time, doing
 from hobo.tools.base import ToolError, asker, utterance
 from hobo.tts import chime
 
@@ -366,6 +366,29 @@ async def test_a_command_the_user_did_not_give_is_not_kept():
         "OK: will pause the music in 30 minutes")
     utterance.set("")
     assert [t.command for t in timers.timers] == ["", "", "pause the music"]
+
+
+async def test_a_timer_is_not_its_own_command():
+    timers = Timers(now=lambda: NOON)
+    # Kept as the command, it was "done" by setting the same timer again, for ever.
+    for said, command in [("Start a timer for three seconds.", "start a timer for three seconds"),
+                          ("Set a five minute timer.", "set a timer"),
+                          ("Timer, 90 seconds.", "timer")]:
+        utterance.set(said)
+        assert await timers.set_timer(seconds=3, command=command) == "OK: 3 second timer set"
+    utterance.set("")
+    assert [t.command for t in timers.timers] == [""] * 3
+
+
+async def test_nothing_is_set_for_later_while_a_timers_command_is_carried_out():
+    timers = Timers(now=lambda: NOON)
+    on = doing.set(True)
+    try:
+        with pytest.raises(ToolError) as refused:
+            await timers.set_timer(minutes=1, command="turn off the bedroom lights")
+    finally:
+        doing.reset(on)
+    assert refused.value.final and timers.timers == []
 
 
 async def test_a_time_of_day_the_model_passed_as_a_length_is_still_a_time_of_day():

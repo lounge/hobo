@@ -10,6 +10,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,18 @@ log = logging.getLogger(__name__)
 TIMERS_FILE = "timers.json"
 MAX_TIMERS = 20
 LONGEST = 7 * 24 * 3600  # seconds ahead; anything further is a slip of the model's
+
+# Set while the command of a timer that ran out is carried out (`Engine._do`). Nothing
+# can be set for later then: "start a timer for three seconds", kept as the command of
+# a three second timer, set itself again every three seconds until Hobo was stopped,
+# and from `timers.json` after that.
+doing: ContextVar[bool] = ContextVar("doing", default=False)
+
+# A command that is the timer itself and nothing to do when it runs out: "wake me up",
+# "remind me to ...", "start a timer for three seconds".
+_ITSELF = re.compile(r"(wake|remind|alarm|timer|countdown)"
+                     r"|(set|start|make|begin|create|run|put on|give me)\b.*"
+                     r"\b(timer|alarm|reminder|countdown)", re.IGNORECASE)
 
 
 @dataclass(eq=False)  # two timers set alike are still two timers
@@ -193,6 +206,8 @@ class Timers:
     async def set_timer(self, hours=0, minutes=0, seconds=0, at: str | None = "",
                         name: str | None = "", reminder: str | None = "",
                         command: str | None = "") -> str:
+        if doing.get():
+            raise ToolError("This is to be done now and cannot be set for later.", final=True)
         length = _number(hours) * 3600 + _number(minutes) * 60 + _number(seconds)
         at = str(at or "").strip()
         now = self.now()
@@ -215,10 +230,11 @@ class Timers:
         command = _tidy(command).rstrip(".")
         # A model fills in what it was not asked: a command with no word of what the
         # user said in it ("wake me at 7" with the example's lights to turn off) is not
-        # theirs. Nor is waking or reminding something to do: that is the timer itself.
+        # theirs. Nor is waking, reminding or setting a timer something to do: that is
+        # the timer itself.
         said = set(re.findall(r"[a-z]{4,}", utterance.get().lower()))
         if (said and not said & set(re.findall(r"[a-z]{4,}", command.lower()))
-                or re.match(r"(wake|remind|alarm)", command, re.IGNORECASE)):
+                or _ITSELF.match(command)):
             command = ""
         timer = Timer(due.timestamp(), asker.get(), _tidy(name), _tidy(reminder).rstrip("."),
                       0 if at else max(1, round(length)), command)
