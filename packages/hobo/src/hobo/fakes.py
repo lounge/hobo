@@ -15,6 +15,10 @@ from .tools.lights import LightState, Scene, Target
 from .tools.sonos import Sonos
 from .tools.spotify import Item
 
+# The speaker's play modes, as (shuffle, repeat).
+PLAY_MODES = {"NORMAL": (False, False), "SHUFFLE_NOREPEAT": (True, False), "SHUFFLE": (True, True),
+              "REPEAT_ALL": (False, True), "SHUFFLE_REPEAT_ONE": (True, "ONE"),
+              "REPEAT_ONE": (False, "ONE")}
 ROOMS = {
     "Living Room": ["Floor Lamp", "Sofa Light"],
     "Kitchen": ["Counter Strip", "Ceiling"],
@@ -96,19 +100,31 @@ class FakeSpeaker:
         self._volume = v
         self.log.append(("volume", self.player_name, v))
 
+    # Shuffle and repeat are one setting of the speaker's, as on a real one.
     @property
     def shuffle(self) -> bool:
-        return self.play_mode.startswith("SHUFFLE")
+        return PLAY_MODES[self.play_mode][0]
 
     @shuffle.setter
     def shuffle(self, on: bool) -> None:
+        self._set_mode("shuffle", on, (on, self.repeat))
+
+    @property
+    def repeat(self) -> bool | str:
+        return PLAY_MODES[self.play_mode][1]
+
+    @repeat.setter
+    def repeat(self, repeat: bool | str) -> None:
+        self._set_mode("repeat", repeat, (self.shuffle, repeat))
+
+    def _set_mode(self, what: str, value: bool | str, meaning: tuple) -> None:
         if self.fixed_order:
             from soco.exceptions import SoCoUPnPException
 
             raise SoCoUPnPException("UPnP Error 712 received: Play mode not supported",
                                     "712", "")
-        self.log.append(("shuffle", self.player_name, on))
-        self.play_mode = "SHUFFLE_NOREPEAT" if on else "NORMAL"
+        self.log.append((what, self.player_name, value))
+        self.play_mode = {mode: name for name, mode in PLAY_MODES.items()}[meaning]
 
     def get_current_transport_info(self) -> dict:
         return {"current_transport_state": self.state}

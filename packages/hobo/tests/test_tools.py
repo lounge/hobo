@@ -211,6 +211,19 @@ async def test_shuffle_is_turned_on_and_off_where_the_music_plays(sonos):
     assert sonos.log == [("shuffle", "Kitchen", True), ("shuffle", "Kitchen", False)]
 
 
+async def test_repeat_is_set_for_the_queue_or_one_song_and_leaves_shuffle_alone(sonos):
+    kitchen = sonos.speakers[1]
+    await sonos.sonos_control("shuffle")
+    assert await sonos.sonos_control("repeat") == "OK: repeat is on in Kitchen"
+    assert kitchen.play_mode == "SHUFFLE"  # Sonos' name for shuffle with repeat
+    assert await sonos.sonos_control("repeat_one") == (
+        "OK: the song now playing repeats in Kitchen")
+    assert await sonos.sonos_control("repeat_off") == "OK: repeat is off in Kitchen"
+    assert kitchen.play_mode == "SHUFFLE_NOREPEAT"
+    assert sonos.log[1:] == [("repeat", "Kitchen", True), ("repeat", "Kitchen", "ONE"),
+                             ("repeat", "Kitchen", False)]
+
+
 async def test_shuffle_goes_where_the_music_is_not_to_a_silent_room_nobody_said(sonos):
     token = utterance.set("Put the playlist in shuffle.")
     try:  # the model names a room for this, and the kitchen is what plays
@@ -230,7 +243,7 @@ async def test_shuffle_goes_where_the_music_is_not_to_a_silent_room_nobody_said(
 
 async def test_shuffle_that_the_speaker_refuses_is_said_not_to_be_on(sonos):
     sonos.speakers[1].fixed_order = True  # a radio station
-    with pytest.raises(ToolError, match="Shuffle was NOT turned on in Kitchen") as e:
+    with pytest.raises(ToolError, match="the speaker in Kitchen refuses shuffle") as e:
         await sonos.sonos_control("shuffle")
     assert e.value.final and sonos.log == []
 
