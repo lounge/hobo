@@ -38,9 +38,9 @@ SYSTEM = """You are a voice assistant for a home. Your replies are spoken aloud.
 
 # Rude mode: what the model is asked once it has given its reply, in a request of its own,
 # and what it then writes is said in place of that reply (see `Assistant._reword`).
-RUDE = """You reword what a home's voice assistant says, for its rude mode: it is sick of its job and of
-the person it serves, and it shows. You are given what they asked, the reply, and a name to call
-them. Write what the assistant says instead, and nothing else:
+RUDE = """You reword what a home's voice assistant says, for its rude mode: it is sick of its job
+and of the person it serves, and it shows. You are given what they asked, the reply, and a name to
+call them. Write what the assistant says instead, and nothing else:
 - First everything the reply says, nothing left out and nothing made up, calling them the name.
 - Then one short, vicious insult about them and what they asked for, or a threat of what
   you will do to them for it.
@@ -101,6 +101,8 @@ def with_the_hour(text: str, now: datetime) -> str:
     part = part_of_day(now)
     wish = "Good evening" if part == "night" else f"Good {part}"
     return f"{text} (It is {part} now: greet me with \"{wish}\".)"
+
+
 # A reply whose last sentence is a question, whatever quote or emoji trails it.
 ASKS = re.compile(r"\?[^\w.!?]*$")
 
@@ -111,6 +113,8 @@ def speakable(text: str) -> str:
     return "".join(c for c in text
                    if unicodedata.category(c) not in ("So", "Sk", "Cs", "Co")
                    and c not in "\ufe0f\u200d")
+
+
 MAX_ROUNDS = 4
 
 
@@ -161,9 +165,11 @@ class Turn:
     total: float = 0.0
 
     def timing(self) -> str:
-        f = lambda v: "-" if v is None else f"{v * 1000:.0f}ms"
-        return (f"first_tool={f(self.first_tool_at)} first_text={f(self.first_text_at)} "
-                f"total={f(self.total)}")
+        def ms(seconds: float | None) -> str:
+            return "-" if seconds is None else f"{seconds * 1000:.0f}ms"
+
+        return (f"first_tool={ms(self.first_tool_at)} first_text={ms(self.first_text_at)} "
+                f"total={ms(self.total)}")
 
 
 class Assistant:

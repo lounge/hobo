@@ -405,7 +405,8 @@ async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
 
 
 async def test_emoji_are_neither_spoken_nor_kept():
-    client = ScriptedClient([_chunk("Done. "), _chunk("\U0001f3b8"), _chunk(" Enjoy \u2764\ufe0f!")])
+    client = ScriptedClient(
+        [_chunk("Done. "), _chunk("\U0001f3b8"), _chunk(" Enjoy \u2764\ufe0f!")])
     assistant, _ = _assistant(client)
     spoken = []
     turn = await assistant.ask("play", on_text=spoken.append)

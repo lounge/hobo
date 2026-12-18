@@ -274,9 +274,9 @@ def article_text(html: str) -> str:
     page = _parsed(html)
     inside = [p for p in page.in_article if len(p) >= 40]
     # Short paragraphs are bylines, dates and buttons more often than prose.
-    chosen = inside if sum(map(len, inside)) >= 200 else [p for p in page.paragraphs
-                                                           if len(p) >= 40]
-    return "\n".join(chosen)
+    if sum(map(len, inside)) < 200:
+        inside = [p for p in page.paragraphs if len(p) >= 40]
+    return "\n".join(inside)
 
 
 def _local(tag: str) -> str:

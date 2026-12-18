@@ -289,8 +289,8 @@ class SonosVoice:
                 if sock:
                     await sock.close()
                 return None
-            voice = self._rooms[speaker.uid] = RoomVoice(speaker.player_name, sock,
-                                                          self._server)
+            voice = RoomVoice(speaker.player_name, sock, self._server)
+            self._rooms[speaker.uid] = voice
             return voice
 
     async def close(self) -> None:
@@ -313,7 +313,10 @@ async def _try(room: str, text: str) -> None:
             raise SystemExit(1)
         tts = await asyncio.to_thread(KokoroTTS, cfg.tts)
         began = time.monotonic()
-        since = lambda: f"{time.monotonic() - began:5.1f}s"
+
+        def since() -> str:
+            return f"{time.monotonic() - began:5.1f}s"
+
         saying = await voice.begin(tts.sample_rate)
         print(since(), "the speaker took the clip")
         splitter = Sentences()

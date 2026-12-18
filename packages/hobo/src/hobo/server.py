@@ -33,7 +33,10 @@ async def handle(ws, engine: Engine) -> None:
     given = str(hello.get("token", ""))
     # Compared as bytes: compare_digest refuses text that is not plain ASCII. JSON can
     # carry a lone surrogate, which plain UTF-8 cannot encode; it is just a wrong token.
-    as_bytes = lambda s: s.encode("utf-8", "surrogatepass")
+
+    def as_bytes(s: str) -> bytes:
+        return s.encode("utf-8", "surrogatepass")
+
     if kind is not Msg.HELLO or (
         token and not hmac.compare_digest(as_bytes(given), as_bytes(token))
     ):

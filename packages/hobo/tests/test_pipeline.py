@@ -405,7 +405,8 @@ async def test_one_warm_up_at_a_time_and_none_left_after_close():
 
 
 def test_what_asks_for_silence():
-    for text in ("Shut up.", "Be quiet!", "Never mind.", "Okay, stop talking.", "Just shut up please"):
+    for text in ("Shut up.", "Be quiet!", "Never mind.", "Okay, stop talking.",
+                 "Just shut up please"):
         assert is_stop(text) and is_stop(text, interrupting=True), text
     # Over the assistant's own voice these mean the same; at any other time "stop" is
     # for the music.

@@ -140,6 +140,7 @@ def _read(path: Path) -> dict:
 def load_config() -> Config:
     d = config_dir()
     settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
+
     def section(cls, name: str):
         return cls(**{**settings.get(name, {}), **secrets.get(name, {})})
 
@@ -240,7 +241,10 @@ def _reads_back(text: str, data: dict) -> bool:
     except (UnicodeError, tomllib.TOMLDecodeError):
         return False
     # Compared as JSON, so that nan equals nan and a date compares by how it is written.
-    as_json = lambda d: json.dumps(d, sort_keys=True, default=str)
+
+    def as_json(d: dict) -> str:
+        return json.dumps(d, sort_keys=True, default=str)
+
     return as_json(back) == as_json(data)
 
 

@@ -177,7 +177,10 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
             print(f"{'ok  ' if ok else 'FAIL'} {text!r}\n       got {actions}\n"
                   f"       reply {turn.reply!r}  [{turn.timing()}]")
     await client.close()
-    ms = lambda xs: f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
+
+    def ms(xs: list[float]) -> str:
+        return f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
+
     print(f"\n{cfg.llm.model}{' in rude mode' if rude else ''}: {passed}/{len(CASES)} correct, "
           f"median time to tool call {ms(tool_times)}, median full turn {ms(totals)}")
 

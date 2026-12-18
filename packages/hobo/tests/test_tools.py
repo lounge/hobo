@@ -693,7 +693,8 @@ async def test_a_station_asked_for_while_a_playlist_loads_starts_at_once_and_sta
     gate.set()
     await _until(log, ("add_link", "Bedroom"))
     assert ("play_from_queue", "Bedroom") not in log
-    assert log[-2:] == [("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz"), ("add_link", "Bedroom")]
+    assert log[-2:] == [("play_uri", "Bedroom", "x-radio:Radio Swiss Jazz"),
+                        ("add_link", "Bedroom")]
 
 
 async def test_music_asked_for_while_a_playlist_loads_starts_when_it_can_instead(quick_loads):

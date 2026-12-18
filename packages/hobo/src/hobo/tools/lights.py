@@ -68,8 +68,10 @@ class LightClient(Protocol):
     def states(self, target: Target) -> list[LightState]: ...
     async def set_state(self, target: Target, **state) -> None: ...
     async def recall_scene(self, scene: Scene) -> None: ...
+
     def snapshot(self, target: Target) -> list:
         """The current state of every light in the target, for `restore`."""
+
     async def restore(self, snapshot: list) -> None: ...
 
 
@@ -315,7 +317,10 @@ class Lights:
     def describe(self) -> str:
         """Names for the system prompt, so the LLM picks real rooms and scenes."""
         targets = self.client.targets()
-        by_kind = lambda k: ", ".join(sorted(t.name for t in targets if t.kind == k))
+
+        def by_kind(kind: str) -> str:
+            return ", ".join(sorted(t.name for t in targets if t.kind == kind))
+
         scenes: dict[str, list[str]] = {}
         for s in self.client.scenes():
             scenes.setdefault(s.group, []).append(s.name)

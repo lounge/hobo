@@ -228,7 +228,6 @@ class Engine:
         return await session.announce(timer.announcement(),
                                       lambda: timers is not None and timers.has(timer))
 
-
     async def _do(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, as if it were said now. Returns
         what to tell the user if it could not be done, and "" if it was."""
@@ -621,7 +620,10 @@ class Session:
     async def _respond_inner(self, audio: bytes, no: int | None, text: str | None) -> None:
         e = self.engine
         start = time.perf_counter()
-        since = lambda: (time.perf_counter() - start) * 1000
+
+        def since() -> float:
+            return (time.perf_counter() - start) * 1000
+
         self._reply += 1
         reply = self._reply
         self._saying = ""
@@ -726,7 +728,9 @@ class Session:
             self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())
 
-        f = lambda v: "-" if v is None else f"{v:.0f}ms"
+        def f(ms: float | None) -> str:
+            return "-" if ms is None else f"{ms:.0f}ms"
+
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000
         # Times count from the end of speech detection, which itself comes
         # end_silence_ms after the person stopped talking.
