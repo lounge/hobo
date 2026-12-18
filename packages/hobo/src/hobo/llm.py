@@ -434,6 +434,13 @@ class Assistant:
         finally:
             self._last_turn = time.monotonic()
 
+    def declined(self, text: str) -> None:
+        """Keep a "no" that was given to the question the last reply asked, and that
+        the model is not asked about. With the question left open in the conversation,
+        the next command would be taken for its answer."""
+        self.history += [{"role": "user", "content": text},
+                         {"role": "assistant", "content": "Okay."}]
+
     async def _call(self, turn: Turn, start: float, name: str, arguments: dict,
                     speak: Callable[[str], None] | None = None) -> ToolCall:
         """Call a tool that the model was not asked about: what was said left no doubt.

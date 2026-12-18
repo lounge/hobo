@@ -11,18 +11,21 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.llm import Turn
-from hobo.pipeline import Engine, Session, cuts_in, is_command, is_stop, may_cut_in
+from hobo.pipeline import Engine, Session, cuts_in, declines, is_command, is_stop, may_cut_in
 from hobo.tools.base import asker
 from hobo.tts import Sentences, spoken
 
 
 class FakeAssistant:
     def __init__(self, reply):
-        self.reply, self.asked, self.warmed = reply, [], 0
+        self.reply, self.asked, self.warmed, self.turned_down = reply, [], 0, []
         self.kept = ""  # the reply before rude mode worded it, if it did
 
     async def warm_up(self):
         self.warmed += 1
+
+    def declined(self, text):
+        self.turned_down.append(text)
 
     async def ask(self, text, on_text=None):
         self.asked.append(text)
@@ -304,6 +307,33 @@ async def test_a_number_given_as_an_answer_is_acted_on():
     await session.on_audio(b"a")
     await session._turn
     assert assistant.asked == ["30%."] and sent[-1]["type"] == "speak_end"
+
+
+def test_what_turns_a_question_down():
+    for text in ("No.", "No, thank you.", "Nope.", "No, no.", "No thanks, Hobo.",
+                 "Nothing else.", "No, nothing.", "No, I'm good."):
+        assert declines(text), text
+    for text in ("No, the kitchen.", "Nobody.", "Not the bedroom.", "Yes.", "Thank you.", ""):
+        assert not declines(text), text
+
+
+async def test_no_to_a_question_ends_it_without_the_model():
+    # "Would you like help with something else?" "No." was answered with the same
+    # question, time after time.
+    session, sent, assistant = _session("No, thank you.", "unused", ["end", "end"])
+    session._asked = True
+    await session.on_wake(follow_up=True)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == [] and assistant.turned_down == ["No, thank you."]
+    assert sent[-1] == {"type": "idle"}
+
+    # After the wake word it answers nothing Hobo asked, and is the model's to read.
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["No, thank you."]
+    await session.close()
 
 
 @pytest.mark.parametrize("stage", ["stt", "tts"])

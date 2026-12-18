@@ -63,6 +63,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] `keep_listening` is off as it comes, so only a question is listened on after: in a room full of sound the listening after every reply took noise for the next command
 - [x] "Start a timer for three seconds" no longer sets itself again every three seconds: it was kept as the command of a three second timer. A command that is the timer itself is dropped when the timer is set, and nothing can be set for later while a timer's command is carried out
 - [x] The model is told when a command it made up for a timer was dropped: "set the timer for three seconds" was answered "I'll turn off the bedroom lights when it goes off", and with that in the conversation every later timer was given the same command and promise
+- [x] "No" to a question Hobo asked ends it there, without the model: to "Would you like me to help with something else?" it gave the same reply for every "no", question and all, and so listened on for ever
 - [x] `camera = 1` works on a Mac whether or not an iPhone offers itself as a camera: a number no camera has at the moment means the last camera there is
 
 ## Talking

@@ -485,6 +485,16 @@ async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
     assert heard == ["start my playlist music", "start my playlist music Bedroom.", "pause"]
 
 
+async def test_a_question_turned_down_is_not_answered_by_the_next_command():
+    client = ScriptedClient([_chunk("Which room?")], [_chunk("Done.")])
+    assistant, _ = _assistant(client)
+    await assistant.ask("start my playlist music")
+    assistant.declined("No.")
+    assert [m["content"] for m in assistant.history[-2:]] == ["No.", "Okay."]
+    await assistant.ask("pause")
+    assert utterance.get() == "pause"
+
+
 async def test_emoji_are_neither_spoken_nor_kept():
     client = ScriptedClient(
         [_chunk("Done. "), _chunk("\U0001f3b8"), _chunk(" Enjoy \u2764\ufe0f!")])

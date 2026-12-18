@@ -67,6 +67,11 @@ POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "hobo", "tha
           "thank", "you"}
 
 
+# Said to a question the assistant asked, these turn it down and want no more of it.
+NO = {"no", "nope", "nah"}
+NOTHING = {"nothing", "nothing else", "not now", "im good", "im fine"}
+
+
 def _words(text: str) -> str:
     # Digits count: Whisper writes a spoken "thirty percent" as "30%".
     return " ".join("".join(c for c in text.lower() if c.isalnum() or c == " ").split())
@@ -77,6 +82,15 @@ def is_command(text: str, answering: bool = False) -> bool:
     tends to invent from noise. `answering` is for the reply to a question."""
     words = _words(text)
     return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
+
+
+def declines(text: str) -> bool:
+    """True for a bare "no" to a question the assistant asked: "No.", "No, thank you",
+    "Nope, nothing else". One with more to it is an answer: "no, the kitchen"."""
+    words = [w for w in _words(text).split() if w not in POLITE - {"no"}]
+    while len(words) > 1 and words[0] in NO:
+        words = words[1:]  # "no, no", "no, nothing"
+    return " ".join(words) in NO | NOTHING
 
 
 # Said first over a reply, these cut it off too, with something else to say after:
@@ -711,6 +725,15 @@ class Session:
             log.info("[%s] %r -> quiet", self.name, text)
             self._answering_now = False
             # It ends the listening too, as a "stop" over the reply does: see there.
+            await self._tell(Msg.IDLE, no)
+            return
+        if self._answering and declines(rest or text):
+            # "No" to what the reply asked ends it there. The model is not asked: to
+            # "Would you like help with something else?" it gave the same reply, question
+            # and all, for every "no", and so was never done being answered.
+            log.info("[%s] %r -> declined", self.name, text)
+            self.assistant.declined(text)
+            self._answering_now = False
             await self._tell(Msg.IDLE, no)
             return
         text = rest or text
