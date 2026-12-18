@@ -358,6 +358,11 @@ class Session:
             self._turn.add_done_callback(lambda _: self._free.set())
             return
         self._endpointer = self.engine.new_endpointer()
+        if follow_up and not self._answering:
+            # Nobody has said they have more to say, as the wake word does, and
+            # nothing was asked: listened for less long, so the sounds of the room
+            # have less time to be taken for a command.
+            self._endpointer.no_speech_ms = self.engine.cfg.conversation.keep_listening_s * 1000
         # An idle LLM answers its first request slowly. Wake it now, while the
         # person is still speaking, so it is at full speed when the command arrives.
         # One still under way does that job already; a second would queue behind it.

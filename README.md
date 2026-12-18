@@ -87,6 +87,7 @@ A long conversation loses its oldest half, so it never outgrows the context.
   wake word.
 - `keep_listening_limit`: how many commands in a row before the wake word is
   needed again.
+- `keep_listening_s`: how long it listens for that next command to begin.
 - `pause_on_speech`: hold the reply when you begin with "no", "wait" or "hobo".
   "No, turn on the kitchen lights" is then done without saying it twice. If you
   were talking to someone else, the reply plays on. You can pause after "no,

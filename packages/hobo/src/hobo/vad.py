@@ -25,6 +25,9 @@ class Endpointer:
         # The quiet that ends what is being said. It can be made longer while someone is
         # still talking, for one who is to be heard out (`Session._hear_out`).
         self.end_silence_ms = cfg.end_silence_ms
+        # How long to wait for someone to begin. Shorter when nobody has said the wake
+        # word and a next command is only listened for (`Session.on_wake`).
+        self.no_speech_ms = cfg.no_speech_timeout_s * 1000
         self._prob = speech_prob
         self._chunk = chunk_bytes
         self._chunk_ms = chunk_bytes / 2 / MIC_RATE * 1000
@@ -54,7 +57,7 @@ class Endpointer:
                     self._started = True
                     keep = int((self._speech_ms + LEAD_IN_MS) / 1000 * MIC_RATE) * 2
                     del self.audio[: max(0, len(self.audio) - keep)]
-                elif self._elapsed_ms >= self.cfg.no_speech_timeout_s * 1000:
+                elif self._elapsed_ms >= self.no_speech_ms:
                     return "timeout"
             else:
                 self._silence_ms = 0.0 if speaking else self._silence_ms + self._chunk_ms

@@ -43,6 +43,12 @@ def test_times_out_when_nothing_is_said():
     assert _feed(ep, *[QUIET] * 100)[0] == "timeout"
 
 
+def test_how_long_it_waits_for_speech_can_be_made_shorter():
+    ep = _endpointer(no_speech_timeout_s=4.0)
+    ep.no_speech_ms = 1000  # nobody said the wake word
+    assert _feed(ep, *[QUIET] * 100) == ("timeout", 31)  # the 32nd chunk of 32 ms
+
+
 def test_a_click_is_not_speech():
     ep = _endpointer(no_speech_timeout_s=1.0)
     assert _feed(ep, SPEECH, *[QUIET] * 100)[0] == "timeout"

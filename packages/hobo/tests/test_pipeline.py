@@ -111,6 +111,19 @@ async def test_in_rude_mode_a_question_is_recognised_by_the_reply_and_not_the_in
         assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
 
 
+async def test_the_next_command_is_waited_for_less_long_than_one_after_the_wake_word():
+    session, _, _ = _session("unused", "unused", [])
+    made = []
+    session.engine.new_endpointer = lambda: made.append(NS(no_speech_ms=4000)) or made[-1]
+    session.engine.cfg.conversation.keep_listening_s = 2.5
+    await session.on_wake()
+    await session.on_wake(follow_up=True)  # after a reply, with `keep_listening`
+    session._asked = True
+    await session.on_wake(follow_up=True)  # after a question: time to think
+    assert [ep.no_speech_ms for ep in made] == [4000, 2500, 4000]
+    await session.close()
+
+
 async def test_keep_listening_takes_the_next_command_without_the_wake_word():
     session, sent, assistant = _session("lights off", "Done.", ["end", "end", "end", "timeout"])
     session.engine.cfg.conversation.keep_listening = True

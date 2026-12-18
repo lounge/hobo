@@ -72,6 +72,9 @@ class ConversationConfig:
     # Most commands in a row taken that way, so a TV or the music cannot keep it answering;
     # then the wake word is needed again. 0: no limit.
     keep_listening_limit: int = 8
+    # How long the next command is waited for that way before the wake word is needed
+    # again. After the wake word, or a question, it is `[vad] no_speech_timeout_s`.
+    keep_listening_s: float = 2.5
     # Hold a reply the moment someone talks over it, so that they are heard without the
     # assistant's voice on top of theirs, and play on if it was not meant for it.
     pause_on_speech: bool = False

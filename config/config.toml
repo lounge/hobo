@@ -32,7 +32,7 @@ voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
 end_silence_ms = 400    # quiet time that ends a command. Someone a reply is held for
                         # (pause_on_speech) has 800: people pause after "no, wait"
 # threshold = 0.5       # how sure the detector must be that a sound is speech, 0 to 1
-# no_speech_timeout_s = 4.0   # give up if nothing is said after the wake word
+# no_speech_timeout_s = 4.0   # give up if nothing is said after the wake word or a question
 # max_seconds = 15.0    # the longest a command may be
 
 [conversation]
@@ -43,6 +43,8 @@ keep_listening = true   # after every reply, listen for the next command too; qu
                         # "stop" ends it
 keep_listening_limit = 8  # at most this many commands in a row that way, so a TV cannot
                           # keep it answering; then the wake word again (0: no limit)
+keep_listening_s = 2.5  # how long it listens for that next command to begin; after the
+                        # wake word or a question it is [vad] no_speech_timeout_s
 pause_on_speech = true  # hold a reply when someone says "no", "wait" or "hobo" over it,
                         # so that the rest ("no, the kitchen lights") is heard in the
                         # clear; it plays on if they were not talking to it
