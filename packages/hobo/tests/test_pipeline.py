@@ -311,9 +311,11 @@ async def test_a_number_given_as_an_answer_is_acted_on():
 
 def test_what_turns_a_question_down():
     for text in ("No.", "No, thank you.", "Nope.", "No, no.", "No thanks, Hobo.",
-                 "Nothing else.", "No, nothing.", "No, I'm good."):
+                 "Nothing else.", "No, nothing.", "No, I'm good.", "Not now.",
+                 "No, not now, thanks."):
         assert declines(text), text
-    for text in ("No, the kitchen.", "Nobody.", "Not the bedroom.", "Yes.", "Thank you.", ""):
+    for text in ("No, the kitchen.", "Nobody.", "Not the bedroom.", "Yes.", "Thank you.", "",
+                 "Not.", "Now.", "Now the kitchen."):
         assert not declines(text), text
 
 

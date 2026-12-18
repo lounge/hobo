@@ -94,7 +94,10 @@ def is_command(text: str, answering: bool = False) -> bool:
 def declines(text: str) -> bool:
     """True for a bare "no" to a question the assistant asked: "No.", "No, thank you",
     "Nope, nothing else". One with more to it is an answer: "no, the kitchen"."""
-    words = [w for w in _words(text).split() if w not in POLITE - {"no"}]
+    said = _words(text).split()
+    # "Now" is only polite on its own: the "now" of "not now" is the answer.
+    words = [w for i, w in enumerate(said)
+             if w not in POLITE - {"no"} or (w == "now" and i and said[i - 1] == "not")]
     while len(words) > 1 and words[0] in NO:
         words = words[1:]  # "no, no", "no, nothing"
     return " ".join(words) in NO | NOTHING

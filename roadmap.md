@@ -86,6 +86,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A playlist that is not the user's is looked for on all of Spotify: asked for as a playlist, one by Spotify or anyone else was never found, and a song or an album of the name played in its place
 - [x] A light change that one system makes and the other fails (Hue and Plejd lights in one room) is said to be partly done, and "undo" puts back what did change: it was said to have failed, and left out of undo
 - [x] `config/turns.jsonl` stays short across restarts: it was written anew only once one run of Hobo had added a hundred turns, so restarts that each added fewer let it grow for ever. Only its owner can read it, as with the other files Hobo keeps
+- [x] "Not now" to a question Hobo asked ends it, as "no" does: its "now" was dropped first as a polite word, and the rest went to the model as an answer
 
 ## Talking
 

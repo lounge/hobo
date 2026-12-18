@@ -55,7 +55,7 @@ The speech models download themselves on the first run.
 | An answer to a question Hobo asked | No wake word needed. |
 | A command right after a reply | No wake word needed either, with `keep_listening`. |
 | "Okay", "thanks", or nothing | It stops listening. |
-| "No", "no thanks", "nothing else" to a question Hobo asked | It leaves it at that and stops listening. |
+| "No", "no thanks", "nothing else", "not now" to a question Hobo asked | It leaves it at that and stops listening. |
 | "Stop", "shut up", "never mind", "be quiet" | It falls silent at once and stops listening, until the wake word. |
 | "Hey hobo, ..." over a reply | It drops the reply and takes the new command. |
 | "Set a timer for ten minutes" | A timer. Name it if you like: "a pasta timer". |
