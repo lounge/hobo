@@ -27,29 +27,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 function Header({ state, live }: { state: State | null; live: boolean }) {
   return (
     <header className="flex flex-wrap items-center gap-x-6 gap-y-3">
-      <h1 className="font-heading text-2xl font-semibold tracking-tight">
-        Hobo
-      </h1>
-      {state?.pretend && (
-        <Badge variant="outline" className="border-warn/50 text-warn">
-          pretend home
-        </Badge>
-      )}
-      <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-3">
-        {state && (
-          <dl className="flex flex-wrap gap-y-2 divide-x text-xs">
-            <Fact label="Model">{state.llm.model}</Fact>
-            {state.llm.context > 0 && (
-              <Fact label="Context">
-                {state.llm.context.toLocaleString()} tokens
-              </Fact>
-            )}
-            {state.llm.vision && (
-              <Fact label="Sees with">{state.llm.vision}</Fact>
-            )}
-            <Fact label="Up">{span(state.now - state.started)}</Fact>
-          </dl>
-        )}
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="font-heading text-2xl font-semibold tracking-tight">
+          Hobo
+        </h1>
         <div
           className={cn(
             "flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs",
@@ -66,7 +47,26 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
           />
           {live ? "live" : "Hobo does not answer"}
         </div>
+        {state?.pretend && (
+          <Badge variant="outline" className="border-warn/50 text-warn">
+            pretend home
+          </Badge>
+        )}
       </div>
+      {state && (
+        <dl className="ml-auto flex flex-wrap gap-y-2 divide-x text-xs">
+          <Fact label="Model">{state.llm.model}</Fact>
+          {state.llm.context > 0 && (
+            <Fact label="Context">
+              {state.llm.context.toLocaleString()} tokens
+            </Fact>
+          )}
+          {state.llm.vision && (
+            <Fact label="Sees with">{state.llm.vision}</Fact>
+          )}
+          <Fact label="Up">{span(state.now - state.started)}</Fact>
+        </dl>
+      )}
     </header>
   )
 }
