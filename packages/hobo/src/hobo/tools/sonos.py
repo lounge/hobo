@@ -80,6 +80,15 @@ def discover(timeout: float = 3.0) -> list:
     return sorted(found, key=lambda s: s.player_name)
 
 
+def _name_of(speaker) -> str:
+    """The speaker's room. Asking can fail for one that is away, as asking it anything
+    can: then the name it last gave, so that it does not hide the others when matched."""
+    try:
+        return speaker.player_name
+    except Exception:  # noqa: BLE001 - SoCo raises many unrelated types
+        return getattr(speaker, "_player_name", None) or str(speaker)
+
+
 def _rooms(group) -> list:
     """One speaker per room: surround speakers and the second of a stereo pair follow theirs."""
     return sorted((m for m in group.members if m.is_visible), key=lambda m: m.player_name)
@@ -210,7 +219,7 @@ class Sonos:
         """The speaker in the room the user is in: that of the bindle they spoke to, if it
         has said which room that is and there is a speaker in it."""
         room = here.get()
-        return match_name(room, self.speakers, lambda s: s.player_name) if room else None
+        return match_name(room, self.speakers, _name_of) if room else None
 
     def _named(self, room: str | None) -> str | None:
         """The room the model gave, if the user named it. The one they are in, given
@@ -218,7 +227,7 @@ class Sonos:
         it is dropped, and `_speaker` looks at where the music is."""
         home, said = self._home(), re.sub(r"\W", "", utterance.get().lower())
         if (room and home and said
-                and match_name(room, self.speakers, lambda s: s.player_name) is home
+                and match_name(room, self.speakers, _name_of) is home
                 and re.sub(r"\W", "", home.player_name.lower()) not in said):
             return None
         return room
@@ -240,9 +249,8 @@ class Sonos:
             home = self._home()
             if home and start:
                 return home
-            states = {s.group.coordinator.uid: (s.group.coordinator, self._state(s))
-                      for s in self.speakers}
-            mine = states[home.group.coordinator.uid][1] if home else None
+            states = self._states()
+            mine = states.get(self._group_of(home), (None, None))[1] if home else None
             for wanted in ("PLAYING", "PAUSED_PLAYBACK")[bool(home and resume):]:
                 if mine == wanted:
                     return home
@@ -255,13 +263,13 @@ class Sonos:
                 if home:  # no music anywhere: theirs is the room to say so of
                     return home
             raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
-        found = match_name(room, self.speakers, lambda s: s.player_name)
+        found = match_name(room, self.speakers, _name_of)
         if not found:
             raise ToolError(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
         return found
 
     def _names(self) -> str:
-        return ", ".join(s.player_name for s in self.speakers)
+        return ", ".join(_name_of(s) for s in self.speakers)
 
     @staticmethod
     def _everywhere(room: str | None) -> bool:
@@ -271,8 +279,37 @@ class Sonos:
         return named or bool(EVERYWHERE_SAID.search(utterance.get()))
 
     def _coordinators(self) -> list:
-        """One speaker for each set of rooms playing together."""
-        return list({s.group.coordinator.uid: s.group.coordinator for s in self.speakers}.values())
+        """One speaker for each set of rooms playing together, of those that answer."""
+        found = {}
+        for s in self.speakers:
+            if (uid := self._group_of(s)) is not None:
+                found[uid] = s.group.coordinator
+        return list(found.values())
+
+    @staticmethod
+    def _group_of(speaker) -> str | None:
+        """Which set of rooms the speaker plays in, by its coordinator's uid. None for
+        one that does not answer: unplugged, asleep, or gone from the network."""
+        try:
+            return speaker.group.coordinator.uid
+        except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
+            log.debug("%r does not answer: %s", speaker, e)
+            return None
+
+    def _states(self) -> dict[str, tuple]:
+        """What each set of rooms is doing: its coordinator and transport state, by the
+        coordinator's uid. Those that do not answer are left out: one speaker that is
+        away must not stop "pause the music" finding the music in all the others."""
+        states: dict[str, tuple] = {}
+        for s in self.speakers:
+            uid = self._group_of(s)
+            if uid is None or uid in states:
+                continue
+            try:
+                states[uid] = (s.group.coordinator, self._state(s))
+            except Exception as e:  # noqa: BLE001 - as in `_group_of`
+                log.debug("%r does not answer: %s", s, e)
+        return states
 
     @staticmethod
     def _state(speaker) -> str:
@@ -827,13 +864,20 @@ class Sonos:
             speakers = [self._speaker(room)] if room else self.speakers
             parts = []
             for s in speakers:
-                state = self._state(s).lower().replace("_", " ")
-                text = f"{s.player_name}: {state}, volume {s.volume}"
-                if state == "playing":
-                    track = s.group.coordinator.get_current_track_info()
-                    title = " by ".join(x for x in (track.get("title"), track.get("artist")) if x)
-                    if title:
-                        text += f", {title}"
+                try:
+                    state = self._state(s).lower().replace("_", " ")
+                    text = f"{s.player_name}: {state}, volume {s.volume}"
+                    if state == "playing":
+                        track = s.group.coordinator.get_current_track_info()
+                        title = " by ".join(
+                            x for x in (track.get("title"), track.get("artist")) if x)
+                        if title:
+                            text += f", {title}"
+                except Exception as e:
+                    if room:
+                        raise  # the one asked about: said as a failure
+                    log.debug("%r does not answer: %s", s, e)  # not to hide the rest
+                    text = f"{_name_of(s)}: not answering"
                 parts.append(text)
             return "; ".join(parts)
 

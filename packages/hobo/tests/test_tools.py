@@ -347,6 +347,31 @@ async def test_with_no_music_anywhere_the_users_room_is_the_one_meant(sonos):
     assert sonos.log == [("volume", "Bedroom", 20)]
 
 
+class _Away:
+    """What a speaker that is unplugged, asleep or off the network does when asked."""
+
+    def __get__(self, speaker, owner):
+        raise ConnectionError(f"{speaker._name} does not answer")
+
+    def __set__(self, speaker, value):  # a data descriptor: above what the fake holds
+        pass
+
+
+async def test_a_speaker_that_does_not_answer_does_not_hide_the_music_in_the_others(sonos):
+    bedroom = sonos.speakers[0]
+    bedroom._name = bedroom.player_name
+    bedroom.__class__ = type("AwaySpeaker", (type(bedroom),),
+                             {"group": _Away(), "player_name": _Away()})
+    bedroom._player_name = "Bedroom"  # what SoCo last heard it called
+    room("kitchen", "Pause the music.")
+    assert await sonos.sonos_control("pause") == "OK: music paused in Kitchen"
+    await sonos.sonos_volume(change=5)
+    assert sonos.log == [("pause", "Kitchen"), ("volume", "Kitchen", 25)]
+    assert (await sonos.sonos_status()).startswith("Bedroom: not answering; Kitchen: paused")
+    with pytest.raises(ToolError, match="Sonos error"):  # unless it is the one asked about
+        await sonos.sonos_status(room="bedroom")
+
+
 async def test_the_users_room_given_by_the_model_unsaid_is_not_taken_as_named(sonos):
     # The model knows where the user is, and may give that room for "pause the music".
     room("living room", "Pause the music.")
