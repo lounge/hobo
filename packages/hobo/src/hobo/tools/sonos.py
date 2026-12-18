@@ -64,8 +64,6 @@ EVERYWHERE_SAID = re.compile(
 # about the lights: there "everywhere" is the lights', not the music's.
 PARTS = re.compile(r"\b(?:and|then|but|also|plus)\b|[,.;:!?]", re.IGNORECASE)
 LIGHTS_SAID = re.compile(r"\b(lights?|lamps?|lighting)\b", re.IGNORECASE)
-# "In the bedroom only": the room is to leave the rooms it plays together with.
-ALONE = re.compile(r"\b(only|alone|by itself|nowhere else)\b", re.IGNORECASE)
 START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
 START_ATTEMPTS = 3  # tracks tried before giving up on starting
 QUEUE_BATCH = 8  # tracks added per request while topping up the queue
@@ -98,6 +96,11 @@ def _name_of(speaker) -> str:
 
 def _squashed(text: str) -> str:
     return re.sub(r"\W", "", text.lower())
+
+
+def _said(room: str | None) -> bool:
+    """Whether the user said the room, and not only the model."""
+    return bool(room) and _squashed(significant(room) or room) in _squashed(utterance.get())
 
 
 def _rooms(group) -> list:
@@ -217,6 +220,9 @@ class Sonos:
         self._add_link = add_link or _add_share_link
         self._queued: dict[str, tuple[str, int]] = {}  # speaker -> (link, queue size)
         self._load_seconds: dict[str, float] = {}  # speaker -> how long its last load took
+        # Speaker stopped by taking it out of the rooms it played with -> one of those, to
+        # go back to when it is asked to play again (`_leave`, `_rejoin`).
+        self._left: dict[str, object] = {}
 
     @classmethod
     async def connect(cls, links: dict[str, str] | None = None) -> Sonos:
@@ -302,11 +308,10 @@ class Sonos:
         """
         if room and " ".join(room.lower().split()) in EVERYWHERE:
             return True
-        said = utterance.get()
-        if room and _squashed(significant(room) or room) in _squashed(said):
+        if _said(room):
             return False
         return any(EVERYWHERE_SAID.search(part) and not LIGHTS_SAID.search(part)
-                   for part in PARTS.split(said))
+                   for part in PARTS.split(utterance.get()))
 
     def _coordinators(self) -> list:
         """One speaker for each set of rooms playing together, of those that answer."""
@@ -359,9 +364,12 @@ class Sonos:
             # Said as done everywhere, or the model offers to go on to the other rooms.
             return f"OK: done in every room ({'; '.join(d.removeprefix('OK: ') for d in done)})" \
                 if done else "OK: nothing was playing in any room"
-        return await self._control(action, self._named(room))
+        room = self._named(room)
+        return await self._control(action, room, alone=_said(room))
 
-    async def _control(self, action: str, room: str | None) -> str:
+    async def _control(self, action: str, room: str | None, alone: bool = False) -> str:
+        """`alone`: the user named the room, and pausing is for it, not for all the rooms
+        it plays together with."""
 
         def run() -> str:
             speaker = self._speaker(room, resume=action == "play")
@@ -375,8 +383,12 @@ class Sonos:
             # may keep filling the queue: "pause" is not "forget what was put on".
             self._asked[coordinator.uid] = next(self._tickets)
             if action == "pause":
+                if alone and len(_rooms(speaker.group)) > 1:
+                    return self._leave(speaker)
                 self._pause(coordinator)
                 return f"OK: music paused in {where}"
+            if action == "play" and (back := self._rejoin(speaker)):
+                return back
             getattr(coordinator, action)()
             if action == "play":
                 self._confirm_playing(coordinator, where)
@@ -413,6 +425,30 @@ class Sonos:
             raise ToolError(f"NOT done: the speaker in {where} refuses {what} for what is on "
                             "there now, as it does for radio and TV.", final=True) from e
         return f"OK: {done} in {where}"
+
+    def _leave(self, speaker) -> str:
+        """Stop the music in one of several rooms that play together. They play one
+        stream, so a pause is for them all ("stop the music in the living room" stopped
+        it everywhere): the room leaves them instead, as in the Sonos app, and they play
+        on. If it led them, Sonos hands them to another of theirs."""
+        others = [m for m in _rooms(speaker.group) if m is not speaker]
+        speaker.unjoin()
+        self._left[speaker.uid] = others[0]
+        if speaker.get_current_transport_info()["current_transport_state"] == "PLAYING":
+            self._pause(speaker)  # on its own now: this cannot reach the others
+        return (f"OK: music stopped in {speaker.player_name}; it plays on in "
+                f"{' and '.join(m.player_name for m in others)}")
+
+    def _rejoin(self, speaker) -> str | None:
+        """Put a room that `_leave` stopped back with the rooms it left, if they still
+        play: on its own it has nothing to play on with."""
+        other = self._left.pop(speaker.uid, None)
+        if (other is None or len(_rooms(speaker.group)) > 1
+                or self._state(other) != "PLAYING"):
+            return None
+        where = _where(other.group)
+        speaker.join(other.group.coordinator)
+        return f"OK: {speaker.player_name} plays along with {where} again"
 
     @staticmethod
     def _pause(coordinator) -> None:
@@ -505,10 +541,16 @@ class Sonos:
                     if other.group.coordinator.uid != speaker.uid:
                         other.join(speaker)
                 alone = "all rooms"  # the speaker may not report its new rooms yet
+                self._left.clear()
             else:
                 speaker = self._speaker(room, start=True)
-                if room and len(_rooms(speaker.group)) > 1 and ALONE.search(utterance.get()):
-                    speaker.unjoin()  # "in the bedroom only"
+                self._left.pop(speaker.uid, None)  # it has music of its own now
+                if _said(room) and len(_rooms(speaker.group)) > 1:
+                    # A room the user names is the one meant, and it leaves the rooms it
+                    # played with; they play on. Played to them all, "Metallica in the
+                    # kitchen and Pink Floyd in the bedroom" left Pink Floyd in both. With
+                    # no room said, the music the user hears is changed where it plays.
+                    speaker.unjoin()
                     alone = speaker.player_name  # the speaker may still report its old rooms
                 else:
                     speaker = speaker.group.coordinator
@@ -898,6 +940,7 @@ class Sonos:
     async def sonos_group(self, room: str, with_room: str | None = None) -> str:
         def run() -> str:
             speaker = self._speaker(room)
+            self._left.pop(speaker.uid, None)  # where it plays is said here and now
             if not with_room:
                 speaker.unjoin()
                 return f"OK: {speaker.player_name} now plays on its own"

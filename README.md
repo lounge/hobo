@@ -195,7 +195,13 @@ for that room:
   there, and otherwise for the music that is on elsewhere.
 - "Turn off the lights in ten minutes" is done for the room it was said in.
 
-A room you name is always the one meant.
+A room you name is always the one meant. Music you start there plays in that
+room alone: it leaves the rooms it was playing together with, and they play on.
+"Play Metallica in the kitchen and Pink Floyd in the bedroom" plays each in its
+room. "Stop the music in the living room" stops it there alone in the same way,
+and "start the music in the living room" puts the room back with the others.
+With no room named, "play some jazz" and "stop the music" are for all the rooms
+that play together with yours.
 
 ### Replies on Sonos
 

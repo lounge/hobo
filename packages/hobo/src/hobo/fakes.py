@@ -166,6 +166,15 @@ class FakeSpeaker:
 
     def unjoin(self) -> None:
         self.log.append(("unjoin", self.player_name))
+        # As a real one: it is quiet on its own, and the rooms it played with play on,
+        # led by another of theirs if it led them.
+        rest = [m for m in self.group.members if m is not self]
+        if rest:
+            if self.group.coordinator is self:
+                self.group.coordinator, rest[0].state = rest[0], self.state
+            self.group.members = rest
+            self.group = SimpleNamespace(coordinator=self, members=[self])
+            self.state = "STOPPED"
 
     def play(self) -> None:
         self.log.append(("play", self.player_name))

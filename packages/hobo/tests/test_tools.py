@@ -968,21 +968,94 @@ async def test_music_in_all_rooms_groups_them_first():
     assert log[:2] == [("join", "Kitchen", "Bedroom"), ("join", "Living Room", "Bedroom")]
 
 
-async def test_a_room_only_leaves_the_rooms_it_played_with():
+@pytest.mark.parametrize("said", [
+    "Play the playlist musik in the bedroom.",
+    "No, play the playlist musik in the bedroom only.",
+])
+async def test_a_room_named_leaves_the_rooms_it_played_with(said):
     s, log = _link_sonos()
     bedroom, kitchen = s.speakers[0], s.speakers[1]
     bedroom.group = kitchen.group = SimpleNamespace(coordinator=kitchen, members=[bedroom, kitchen])
-    token = utterance.set("No, play the playlist musik in the bedroom only.")
+    room_of_bindle, token = here.set("Bedroom"), utterance.set(said)
     try:
         assert await s.sonos_play_music("musik", "playlist", room="bedroom") == (
             "OK: playing musik in Bedroom")
         assert log[0] == ("unjoin", "Bedroom")
-        del log[:]
-        utterance.set("Play the playlist musik in the bedroom.")
-        assert "Bedroom and Kitchen" in await s.sonos_play_music("musik", "playlist", "bedroom")
+    finally:
+        utterance.reset(token)
+        here.reset(room_of_bindle)
+
+
+@pytest.mark.parametrize("room", [None, "bedroom"])  # the model may give it unsaid
+async def test_music_with_no_room_said_changes_what_the_user_hears_where_it_plays(room):
+    s, log = _link_sonos()
+    bedroom, kitchen = s.speakers[0], s.speakers[1]
+    bedroom.group = kitchen.group = SimpleNamespace(coordinator=kitchen, members=[bedroom, kitchen])
+    room_of_bindle, token = here.set("Bedroom"), utterance.set("Play the playlist musik.")
+    try:
+        assert await s.sonos_play_music("musik", "playlist", room) == (
+            "OK: playing musik in Bedroom and Kitchen")
         assert ("unjoin", "Bedroom") not in log
     finally:
         utterance.reset(token)
+        here.reset(room_of_bindle)
+
+
+async def test_two_rooms_named_in_one_breath_play_what_each_was_given():
+    # With every room playing together, each leaves the group for its own music, where
+    # both had gone to all three.
+    s, log = _spotify_sonos()
+    _all_together(s)
+    token = utterance.set("Play Sleep Token in the kitchen and jazz in the bedroom.")
+    try:
+        assert await s.sonos_play_music("sleep token", room="kitchen") == (
+            "OK: playing top tracks by Sleep Token in Kitchen")
+        assert await s.sonos_play_music("jazz", room="bedroom") == (
+            "OK: playing the playlist Jazz Classics in Bedroom")
+        assert [e[1] for e in log if e[0] == "unjoin"] == ["Kitchen", "Bedroom"]
+        assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen", "Bedroom"]
+    finally:
+        utterance.reset(token)
+
+
+def _all_together(s):
+    """Every room playing the kitchen's music, as after "play it everywhere"."""
+    bedroom, kitchen, living = s.speakers
+    bedroom.group = kitchen.group = living.group = SimpleNamespace(
+        coordinator=kitchen, members=[bedroom, kitchen, living])
+    return bedroom, kitchen, living
+
+
+@pytest.mark.parametrize("named, plays_on", [
+    ("Living Room", "Bedroom and Kitchen"),
+    ("Kitchen", "Bedroom and Living Room"),  # the room the others follow
+])
+async def test_stopping_one_room_of_several_leaves_the_others_playing(sonos, named, plays_on):
+    _all_together(sonos)
+    room("Bedroom", f"Stop playing in {named.lower()}.")
+    assert await sonos.sonos_control("pause", named) == (
+        f"OK: music stopped in {named}; it plays on in {plays_on}")
+    assert sonos.log == [("unjoin", named)]
+    left = match_name(named, sonos.speakers, lambda s: s.player_name)
+    assert sonos._state(left) == "STOPPED"
+    assert all(sonos._state(s) == "PLAYING" for s in sonos.speakers if s is not left)
+
+    # Put back on there, it plays along with them again: alone it has nothing to play.
+    room("Bedroom", f"Start the music in the {named.lower()} again.")
+    assert await sonos.sonos_control("play", named) == (
+        f"OK: {named} plays along with {plays_on} again")
+    assert sonos.log[-1][:2] == ("join", named)
+
+
+@pytest.mark.parametrize("said, room_given", [
+    ("Stop the music.", "Bedroom"),  # the user's room, given by the model unsaid
+    ("Stop the music everywhere.", None),
+])
+async def test_stopping_with_no_room_said_stops_all_that_play_together(sonos, said, room_given):
+    _all_together(sonos)
+    room("Bedroom", said)
+    assert "Bedroom and Kitchen and Living Room" in await sonos.sonos_control("pause", room_given)
+    assert sonos.log == [("pause", "Kitchen")]
 
 
 @pytest.mark.parametrize("said, room, where", [
