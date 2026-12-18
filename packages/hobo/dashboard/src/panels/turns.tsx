@@ -71,6 +71,7 @@ function Timing({ turn }: { turn: Turn }) {
   const steps = [
     ["heard", turn.stt_ms],
     ["first tool", turn.tool_ms],
+    ["carried out", turn.done_ms ?? null],
     ["first word", turn.first_audio_ms],
     ["all", turn.total_ms],
   ] as const

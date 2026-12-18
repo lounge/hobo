@@ -226,6 +226,7 @@ class ToolCall:
     final: bool = False  # failed with nothing else worth trying
     spoken: bool = False  # the result was said as it is: it is the reply
     took: float = 0.0  # seconds the tool itself ran, for the dashboard
+    ended: float = 0.0  # time.perf_counter() as it finished, for `Turn.done_at`
 
 
 @dataclass
@@ -236,15 +237,24 @@ class Turn:
     calls: list[ToolCall] = field(default_factory=list)
     # Seconds from the start of the turn.
     first_tool_at: float | None = None
+    # The last of its tools that worked had finished: what was asked had been done,
+    # the light changed, well before the reply was said.
+    done_at: float | None = None
     first_text_at: float | None = None
     total: float = 0.0
+
+    def add(self, call: ToolCall, start: float) -> None:
+        """Keep a call the turn made, with when it was done."""
+        self.calls.append(call)
+        if call.ok:
+            self.done_at = max(self.done_at or 0.0, call.ended - start)
 
     def timing(self) -> str:
         def ms(seconds: float | None) -> str:
             return "-" if seconds is None else f"{seconds * 1000:.0f}ms"
 
-        return (f"first_tool={ms(self.first_tool_at)} first_text={ms(self.first_text_at)} "
-                f"total={ms(self.total)}")
+        return (f"first_tool={ms(self.first_tool_at)} done={ms(self.done_at)} "
+                f"first_text={ms(self.first_text_at)} total={ms(self.total)}")
 
 
 class Assistant:
@@ -392,7 +402,8 @@ class Assistant:
         except Exception as e:
             log.exception("tool %s failed", name)
             call = ToolCall(name, args, f"Error: {e}", False)
-        call.took = time.perf_counter() - started
+        call.ended = time.perf_counter()
+        call.took = call.ended - started
         log.debug("tool %s took %.0fms", name, call.took * 1000)
         return call
 
@@ -492,7 +503,7 @@ class Assistant:
                  "function": {"name": name, "arguments": raw}}]},
             {"role": "tool", "tool_call_id": f"call_{name}", "content": call.result},
         ]
-        turn.calls.append(call)
+        turn.add(call, start)
         log.info("tool %s(%s) -> %s (not asked of the model)", name, call.arguments, call.result)
         return call
 
@@ -692,7 +703,7 @@ class Assistant:
                 self.history.append(_calling(content, pending.values()))
                 for index, call in pending.items():
                     result = await running[index]
-                    turn.calls.append(result)
+                    turn.add(result, start)
                     if result.final:
                         allow_tools = False  # only an explanation may follow
                     log.info("tool %s(%s) -> %s", result.name, result.arguments, result.result)

@@ -75,6 +75,8 @@ async def test_tool_call_split_across_chunks_then_reply():
     assert actions == [("set_state", "Kitchen", {"on": False})]
     assert turn.reply == "Kitchen is off." and spoken == ["Kitchen ", "is off."]
     assert turn.first_tool_at is not None
+    # Done once the tool has finished, which is before the reply's first word.
+    assert turn.first_tool_at <= turn.done_at <= turn.first_text_at
     # The second request carries the tool result back to the model.
     assert client.requests[1]["messages"][-1] == {
         "role": "tool", "tool_call_id": "a", "content": "OK: Kitchen (room) on=False"}
@@ -113,6 +115,8 @@ async def test_two_tool_calls_in_one_response():
     turn = await assistant.ask("office off and pause")
     assert actions == [("set_state", "Office", {"on": False}), ("pause", "Kitchen")]
     assert [c.ok for c in turn.calls] == [True, True]
+    # Done when both had finished: neither started before the first.
+    assert turn.done_at >= turn.first_tool_at + max(c.took for c in turn.calls)
 
 
 async def test_errors_are_reported_to_the_model_not_raised():
@@ -126,6 +130,7 @@ async def test_errors_are_reported_to_the_model_not_raised():
     turn = await assistant.ask("garage on")
     assert actions == []
     assert [c.ok for c in turn.calls] == [False, False, False]
+    assert turn.done_at is None  # nothing was done
     assert "Known names" in turn.calls[0].result
 
 

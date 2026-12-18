@@ -46,6 +46,9 @@ export type Turn = {
   tools: Call[]
   stt_ms: number
   tool_ms: number | null
+  /** When the last of its tools that worked had finished: the command was carried
+   * out. Null if none did; missing in a turn kept from before it was counted. */
+  done_ms?: number | null
   first_audio_ms: number | null
   total_ms: number
 }

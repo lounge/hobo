@@ -915,12 +915,14 @@ class Session:
             return "-" if ms is None else f"{ms:.0f}ms"
 
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000
+        done_ms = None if turn.done_at is None else stt_ms + turn.done_at * 1000
         # Times count from the end of speech detection, which itself comes
         # end_silence_ms after the person stopped talking.
         log.info(
-            "[%s] %r -> %s | %r | stt=%s tool=%s first_audio=%s total=%s (+%dms endpoint wait)",
-            self.name, text, [c.name for c in turn.calls], turn.reply,
-            f(stt_ms), f(tool_ms), f(first_audio_ms), f(since()), e.cfg.vad.end_silence_ms,
+            "[%s] %r -> %s | %r | stt=%s tool=%s done=%s first_audio=%s total=%s "
+            "(+%dms endpoint wait)",
+            self.name, text, [c.name for c in turn.calls], turn.reply, f(stt_ms), f(tool_ms),
+            f(done_ms), f(first_audio_ms), f(since()), e.cfg.vad.end_silence_ms,
         )
         e.turns.append({
             "at": time.time(), "bindle": self.name, "heard": text, "reply": turn.reply,
@@ -929,6 +931,6 @@ class Session:
             "tools": [{"name": c.name, "ok": c.ok, "arguments": c.arguments,
                        "result": c.result[:KEPT_RESULT], "ms": c.took * 1000}
                       for c in turn.calls],
-            "stt_ms": stt_ms, "tool_ms": tool_ms, "first_audio_ms": first_audio_ms,
-            "total_ms": since(),
+            "stt_ms": stt_ms, "tool_ms": tool_ms, "done_ms": done_ms,
+            "first_audio_ms": first_audio_ms, "total_ms": since(),
         })

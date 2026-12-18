@@ -41,7 +41,9 @@ class FakeAssistant:
         if self.go:
             await self.go.wait()
         on_text(self.reply)
-        return Turn(reply=self.reply, calls=self.calls)
+        # Done once the calls that worked had run, one after another.
+        worked = [c.took for c in self.calls if c.ok]
+        return Turn(reply=self.reply, calls=self.calls, done_at=sum(worked) if worked else None)
 
 
 def _engine(assistant, heard="turn on the kitchen lights", timers=None):
@@ -126,6 +128,8 @@ async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     assert len(music["result"]) == 2000  # a long result is not kept whole
     assert turn["kept"] == ""  # the reply was said as it was given
     assert 0 <= turn["stt_ms"] <= turn["first_audio_ms"] <= turn["total_ms"]
+    # Done a quarter of a second after it was heard, as the light took that long.
+    assert turn["done_ms"] == pytest.approx(turn["stt_ms"] + 250)
     assert state["home"] == {"description": "Kitchen: ceiling, counter",
                              "notes": ["Sonos: no speakers found."], "tools": ["set_light"],
                              "rooms": []}

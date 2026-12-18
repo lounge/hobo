@@ -260,6 +260,8 @@ home and the log, each as it changes.
 - A chart across the top shows how long each of the last turns took to its first
   spoken word, with its two parts as lines under it (hearing the command, and
   the time from there), and the typical, the latest and the slowest in figures.
+  A ring marks when the command was carried out, the light changed or the timer
+  set, which is well before the reply begins; a turn that did nothing has none.
   The pointer on it shows the turn.
 - Each bindle shows how full its conversation is, in tokens of the model's context
   with a mark where the oldest half is dropped, and whether rude mode is on.
@@ -280,7 +282,8 @@ home and the log, each as it changes.
 - Each turn has what was heard, the reply, its time to the first word, and a bar
   of where the time went, in the chart's colours: hearing it, from there to the
   first word, and the rest of the reply. A slow turn has a long bar.
-- A click on a turn's time opens it: the same times in figures, what each tool
+- A click on a turn's time opens it: the same times in figures, with when the
+  command was carried out, what each tool
   was asked, what it answered and how long it took, and the reply as it was
   first worded where rude mode said it otherwise.
 - The log can be narrowed to warnings or errors, and to the lines with the words

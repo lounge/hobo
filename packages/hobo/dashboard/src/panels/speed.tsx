@@ -1,8 +1,9 @@
 import { useMemo } from "react"
 import {
   Area,
-  AreaChart,
   CartesianGrid,
+  ComposedChart,
+  Line,
   ReferenceLine,
   XAxis,
   YAxis,
@@ -20,9 +21,17 @@ import { clock, median, ms } from "@/lib/format"
 import type { Turn } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
+/** A ring, as the moment a command was carried out is drawn. */
+function Ring() {
+  return (
+    <i className="size-2 shrink-0 rounded-full border-[1.5px] border-(--color-done)" />
+  )
+}
+
 // The time to the first word and its two parts, each a line of its own from the
 // same floor: the two below add up to the one above. The whole is in the colour of
-// the text, which the page's figures are in too.
+// the text, which the page's figures are in too. Over them, a ring where the command
+// was carried out: a moment, not a part, and only in a turn that did something.
 const CHART = {
   first: { label: "first word, in all", color: "var(--foreground)" },
   thinking: {
@@ -30,11 +39,17 @@ const CHART = {
     color: "var(--chart-1)",
   },
   hearing: { label: "hearing it", color: "var(--chart-2)" },
+  done: { label: "carried out", color: "var(--foreground)", icon: Ring },
 } satisfies ChartConfig
 
 const LINES = ["first", "thinking", "hearing"] as const
-const SAID: Record<(typeof LINES)[number], string> = {
+const ROWS = ["first", "done", "thinking", "hearing"] as const
+// The legend's order, which Recharts otherwise takes from the names: the ring last,
+// after the lines it is drawn over.
+const LEGEND: string[] = ["first", "hearing", "thinking", "done"]
+const SAID: Record<(typeof ROWS)[number], string> = {
   first: "first word",
+  done: "carried out",
   thinking: "from there",
   hearing: "hearing it",
 }
@@ -45,6 +60,8 @@ type Point = {
   hearing: number
   thinking: number
   first: number
+  /** Null in a turn that did nothing, and in one kept from before it was counted. */
+  done: number | null
 }
 
 /** The turn under the pointer: what was said, and where its time went. */
@@ -55,26 +72,34 @@ function About({ payload }: { payload?: { payload: Point }[] }) {
     <div className="grid max-w-64 gap-1.5 rounded-lg border bg-popover px-3 py-2 text-xs shadow-xl">
       <div className="font-medium wrap-anywhere">{point.heard}</div>
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 text-muted-foreground">
-        {LINES.map((line) => (
-          <div
-            key={line}
-            className={cn("contents", line === "first" && "text-foreground")}
-          >
-            <i
-              className="size-2 rounded-xs"
-              style={{ background: CHART[line].color }}
-            />
-            <span>{SAID[line]}</span>
-            <span
-              className={cn(
-                "text-right tabular-nums",
-                line === "first" && "font-medium"
-              )}
+        {ROWS.map((row) => {
+          const n = point[row]
+          if (n == null) return null
+          return (
+            <div
+              key={row}
+              className={cn("contents", row === "first" && "text-foreground")}
             >
-              {ms(point[line])}
-            </span>
-          </div>
-        ))}
+              {row === "done" ? (
+                <Ring />
+              ) : (
+                <i
+                  className="size-2 rounded-xs"
+                  style={{ background: CHART[row].color }}
+                />
+              )}
+              <span>{SAID[row]}</span>
+              <span
+                className={cn(
+                  "text-right tabular-nums",
+                  row === "first" && "font-medium"
+                )}
+              >
+                {ms(n)}
+              </span>
+            </div>
+          )
+        })}
       </div>
       <div className="text-muted-foreground tabular-nums">
         {clock(point.at)}
@@ -96,7 +121,8 @@ function Figure({ label, children }: { label: string; children: string }) {
 
 /** How long the last turns took from the end of what was said to the first spoken
  * word, oldest first, with its two parts under it: hearing the command, and the time
- * from there. The typical turn is drawn across. A turn that said nothing counts whole. */
+ * from there. The typical turn is drawn across. A turn that said nothing counts whole.
+ * A ring marks when the command was carried out, which is before the reply. */
 export function Speed({ turns }: { turns: Turn[] }) {
   // The page is drawn anew every second; the chart only when a turn has been added.
   const latest = turns[0]?.at
@@ -111,6 +137,7 @@ export function Speed({ turns }: { turns: Turn[] }) {
             hearing: t.stt_ms,
             thinking: first - t.stt_ms,
             first,
+            done: t.done_ms ?? null,
           }
         })
         .reverse(),
@@ -140,7 +167,7 @@ export function Speed({ turns }: { turns: Turn[] }) {
           </div>
         </div>
         <ChartContainer config={CHART} className="aspect-auto h-56 w-full">
-          <AreaChart data={points} margin={{ left: 0, right: 8, top: 4 }}>
+          <ComposedChart data={points} margin={{ left: 0, right: 8, top: 4 }}>
             <defs>
               {LINES.map((line) => (
                 <linearGradient
@@ -202,8 +229,30 @@ export function Speed({ turns }: { turns: Turn[] }) {
                 isAnimationActive={false}
               />
             ))}
-            <ChartLegend content={<ChartLegendContent />} />
-          </AreaChart>
+            {/* Rings alone: a line through them would say something was done in
+                the turns between that did nothing. */}
+            <Line
+              dataKey="done"
+              stroke="none"
+              dot={{
+                r: 3,
+                fill: "var(--card)",
+                stroke: "var(--color-done)",
+                strokeWidth: 1.5,
+              }}
+              activeDot={{
+                r: 3.5,
+                fill: "var(--color-done)",
+                stroke: "var(--card)",
+                strokeWidth: 2,
+              }}
+              isAnimationActive={false}
+            />
+            <ChartLegend
+              content={<ChartLegendContent />}
+              itemSorter={(item) => LEGEND.indexOf(String(item.dataKey))}
+            />
+          </ComposedChart>
         </ChartContainer>
       </CardContent>
     </Card>
