@@ -11,7 +11,7 @@ from .timers import Timers
 from .tools.base import Tool
 from .tools.hue import AiohueClient, find_bridge
 from .tools.info import Info
-from .tools.lights import Combined, Lights
+from .tools.lights import Combined, LightClient, Lights
 from .tools.plejd import PlejdClient, load_site
 from .tools.sonos import Sonos
 
@@ -25,6 +25,10 @@ class Home:
     notes: list[str] = field(default_factory=list)  # what could not be connected
     sonos: Sonos | None = None  # the real speakers, for replies spoken through them
     timers: Timers | None = None  # the pretend home's; the real one's are Hobo's to add
+    # The lights and the speakers, real or pretend, for the dashboard to show the
+    # state of: nothing is switched through these.
+    lights: LightClient | None = None
+    music: Sonos | None = None
     _clients: list = field(default_factory=list)  # connections to close
 
     async def close(self) -> None:
@@ -84,14 +88,15 @@ async def connect_home(cfg: Config) -> Home:
         if not s.speakers:
             home.notes.append("Sonos: no speakers found.")
             return
-        home.sonos = s
+        home.sonos = home.music = s
         home.tools += s.tools()
         parts.append(s.describe())
 
     await asyncio.gather(hue(), plejd(), sonos())
     home._clients = [systems[name] for name in ("hue", "plejd") if name in systems]
     if home._clients:
-        lights = Lights(Combined(home._clients))
+        home.lights = Combined(home._clients)
+        lights = Lights(home.lights)
         home.tools = lights.tools() + home.tools
         parts.insert(0, lights.describe())
     home.description = "\n".join(parts)
@@ -121,4 +126,5 @@ def fake_home() -> tuple[Home, list]:
     timers, timer_tools = fake_timers(hue.log)
     tools = (lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
              + fake_vision(hue.log))
-    return Home(tools=tools, description=description, timers=timers), hue.log
+    return Home(tools=tools, description=description, timers=timers, lights=hue,
+                music=sonos), hue.log

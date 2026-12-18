@@ -13,7 +13,7 @@ import aiohttp
 import pytest
 from hobo.config import Config
 from hobo.dashboard import Dashboard
-from hobo.devices import Home
+from hobo.devices import Home, fake_home
 from hobo.llm import ToolCall, Turn
 from hobo.pipeline import Engine, Session
 from hobo.timers import Timer, Timers
@@ -123,7 +123,8 @@ async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     assert turn["kept"] == ""  # the reply was said as it was given
     assert 0 <= turn["stt_ms"] <= turn["first_audio_ms"] <= turn["total_ms"]
     assert state["home"] == {"description": "Kitchen: ceiling, counter",
-                             "notes": ["Sonos: no speakers found."], "tools": ["set_light"]}
+                             "notes": ["Sonos: no speakers found."], "tools": ["set_light"],
+                             "rooms": []}
 
 
 async def test_it_follows_a_bindle_through_a_command(shown):
@@ -177,6 +178,54 @@ async def test_it_shows_the_timers_soonest_first(shown):
     assert dashboard.state()["timers"] == [
         {"label": "pasta timer", "due": 1000.0, "bindle": "kitchen"},
         {"label": "reminder: call mom", "due": 2000.0, "bindle": "hall"}]
+
+
+async def test_it_shows_each_rooms_lights_and_what_its_speaker_plays():
+    home, _ = fake_home()
+    home.music.speakers[0].state = "PLAYING"
+    home.music.speakers[0].volume = 35
+    dashboard = Dashboard(_engine(FakeAssistant("")), home, 0)
+    try:
+        # The lights at once; the speakers are asked in the background meanwhile.
+        rooms = {r["name"]: r for r in dashboard.state()["home"]["rooms"]}
+        kitchen = rooms["Kitchen"]
+        assert kitchen["lights"] and kitchen["lights"][0].keys() == {"name", "on", "brightness"}
+        assert kitchen["music"] is None
+        await dashboard._asking
+        rooms = {r["name"]: r for r in dashboard.state()["home"]["rooms"]}
+        playing = home.music.speakers[0].player_name
+        assert rooms[playing]["music"] == {
+            "room": playing, "state": "playing", "volume": 35, "with": [],
+            "title": "Blue in Green by Miles Davis"}
+        # A room of lights and the speaker of the same name are one room.
+        assert len(rooms) == len({r.casefold() for r in rooms})
+        assert rooms["Living Room"]["lights"]
+        assert rooms["Living Room"]["music"]["state"] == "stopped"
+        # They are not asked again at once, however often the page asks.
+        asked = dashboard._asking
+        dashboard.state()
+        assert dashboard._asking is asked
+    finally:
+        await dashboard.close()
+
+
+async def test_a_speaker_that_does_not_answer_does_not_hide_the_rest():
+    home, _ = fake_home()
+
+    def away():
+        raise OSError("timed out")
+
+    home.music.speakers[0].get_current_transport_info = away
+    dashboard = Dashboard(_engine(FakeAssistant("")), home, 0)
+    try:
+        dashboard.state()
+        await dashboard._asking
+        states = {r["name"]: r["music"]["state"] for r in dashboard.state()["home"]["rooms"]
+                  if r["music"]}
+        assert states == {"Bedroom": "not answering", "Kitchen": "playing",
+                          "Living Room": "stopped"}
+    finally:
+        await dashboard.close()
 
 
 async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):

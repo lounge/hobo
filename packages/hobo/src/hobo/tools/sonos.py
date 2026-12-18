@@ -839,6 +839,29 @@ class Sonos:
 
         return await self._call(run)
 
+    def playing(self) -> list[dict]:
+        """What each room's speaker is doing now, for the dashboard. It asks every
+        speaker, so it is for a thread, and not for every time the page is drawn."""
+        rooms = []
+        for s in self.speakers:
+            if not getattr(s, "is_visible", True):
+                continue  # a surround speaker, or the second of a pair
+            room = {"room": s.player_name, "state": "", "volume": None, "title": "",
+                    "with": []}
+            try:
+                room["state"] = self._state(s).lower().replace("_", " ")
+                room["volume"] = s.volume
+                room["with"] = [m.player_name for m in _rooms(s.group) if m is not s]
+                if room["state"] == "playing":
+                    track = s.group.coordinator.get_current_track_info()
+                    room["title"] = " by ".join(
+                        x for x in (track.get("title"), track.get("artist")) if x)
+            except Exception as e:  # noqa: BLE001 - one that is away does not hide the rest
+                log.debug("could not ask %s what it is playing: %s", s.player_name, e)
+                room["state"] = "not answering"
+            rooms.append(room)
+        return rooms
+
     @staticmethod
     async def _call(fn) -> str:
         try:

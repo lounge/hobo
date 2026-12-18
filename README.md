@@ -211,6 +211,9 @@ home and the log.
 
 - Each bindle shows how full its conversation is, in tokens of the model's context
   with a mark where the oldest half is dropped, and whether rude mode is on.
+- The home is shown room by room: each light on or off with its brightness, and
+  what the room's speaker is playing and how loud. The lights follow at once; the
+  speakers are asked every five seconds while the page is open.
 - A chart shows how long each of the last turns took to its first spoken word,
   split into hearing the command and the time from there, with the typical turn
   drawn across.

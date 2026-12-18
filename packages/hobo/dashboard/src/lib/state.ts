@@ -54,6 +54,25 @@ export type Timer = { label: string; due: number; bindle: string }
 
 export type LogLine = { at: number; level: string; from: string; said: string }
 
+export type Light = {
+  name: string
+  /** null: the light cannot be reached, so its state is not known. */
+  on: boolean | null
+  brightness: number | null
+}
+
+/** What a room's speaker was doing when it was last asked, a few seconds ago. */
+export type Music = {
+  room: string
+  state: string
+  volume: number | null
+  title: string
+  /** The other rooms it plays together with. */
+  with: string[]
+}
+
+export type Room = { name: string; lights: Light[]; music: Music | null }
+
 export type State = {
   now: number
   started: number
@@ -62,7 +81,12 @@ export type State = {
   bindles: Bindle[]
   turns: Turn[]
   timers: Timer[]
-  home: { description: string; notes: string[]; tools: string[] }
+  home: {
+    description: string
+    notes: string[]
+    tools: string[]
+    rooms: Room[]
+  }
   log: LogLine[]
 }
 

@@ -12,6 +12,7 @@ there and needs no Node to run.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import deque
@@ -28,6 +29,9 @@ log = logging.getLogger(__name__)
 
 BUILT = Path(__file__).with_name("dashboard_dist")
 KEPT_LINES = 200  # of the log
+# How old what the speakers are playing may be before they are asked again. The lights
+# cost nothing to show: their systems tell of every change. A speaker has to be asked.
+MUSIC_EVERY_S = 5
 # The only names a browser on this machine reaches the dashboard by.
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # The page's script, style and fonts are files of its own, and it fetches from nowhere
@@ -77,6 +81,9 @@ class Dashboard:
         self.recent = Recent()
         self.started = time.time()
         self._runner: web.AppRunner | None = None
+        self._music: list[dict] = []  # what each speaker was doing when last asked
+        self._music_at = 0.0
+        self._asking: asyncio.Task | None = None
 
     async def start(self) -> None:
         app = web.Application(middlewares=[_local])
@@ -97,12 +104,56 @@ class Dashboard:
 
     async def close(self) -> None:
         logging.getLogger().removeHandler(self.recent)
+        if self._asking:
+            self._asking.cancel()
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
 
+    def _ask_speakers(self) -> None:
+        """Have the speakers asked what they are playing, if that was a while ago and
+        they are not being asked already. Only while a page is open, since only a
+        page's asking leads here; what is shown meanwhile is what was last heard."""
+        music = self.home.music
+        if (music is None or time.monotonic() - self._music_at < MUSIC_EVERY_S
+                or (self._asking and not self._asking.done())):
+            return
+
+        async def ask() -> None:
+            try:
+                self._music = await asyncio.to_thread(music.playing)
+            except Exception as e:  # noqa: BLE001 - shown as it last was
+                log.debug("could not ask the speakers: %s", e)
+            self._music_at = time.monotonic()
+
+        self._music_at = time.monotonic()  # not again until this one has had its time
+        try:
+            self._asking = asyncio.get_running_loop().create_task(ask())
+        except RuntimeError:  # asked outside the loop: nothing to run it
+            pass
+
+    def rooms(self) -> list[dict]:
+        """Each room with its lights as they are now and what its speaker is doing.
+        A room of lights and a speaker that share a name are one room."""
+        rooms: dict[str, dict] = {}
+
+        def room(name: str) -> dict:
+            return rooms.setdefault(name.casefold().strip(),
+                                    {"name": name, "lights": [], "music": None})
+
+        lights = self.home.lights
+        for target in lights.targets() if lights else []:
+            if target.kind == "room":
+                room(target.name)["lights"] += [
+                    {"name": s.name, "on": s.on, "brightness": s.brightness}
+                    for s in lights.states(target)]
+        for speaker in self._music:
+            room(speaker["room"])["music"] = speaker
+        return list(rooms.values())
+
     def state(self) -> dict:
         e = self.engine
+        self._ask_speakers()
         timers = e.timers.timers if e.timers else []
         return {
             "now": time.time(),
@@ -116,7 +167,7 @@ class Dashboard:
             "timers": [{"label": t.label(), "due": t.due, "bindle": t.bindle}
                        for t in sorted(timers, key=lambda t: t.due)],
             "home": {"description": self.home.description, "notes": self.home.notes,
-                     "tools": [t.name for t in self.home.tools]},
+                     "tools": [t.name for t in self.home.tools], "rooms": self.rooms()},
             "log": list(self.recent.lines),
         }
 
