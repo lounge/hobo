@@ -19,7 +19,7 @@ from datetime import datetime
 
 from .config import ConversationConfig, LLMConfig
 from .memory import Memory
-from .tools.base import Tool, ToolError, say, utterance
+from .tools.base import Tool, ToolError, here, say, utterance
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,11 @@ SYSTEM = """You are a voice assistant for a home. Your replies are spoken aloud.
 - If the request is unclear, ask one short question.
 
 {devices}"""
+
+# Added for a bindle that has said which room it is in. Music is left out: with no room
+# named, the Sonos tools work out which is meant, and need the room left out for it.
+IN_ROOM = """The user is in the {room}. Lights and scenes asked for with no room named, such as \
+"turn on the lights", are the {room}'s."""
 
 # Rude mode: what the model is asked once it has given its reply, in a request of its own,
 # and what it then writes is said in place of that reply (see `Assistant._reword`).
@@ -243,6 +248,9 @@ class Assistant:
         self.now = now
         self.pick = pick
         self.rude = False
+        # The room the user is in, if the bindle they speak to has said: lights asked
+        # for with no room named are that room's.
+        self.room = ""
         self._used = 0  # tokens the last request took, prompt and answer, by the server's count
         own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
         self.tools = {t.name: t for t in [*tools, *own]}
@@ -255,7 +263,10 @@ class Assistant:
     def system(self) -> str:
         # What rarely changes comes first, so the model server's cache of the
         # prompt survives a new note for as long as it can.
-        parts = [self._base, self.memory.describe()]
+        # The room comes last: it is the one part that differs between bindles, which
+        # then share the model server's work on all that comes before it.
+        parts = [self._base, self.memory.describe(), IN_ROOM.format(room=self.room)
+                 if self.room else ""]
         return "\n\n".join(p for p in parts if p)
 
     def _time_tool(self) -> Tool:
@@ -383,6 +394,7 @@ class Assistant:
         answering = last.get("role") == "assistant" and ASKS.search(last.get("content") or "")
         self._said = f"{self._said} {text}" if answering else text
         utterance.set(self._said)
+        here.set(self.room)
         before = len(self.history)
         self._used = 0
         heard = with_the_hour(text, self.now())

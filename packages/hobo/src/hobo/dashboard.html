@@ -150,7 +150,8 @@ function fact(label, value) {
 function bindle(b) {
   const node = el("div", "bindle"), top = el("div", "top");
   top.append(el("span", "name", b.name), el("span", "pill " + b.doing, b.doing));
-  const more = [b.room ? "replies in " + b.room : "", b.camera ? "camera" : ""].filter(Boolean);
+  const more = [b.room ? "in " + b.room : "", b.speaks_in ? "replies on Sonos" : "",
+                b.camera ? "camera" : ""].filter(Boolean);
   if (more.length) top.append(el("span", "more", more.join(" · ")));
   node.append(top);
   if (b.saying) node.append(el("div", "saying", "“" + b.saying.trim() + "”"));

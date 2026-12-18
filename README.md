@@ -107,8 +107,9 @@ it again.
 - `input_device`, `output_device`: the microphone and the speaker, by name or
   number. Without them, the system's own.
 - `camera`: the camera's number. See [Camera](#camera).
-- `sonos_room`: a Sonos room that speaks the replies. See
-  [Replies on Sonos](#replies-on-sonos).
+- `room`: the room the bindle is in. See [The bindle's room](#the-bindles-room).
+- `speak_in_room`: `true` has the Sonos speaker in that room speak the replies.
+  See [Replies on Sonos](#replies-on-sonos).
 
 ### Weather and news
 
@@ -148,10 +149,26 @@ under `[vision]`.
 
 A picture that comes out black is not sent; Hobo says it could not look.
 
+### The bindle's room
+
+Set `room` under `[bindle]` to the room the bindle is in, by the name its lights
+or its Sonos speaker go by. What you ask for without naming a room is then meant
+for that room:
+
+- "Turn on the lights", "dim the lights" and a scene that several rooms have
+  are that room's. "All the lights" is still all of them.
+- "Play some jazz" starts there.
+- "Pause", "next" and the volume are for the music in that room if it is on
+  there, and otherwise for the music that is on elsewhere.
+- "Turn off the lights in ten minutes" is done for the room it was said in.
+
+A room you name is always the one meant.
+
 ### Replies on Sonos
 
-Set `sonos_room` under `[bindle]` and that room speaks the replies. The music
-is turned down for the reply and up again after.
+Set `speak_in_room = true` under `[bindle]`, next to `room`, and the Sonos
+speaker in that room speaks the replies. The music is turned down for the reply
+and up again after.
 
 - Only the wake word interrupts such a reply. "Stop" is not listened for.
 - Hobo opens `audio_port` under `[server]` (8766) on the local network for the

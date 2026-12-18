@@ -37,7 +37,8 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Wikipedia: look up a person, place, thing or event
 - [x] "Tell me more" about a headline or a looked-up page: the article is fetched and summarised
 - [x] Calculator
-- [x] Replies spoken by a Sonos room in place of the bindle (`sonos_room` under `[bindle]`), over the music there
+- [x] Replies spoken by the Sonos speaker in the bindle's room in place of the bindle (`speak_in_room` under `[bindle]`, next to `room`), over the music there
+- [x] A bindle knows which room it is in (`room` under `[bindle]`): lights, scenes and music asked for with no room named are that room's. "Pause", "next" and the volume are for the music there if it is on, else for the music that is on elsewhere. 106 of 108 in `hobo-eval` with `qwen3-8b`, the 14 new cases among them and the two that fail the same as before
 - [x] Timers, alarms and reminders: by length or for a time of day, named or not, listed and cancelled by voice, and kept across a restart (`config/timers.json`)
 - [x] Hobo speaks without being asked: a timer that runs out is said, after a chime, by the bindle it was set from, once no command is being heard or answered (no `turn` on those messages in the protocol)
 - [x] "Stop" silences a timer being said; the wake word does too, and it is then said once more after the command

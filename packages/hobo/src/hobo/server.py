@@ -45,10 +45,13 @@ async def handle(ws, engine: Engine) -> None:
         return
 
     name = str(hello.get("id", "bindle"))
-    session = Session(engine, ws.send, name, await _voice(engine, hello.get("sonos"), name),
-                      camera=bool(hello.get("camera")))
+    room = hello.get("room")
+    room = room.strip() if isinstance(room, str) else ""
+    voice = await _voice(engine, room, name) if hello.get("speak_in_room") else None
+    session = Session(engine, ws.send, name, voice, camera=bool(hello.get("camera")),
+                      room=room)
     await ws.send(encode(Msg.READY))
-    log.info("[%s] connected", name)
+    log.info("[%s] connected%s", name, f", in {room}" if room else "")
     engine.sessions[name] = session
     if engine.timers:
         engine.timers.retry()  # one that ran out with no bindle to say so is said now
@@ -88,10 +91,11 @@ async def handle(ws, engine: Engine) -> None:
         log.info("[%s] disconnected", name)
 
 
-async def _voice(engine: Engine, room, name: str):
-    """The Sonos room a bindle wants its replies spoken in, if they can be. If not, the
-    bindle is still served: it speaks them itself."""
-    if not room or not isinstance(room, str):
+async def _voice(engine: Engine, room: str, name: str):
+    """The Sonos speaker in a bindle's room, for one that wants its replies spoken there,
+    if they can be. If not, the bindle is still served: it speaks them itself."""
+    if not room:
+        log.warning("[%s] wants its replies in its room, but has not said which that is", name)
         return None
     if engine.voice is None:
         log.warning("[%s] wants its replies in %r, but there are no Sonos speakers", name, room)

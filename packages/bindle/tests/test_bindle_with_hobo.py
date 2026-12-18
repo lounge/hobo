@@ -235,14 +235,15 @@ async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
     monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
     voice, speaker = _kitchen(monkeypatch)
     rig, assistant, ends = _rig(["lights off"], keep_listening=True, voice=voice)
-    rig.bindle.cfg.sonos_room = "kitchen"
+    rig.bindle.cfg.room, rig.bindle.cfg.speak_in_room = "kitchen", True
     try:
         await rig.turn(timeout=5)
         [(to_bindle, to_hobo)] = ends
 
         assert assistant.asked == ["lights off"]
         assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
-                                                      "sonos": "kitchen"})
+                                                      "room": "kitchen",
+                                                      "speak_in_room": True})
         assert _kinds(to_bindle.got) == [
             (Msg.READY, {}), (Msg.LISTENING_END, {"turn": 1}),
             (Msg.TRANSCRIPT, {"text": "lights off", "turn": 1}),
@@ -471,7 +472,7 @@ async def test_a_reply_a_sonos_room_speaks_is_not_held(monkeypatch):
     # over it: a hold begun while Hobo was working would never end.
     voice, speaker = _kitchen(monkeypatch)
     rig, assistant, ends = _rig([], pause=True, voice=voice)
-    rig.bindle.cfg.sonos_room = "kitchen"
+    rig.bindle.cfg.room, rig.bindle.cfg.speak_in_room = "kitchen", True
     _hears(rig, "what is stockholm", "No, wait.")
     _slow(assistant)
     try:

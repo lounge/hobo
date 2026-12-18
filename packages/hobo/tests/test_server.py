@@ -161,10 +161,10 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
     assert closed == [True]
 
 
-async def test_a_bindle_that_names_a_sonos_room_has_its_replies_spoken_there(monkeypatch, caplog):
-    sessions = []
-    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice, **_: sessions.append(
-        voice) or NS(close=lambda: asyncio.sleep(0)))
+async def test_a_bindle_that_asks_has_its_replies_spoken_in_its_room(monkeypatch, caplog):
+    sessions, rooms = [], []
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice, **has: (
+        sessions.append(voice), rooms.append(has["room"])) and NS(close=lambda: asyncio.sleep(0)))
     kitchen = NS(name="Kitchen")
 
     async def room(name):
@@ -172,14 +172,20 @@ async def test_a_bindle_that_names_a_sonos_room_has_its_replies_spoken_there(mon
 
     engine = _engine()
     engine.voice = NS(room=room)
-    for hello in ({"sonos": "kitchen"}, {"sonos": "garage"}, {}, {"sonos": 7}):
+    for hello in ({"room": "kitchen", "speak_in_room": True},
+                  {"room": "kitchen"},  # it is in the kitchen, and speaks for itself
+                  {"room": "garage", "speak_in_room": True}, {},
+                  {"room": 7, "speak_in_room": True}):
         ws = FakeSocket(encode(Msg.HELLO, id="mac", **hello))
         await handle(ws, engine)
         assert ws.sent == [{"type": "ready"}]  # served either way: the bindle can speak
-    assert sessions == [kitchen, None, None, None]
+    assert sessions == [kitchen, None, None, None, None]
+    # Whoever speaks, the session knows the room: commands that name none are for it.
+    assert rooms == ["kitchen", "kitchen", "garage", "", ""]
+    assert "has not said which" in caplog.text  # the one whose room was no name
 
     # A pretend home, or one without Sonos: said in the log, and the bindle speaks.
-    ws = FakeSocket(encode(Msg.HELLO, id="mac", sonos="kitchen"))
+    ws = FakeSocket(encode(Msg.HELLO, id="mac", room="kitchen", speak_in_room=True))
     await handle(ws, _engine())
     assert ws.sent == [{"type": "ready"}] and sessions[-1] is None
     assert "there are no Sonos speakers" in caplog.text
@@ -212,6 +218,6 @@ async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     ws = FakeSocket(encode(Msg.HELLO, id="door", camera=True), encode(Msg.IMAGE, turn=1),
                     b"\xff\xd8 a JPEG", encode(Msg.IMAGE, failed="the lens is covered"))
     await handle(ws, _engine())
-    assert made == [{"camera": True}]
+    assert made == [{"camera": True, "room": ""}]
     # The second has no frame after it: nothing that follows is taken for its picture.
     assert got == [(b"\xff\xd8 a JPEG", ""), (None, "the lens is covered")]

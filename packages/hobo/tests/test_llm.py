@@ -21,7 +21,7 @@ from hobo.llm import (
     with_the_hour,
 )
 from hobo.memory import Memory
-from hobo.tools.base import Tool, ToolError, utterance
+from hobo.tools.base import Tool, ToolError, here, utterance
 
 
 def _chunk(content=None, tool_calls=None):
@@ -78,6 +78,29 @@ async def test_tool_call_split_across_chunks_then_reply():
     # The second request carries the tool result back to the model.
     assert client.requests[1]["messages"][-1] == {
         "role": "tool", "tool_call_id": "a", "content": "OK: Kitchen (room) on=False"}
+
+
+async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tools():
+    seen = []
+
+    async def where() -> str:
+        seen.append(here.get())
+        return "OK"
+
+    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "where", "{}", "a")])],
+                            [_chunk(content="Done.")], [_chunk(content="Done.")])
+    assistant, _ = _assistant(client)
+    assistant.tools["where"] = Tool("where", "", {"type": "object", "properties": {}}, where)
+    plain = assistant.system
+    assistant.room = "Kitchen"
+    await assistant.ask("turn on the lights")
+    system = client.requests[0]["messages"][0]["content"]
+    # After all that every bindle shares, which the model server then reads only once.
+    assert system.startswith(plain) and "The user is in the Kitchen." in system[len(plain):]
+    assert seen == ["Kitchen"]
+    assistant.room = ""  # a bindle that has not said: the prompt is as it was
+    await assistant.ask("turn on the lights")
+    assert client.requests[-1]["messages"][0]["content"] == plain
 
 
 async def test_two_tool_calls_in_one_response():

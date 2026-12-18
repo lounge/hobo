@@ -21,10 +21,14 @@ class BindleConfig:
     # Take the speaker's sound out of the microphone's. Without it, only the wake word
     # can interrupt a reply that is playing.
     echo_cancel: bool = True
-    # A Sonos room to speak the replies in, in place of this bindle's own speaker. Over
-    # a reply there only the wake word interrupts: its sound cannot be taken out of the
-    # microphone's.
-    sonos_room: str = ""
+    # The room this bindle is in, by the name the lights or the Sonos speaker there go
+    # by. What is asked for with no room named ("turn on the lights", "play some jazz")
+    # is then meant for this room.
+    room: str = ""
+    # Have the Sonos speaker in that room speak the replies, in place of this bindle's
+    # own speaker. Over a reply there only the wake word interrupts: its sound cannot
+    # be taken out of the microphone's.
+    speak_in_room: bool = False
     # The camera Hobo may look through when asked what it sees: its number (0 is the
     # first), or the path of a picture to send in its place. None: no camera.
     camera: int | str | None = None
@@ -48,4 +52,7 @@ def load_config() -> BindleConfig:
     server = {**settings.get("server", {}), **secrets.get("server", {})}
     if token := server.get("token"):
         values.setdefault("token", token)
+    if "sonos_room" in values:  # its name until a bindle's room was for more than its voice
+        raise SystemExit("[bindle] sonos_room is now two settings: room = "
+                         f"\"{values['sonos_room']}\" and speak_in_room = true")
     return BindleConfig(**values)

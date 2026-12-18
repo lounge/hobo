@@ -37,6 +37,9 @@ utterance: ContextVar[str] = ContextVar("utterance", default="")
 # Which bindle the user is talking to, for tools whose effect comes back to it later:
 # a timer is said to have run out where it was set.
 asker: ContextVar[str] = ContextVar("asker", default="")
+# The room that bindle is in, if it has said (`[bindle] room`): what is asked for with
+# no room named is meant for there.
+here: ContextVar[str] = ContextVar("here", default="")
 # Set while a tool that `speaks` runs as the one thing asked for: give it the result
 # piece by piece as it is made, and it is spoken then, before the tool has returned.
 say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)

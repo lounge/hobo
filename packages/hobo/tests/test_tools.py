@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 from hobo.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
-from hobo.tools.base import ToolError, match_name, utterance
+from hobo.tools.base import ToolError, here, match_name, utterance
 from hobo.tools.lights import Lights
 from hobo.tools.sonos import Sonos
 
@@ -21,6 +21,13 @@ def sonos():
     s = fake_sonos(log, FAVORITES)
     s.log = log
     return s
+
+
+def room(name: str, said: str = "") -> None:
+    """Say which room the bindle that is spoken to is in, and what was said to it. For
+    the test that calls it only: each runs as a task, with context variables of its own."""
+    here.set(name)
+    utterance.set(said)
 
 
 @pytest.mark.parametrize("said", ["living room", "the living room lights", "Livingroom",
@@ -83,6 +90,19 @@ async def test_a_scene_in_several_rooms_asks_which_room(hue):
     assert e.value.final and hue.client.log == []
     await hue.activate_scene("nightlight")  # only the bedroom has it
     assert hue.client.log == [("recall_scene", "Bedroom", "Nightlight")]
+
+
+async def test_a_scene_in_several_rooms_is_that_of_the_room_it_is_asked_for_in(hue):
+    room("bedroom")
+    await hue.activate_scene("relax")
+    await hue.activate_scene("relax", room="living room")  # a room that is named is meant
+    await hue.activate_scene("movie")  # the bedroom has none: the one room that has
+    assert hue.client.log == [("recall_scene", "Bedroom", "Relax"),
+                              ("recall_scene", "Living Room", "Relax"),
+                              ("recall_scene", "Living Room", "Movie")]
+    room("office")  # no help: it has no scene of that name
+    with pytest.raises(ToolError, match="Which room"):
+        await hue.activate_scene("relax")
 
 
 async def test_a_failed_undo_is_tried_again_next_time(hue):
@@ -280,6 +300,64 @@ async def test_without_a_room_asks_when_two_groups_are_paused(sonos):
         await sonos.sonos_control("play")
 
 
+async def test_music_is_started_in_the_room_it_is_asked_for_in():
+    s, _ = _spotify_sonos()
+    room("the living room")  # the kitchen is playing, and is not what "play" is about
+    assert await s.sonos_play_music("jazz") == (
+        "OK: playing the playlist Jazz Classics in Living Room")
+    assert "in Bedroom" in await s.sonos_play_music("jazz", room="bedroom")  # named: meant
+    room("garage")  # no speaker there: as for a bindle that has no room
+    with pytest.raises(ToolError, match="Which room"):  # music is on in two by now
+        await s.sonos_play_music("jazz")
+
+
+async def test_what_is_playing_is_the_music_meant_in_the_users_room_first(sonos):
+    _, kitchen, living = sonos.speakers
+    room("living room")
+    await sonos.sonos_control("pause")  # nothing plays here: the kitchen's is meant
+    await sonos.sonos_volume(change=5)  # ...and what was just paused, when nothing plays
+    assert sonos.log == [("pause", "Kitchen"), ("volume", "Kitchen", 25)]
+    del sonos.log[:]
+    kitchen.state = living.state = "PLAYING"  # in both: the one the user hears
+    await sonos.sonos_control("next")
+    await sonos.sonos_volume(level=40)
+    assert sonos.log == [("next", "Living Room"), ("volume", "Living Room", 40)]
+    room("bedroom")  # in two rooms and not in this one: which is not known
+    with pytest.raises(ToolError, match="Which room"):
+        await sonos.sonos_control("pause")
+
+
+async def test_play_is_not_about_music_that_plays_in_another_room(sonos):
+    bedroom, _, living = sonos.speakers
+    room("living room")
+    living.state = "PAUSED_PLAYBACK"
+    await sonos.sonos_control("play")  # the kitchen plays on; this room's is put back on
+    assert sonos.log == [("play", "Living Room")]
+    living.state, bedroom.state = "STOPPED", "PAUSED_PLAYBACK"
+    await sonos.sonos_control("play")  # nothing to put back on here: what was paused
+    assert sonos.log[-1] == ("play", "Bedroom")
+
+
+async def test_with_no_music_anywhere_the_users_room_is_the_one_meant(sonos):
+    sonos.speakers[1].state = "STOPPED"
+    with pytest.raises(ToolError, match="Which room"):
+        await sonos.sonos_volume(level=20)
+    room("bedroom")
+    await sonos.sonos_volume(level=20)
+    assert sonos.log == [("volume", "Bedroom", 20)]
+
+
+async def test_the_users_room_given_by_the_model_unsaid_is_not_taken_as_named(sonos):
+    # The model knows where the user is, and may give that room for "pause the music".
+    room("living room", "Pause the music.")
+    await sonos.sonos_control("pause", room="Living Room")
+    await sonos.sonos_volume(room="Living Room", change=5)
+    assert sonos.log == [("pause", "Kitchen"), ("volume", "Kitchen", 25)]
+    room("living room", "Pause the music in the living room.")
+    await sonos.sonos_control("pause", room="Living Room")
+    assert sonos.log[-1] == ("pause", "Living Room")
+
+
 async def test_volume_level_and_change(sonos):
     await sonos.sonos_volume(room="kitchen", level=35)
     await sonos.sonos_volume(change=-10)
@@ -462,6 +540,74 @@ async def test_name_is_looked_up_as_playlist_then_station_then_artist_song_album
     assert ("queue", "Kitchen", "spotify:track:Free Bird", 1) in log
 
 
+async def test_a_genre_plays_a_playlist_and_one_of_spotifys_own_first():
+    s, log = _spotify_sonos()
+    # Not the first playlist found, which is somebody else's, and not the radio station
+    # with the word in its name.
+    for said in ("jazz", "some jazz", "jazz music"):
+        assert "the playlist Jazz Classics" in await s.sonos_play_music(said, room="kitchen")
+    assert ("queue", "Kitchen", "spotify:playlist:Jazz Classics#1", 1) in log
+    assert not [entry for entry in log if entry[0] == "play_uri"]
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("radio swiss jazz", room="kitchen")
+
+
+async def test_among_spotifys_own_the_title_decides():
+    s, _ = _spotify_sonos()
+    # "rave" is found first for it, and is Spotify's too.
+    assert "the playlist Trance Classics" in await s.sonos_play_music("trance", room="kitchen")
+
+
+async def test_a_genre_spotify_has_no_playlist_of_its_own_for_plays_the_first_found():
+    s, _ = _spotify_sonos()
+    assert "the playlist Best Blues" in await s.sonos_play_music("blues", room="kitchen")
+
+
+async def test_the_users_own_playlist_goes_before_spotifys_for_a_genre():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "playlist": [("Hip Hop Mix", "Spotify")]}
+    assert "the playlist Hip Hop in" in await s.sonos_play_music("hip hop", room="kitchen")
+
+
+async def test_a_genre_is_one_whatever_kind_the_model_made_of_it():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "artist": [("Jazz", "")],
+                           "track": [("Jazz", "Someone")]}
+    for kind in (None, "artist", "song", "station"):
+        assert "the playlist Jazz Classics" in await s.sonos_play_music(
+            "jazz", kind=kind, room="kitchen")
+
+
+async def test_a_name_that_only_ends_in_a_genre_is_not_one():
+    s, _ = _spotify_sonos()
+    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "track": [("Jailhouse Rock", "Elvis Presley")],
+                           "playlist": [("Rock Classics", "Spotify")]}
+    assert "the song Jailhouse Rock" in await s.sonos_play_music("jailhouse rock",
+                                                                 room="kitchen")
+    assert "the playlist Rock Classics" in await s.sonos_play_music("rock", room="kitchen")
+
+
+async def test_a_mood_the_model_calls_a_genre_plays_a_playlist():
+    s, _ = _spotify_sonos()
+    assert "the playlist Cozy Dinner" in await s.sonos_play_music(
+        "cozy dinner", kind="genre", room="kitchen")
+
+
+async def test_a_station_the_model_calls_a_genre_is_still_the_station():
+    s, _ = _spotify_sonos()
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("swiss jazz", kind="genre",
+                                                          room="kitchen")
+    token = utterance.set("play jazz radio in the kitchen")
+    try:
+        assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
+    finally:
+        utterance.reset(token)
+
+
+async def test_a_genre_without_spotify_is_looked_for_among_the_favorites():
+    s = fake_sonos([], ["Radio Swiss Jazz"])
+    assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
+
+
 async def test_kind_limits_where_a_name_is_looked_up():
     s, _ = _spotify_sonos()
     with pytest.raises(ToolError, match="Found nothing called 'sleep token'"):
@@ -540,74 +686,6 @@ async def test_rejected_station_address_falls_back_to_classic_tunein():
     s = Sonos(speakers, [fake_favorite("Radio Swiss Jazz", stale)])
     await s.sonos_play_music("radio swiss jazz", room="kitchen")
     assert log == [("play_uri", "Kitchen", "x-sonosapi-stream:s6814?sid=254&flags=32")]
-async def test_a_genre_plays_a_playlist_and_one_of_spotifys_own_first():
-    s, log = _spotify_sonos()
-    # Not the first playlist found, which is somebody else's, and not the radio station
-    # with the word in its name.
-    for said in ("jazz", "some jazz", "jazz music"):
-        assert "the playlist Jazz Classics" in await s.sonos_play_music(said, room="kitchen")
-    assert ("queue", "Kitchen", "spotify:playlist:Jazz Classics#1", 1) in log
-    assert not [entry for entry in log if entry[0] == "play_uri"]
-    assert "Radio Swiss Jazz" in await s.sonos_play_music("radio swiss jazz", room="kitchen")
-
-
-async def test_among_spotifys_own_the_title_decides():
-    s, _ = _spotify_sonos()
-    # "rave" is found first for it, and is Spotify's too.
-    assert "the playlist Trance Classics" in await s.sonos_play_music("trance", room="kitchen")
-
-
-async def test_a_genre_spotify_has_no_playlist_of_its_own_for_plays_the_first_found():
-    s, _ = _spotify_sonos()
-    assert "the playlist Best Blues" in await s.sonos_play_music("blues", room="kitchen")
-
-
-async def test_the_users_own_playlist_goes_before_spotifys_for_a_genre():
-    s, _ = _spotify_sonos()
-    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "playlist": [("Hip Hop Mix", "Spotify")]}
-    assert "the playlist Hip Hop in" in await s.sonos_play_music("hip hop", room="kitchen")
-
-
-async def test_a_genre_is_one_whatever_kind_the_model_made_of_it():
-    s, _ = _spotify_sonos()
-    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "artist": [("Jazz", "")],
-                           "track": [("Jazz", "Someone")]}
-    for kind in (None, "artist", "song", "station"):
-        assert "the playlist Jazz Classics" in await s.sonos_play_music(
-            "jazz", kind=kind, room="kitchen")
-
-
-async def test_a_name_that_only_ends_in_a_genre_is_not_one():
-    s, _ = _spotify_sonos()
-    s.spotify.CATALOGUE = {**s.spotify.CATALOGUE, "track": [("Jailhouse Rock", "Elvis Presley")],
-                           "playlist": [("Rock Classics", "Spotify")]}
-    assert "the song Jailhouse Rock" in await s.sonos_play_music("jailhouse rock",
-                                                                 room="kitchen")
-    assert "the playlist Rock Classics" in await s.sonos_play_music("rock", room="kitchen")
-
-
-async def test_a_mood_the_model_calls_a_genre_plays_a_playlist():
-    s, _ = _spotify_sonos()
-    assert "the playlist Cozy Dinner" in await s.sonos_play_music(
-        "cozy dinner", kind="genre", room="kitchen")
-
-
-async def test_a_station_the_model_calls_a_genre_is_still_the_station():
-    s, _ = _spotify_sonos()
-    assert "Radio Swiss Jazz" in await s.sonos_play_music("swiss jazz", kind="genre",
-                                                          room="kitchen")
-    token = utterance.set("play jazz radio in the kitchen")
-    try:
-        assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
-    finally:
-        utterance.reset(token)
-
-
-async def test_a_genre_without_spotify_is_looked_for_among_the_favorites():
-    s = fake_sonos([], ["Radio Swiss Jazz"])
-    assert "Radio Swiss Jazz" in await s.sonos_play_music("jazz", room="kitchen")
-
-
 
 
 def test_favorites_that_are_only_folders_are_left_out():

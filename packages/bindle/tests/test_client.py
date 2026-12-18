@@ -355,12 +355,23 @@ async def test_hobo_can_stop_a_reply_that_is_playing(listen):
     await rig.stop()
 
 
-async def test_a_bindle_names_its_sonos_room_when_it_connects():
+@pytest.mark.parametrize("speak_in_room", [False, True])
+async def test_a_bindle_names_its_room_when_it_connects(speak_in_room):
     rig = Rig([WAKE, SPEECH], [answer_once])
-    rig.bindle.cfg.sonos_room = "Kitchen"
+    rig.bindle.cfg.room, rig.bindle.cfg.speak_in_room = "Kitchen", speak_in_room
     await rig.turn()
+    # Whether the Sonos speaker there is to speak for it is asked for apart.
+    asks = {"speak_in_room": True} if speak_in_room else {}
     assert rig.links[0].received[0] == (
-        Msg.HELLO, {"id": "mac", "token": "t", "sonos": "Kitchen"})
+        Msg.HELLO, {"id": "mac", "token": "t", "room": "Kitchen", **asks})
+    await rig.stop()
+
+
+async def test_a_bindle_without_a_room_cannot_ask_for_its_replies_there():
+    rig = Rig([WAKE, SPEECH], [answer_once])
+    rig.bindle.cfg.speak_in_room = True
+    await rig.turn()
+    assert rig.links[0].received[0] == (Msg.HELLO, {"id": "mac", "token": "t"})
     await rig.stop()
 
 

@@ -149,6 +149,29 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [("set_state", "Bedroom", {"on": False}), asks("get_news", {})]),
 ]
 
+# Said to a bindle that has told Hobo which room it is in (`[bindle] room`), as (the
+# room, what is said, the actions): what names no room is meant for that one. Music is
+# playing in the kitchen only, as in the cases above.
+IN_A_ROOM: list[tuple[str, str | tuple[str, ...], list[tuple]]] = [
+    ("Living Room", "turn on the lights", [("set_state", "Living Room", {"on": True})]),
+    ("Office", "lights off", [("set_state", "Office", {"on": False})]),
+    ("Bedroom", "dim the lights to 20 percent", [("set_state", "Bedroom", {"brightness": 20.0})]),
+    ("Kitchen", "make the lights red", [("set_state", "Kitchen", {"color_xy": (0.675, 0.322)})]),
+    ("Bedroom", "set the relax scene", [("recall_scene", "Bedroom", "Relax")]),
+    # A room that is named, and all of them, are still what was said.
+    ("Kitchen", "turn off the bedroom lights", [("set_state", "Bedroom", {"on": False})]),
+    ("Kitchen", "switch all the lights off", [("set_state", "all", {"on": False})]),
+    ("Bedroom", "movie time in the living room", [("recall_scene", "Living Room", "Movie")]),
+    # Music is started where it is asked for, and what is on is the music meant.
+    ("Living Room", "play some jazz", plays("Living Room", "spotify:playlist:Jazz Classics")),
+    ("Bedroom", "put on bluegrass", plays("Bedroom", "spotify:playlist:Bluegrass")),
+    ("Living Room", "play sleep token in the bedroom",
+     plays("Bedroom", "spotify:artist:Sleep Token")),
+    ("Living Room", "pause the music", [("pause", "Kitchen")]),
+    ("Kitchen", "skip this song", [("next", "Kitchen")]),
+    ("Bedroom", "turn it up a bit", [("volume", "Kitchen", None)]),
+]
+
 
 def _matches(expected: tuple, actual: tuple) -> bool:
     if len(expected) != len(actual) or expected[:2] != actual[:2]:
@@ -170,9 +193,11 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         cfg.llm.model = model
     passed, tool_times, totals = 0, [], []
     client = new_client(cfg.llm)
-    for i, (text, expected) in enumerate(CASES):
+    cases = [("", *case) for case in CASES] + IN_A_ROOM
+    for i, (room, text, expected) in enumerate(cases):
         home, actions = fake_home()
         assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
+        assistant.room = room
         # The insults must not cost a command: rude mode is to word the reply and
         # leave the tools alone.
         assistant.rude = rude
@@ -187,14 +212,15 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
             if turn.first_tool_at is not None:
                 tool_times.append(turn.first_tool_at)
         if verbose or not ok:
-            print(f"{'ok  ' if ok else 'FAIL'} {text!r}\n       got {actions}\n"
+            print(f"{'ok  ' if ok else 'FAIL'} {text!r}{f' in the {room}' if room else ''}\n"
+                  f"       got {actions}\n"
                   f"       reply {turn.reply!r}  [{turn.timing()}]")
     await client.close()
 
     def ms(xs: list[float]) -> str:
         return f"{statistics.median(xs) * 1000:.0f} ms" if xs else "-"
 
-    print(f"\n{cfg.llm.model}{' in rude mode' if rude else ''}: {passed}/{len(CASES)} correct, "
+    print(f"\n{cfg.llm.model}{' in rude mode' if rude else ''}: {passed}/{len(cases)} correct, "
           f"median time to tool call {ms(tool_times)}, median full turn {ms(totals)}")
 
 

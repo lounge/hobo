@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .base import Tool, ToolError, match_name, significant
+from .base import Tool, ToolError, here, match_name, significant
 
 # CIE xy coordinates for colour names the LLM may pass.
 COLORS: dict[str, tuple[float, float]] = {
@@ -275,8 +275,14 @@ class Lights:
         if not found:
             known = ", ".join(sorted({s.name for s in scenes}))
             raise ToolError(f"No scene called '{scene}'. Known scenes: {known}")
-        groups = sorted({s.group for s in scenes if s.name.casefold() == found.name.casefold()})
-        if len(groups) > 1:  # Hue gives every room its own Relax, Read, Nightlight and so on
+        same = [s for s in scenes if s.name.casefold() == found.name.casefold()]
+        groups = sorted({s.group for s in same})
+        # Hue gives every room its own Relax, Read, Nightlight and so on. With no room
+        # named, the one meant is that of the room the user is in.
+        mine = match_name(here.get(), same, lambda s: s.group) if here.get() else None
+        if mine and not room:
+            found = mine
+        elif len(groups) > 1:
             raise ToolError(f"There is a scene called '{found.name}' in each of "
                             f"{', '.join(groups)}. Which room?", final=True)
         group = next((t for t in self.client.targets()

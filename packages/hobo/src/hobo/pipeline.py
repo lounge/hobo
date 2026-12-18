@@ -246,7 +246,13 @@ class Engine:
         could_not = f"I could not {timer.command}, as you asked me to do now."
         try:
             # By an assistant of its own: it is no part of any bindle's conversation.
-            turn = await self.new_assistant().ask(timer.command)
+            # "Turn off the lights in ten minutes" still means those of the room it was
+            # said in, which only the bindle knows: one that has gone leaves it unsaid.
+            assistant = self.new_assistant()
+            session = self.sessions.get(timer.bindle)
+            if session and session.room:
+                assistant.room = session.room
+            turn = await assistant.ask(timer.command)
         except Exception:  # the model server is away, for one
             log.exception("could not '%s', set for now", timer.command)
             return could_not
@@ -262,14 +268,17 @@ class Engine:
 class Session:
     def __init__(self, engine: Engine, send: Callable[[str | bytes], Awaitable[None]],
                  name: str = "bindle", voice: RoomVoice | None = None,
-                 camera: bool = False) -> None:
+                 camera: bool = False, room: str = "") -> None:
         self.engine = engine
         self.send = send
         self.name = name
-        self.voice = voice  # the Sonos room that speaks the replies, if not the bindle
+        self.room = room  # the room the bindle is in, if it has said
+        self.voice = voice  # the Sonos speaker there, if it speaks the replies, not the bindle
         self.camera = camera  # the bindle has one, and sends a picture when asked
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
         self.assistant = engine.new_assistant()
+        if room:  # what is asked for with no room named is meant for there
+            self.assistant.room = room
         self._endpointer: Endpointer | None = None
         self._answering = False  # listening for the answer to a question just asked
         self._asked = False  # the last reply ended in a question
@@ -316,7 +325,7 @@ class Session:
         else:
             doing = "idle"
         return {"name": self.name, "doing": doing, "camera": self.camera,
-                "room": self.voice.name if self.voice else "",
+                "room": self.room, "speaks_in": self.voice.name if self.voice else "",
                 "saying": self._saying if doing in ("speaking", "held") else ""}
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,

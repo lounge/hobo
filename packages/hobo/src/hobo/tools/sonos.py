@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 
 import requests
 
-from .base import Tool, ToolError, match_name, utterance
+from .base import Tool, ToolError, here, match_name, utterance
 from .spotify import Item, SpotifyLibrary
 
 log = logging.getLogger(__name__)
@@ -206,21 +206,54 @@ class Sonos:
             self._favorites = [f for f in found if getattr(f.reference, "resources", None)]
         return self._favorites
 
-    def _speaker(self, room: str | None):
+    def _home(self):
+        """The speaker in the room the user is in: that of the bindle they spoke to, if it
+        has said which room that is and there is a speaker in it."""
+        room = here.get()
+        return match_name(room, self.speakers, lambda s: s.player_name) if room else None
+
+    def _named(self, room: str | None) -> str | None:
+        """The room the model gave, if the user named it. The one they are in, given
+        without having been said, is no more than a guess that they mean the music there:
+        it is dropped, and `_speaker` looks at where the music is."""
+        home, said = self._home(), re.sub(r"\W", "", utterance.get().lower())
+        if (room and home and said
+                and match_name(room, self.speakers, lambda s: s.player_name) is home
+                and re.sub(r"\W", "", home.player_name.lower()) not in said):
+            return None
+        return room
+
+    def _speaker(self, room: str | None, start: bool = False, resume: bool = False):
+        """The speaker in `room`, or with no room named the one that is meant.
+
+        Music is started (`start`) in the room the user is in. Anything else is about
+        music that is on: in their room if it is on there, else wherever it is, and
+        failing that whatever was just paused, their room first again. To `resume` is
+        about what was paused alone: "play" is not said of music that is playing in
+        another room. Without a room of the user's, it goes by the music only.
+        """
         if not self.speakers:
             raise ToolError("No Sonos speakers found on the network.")
         if not room:
             if len(self.speakers) == 1:
                 return self.speakers[0]
-            # No room named: whatever is playing, else whatever was just paused.
+            home = self._home()
+            if home and start:
+                return home
             states = {s.group.coordinator.uid: (s.group.coordinator, self._state(s))
                       for s in self.speakers}
-            for wanted in ("PLAYING", "PAUSED_PLAYBACK"):
+            mine = states[home.group.coordinator.uid][1] if home else None
+            for wanted in ("PLAYING", "PAUSED_PLAYBACK")[bool(home and resume):]:
+                if mine == wanted:
+                    return home
                 matching = [c for c, state in states.values() if state == wanted]
                 if len(matching) == 1:
                     return matching[0]
                 if matching:
                     break
+            else:
+                if home:  # no music anywhere: theirs is the room to say so of
+                    return home
             raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
         found = match_name(room, self.speakers, lambda s: s.player_name)
         if not found:
@@ -259,12 +292,12 @@ class Sonos:
             # Said as done everywhere, or the model offers to go on to the other rooms.
             return f"OK: done in every room ({'; '.join(d.removeprefix('OK: ') for d in done)})" \
                 if done else "OK: nothing was playing in any room"
-        return await self._control(action, room)
+        return await self._control(action, self._named(room))
 
     async def _control(self, action: str, room: str | None) -> str:
 
         def run() -> str:
-            speaker = self._speaker(room)
+            speaker = self._speaker(room, resume=action == "play")
             if action in MODES and room:
                 speaker = self._not_made_up(speaker)
             coordinator = speaker.group.coordinator
@@ -349,9 +382,10 @@ class Sonos:
     ) -> str:
         if level is None and change is None:
             raise ToolError("Give either level (0-100) or change (e.g. +10 or -10).")
+        everywhere, room = self._everywhere(room), self._named(room)
 
         def run() -> str:
-            if self._everywhere(room):
+            if everywhere:
                 members = self.speakers
             else:
                 speaker = self._speaker(room)
@@ -395,7 +429,7 @@ class Sonos:
                         other.join(speaker)
                 alone = "all rooms"  # the speaker may not report its new rooms yet
             else:
-                speaker = self._speaker(room)
+                speaker = self._speaker(room, start=True)
                 if room and len(_rooms(speaker.group)) > 1 and ALONE.search(utterance.get()):
                     speaker.unjoin()  # "in the bedroom only"
                     alone = speaker.player_name  # the speaker may still report its old rooms
@@ -507,6 +541,15 @@ class Sonos:
         or None.
         """
         kind = {"song": "track"}.get(kind, kind)
+        # What was said decides, whatever kind the model made of it. Its own "genre" only
+        # says where to look once the name is none of the user's: it called "swiss jazz"
+        # one, and the station of that name was passed over.
+        known = _genre(name)
+        genre = known or (name if kind == "genre" else None)
+        if genre:
+            kind = None
+        skip_stations = bool(known and self.spotify
+                             and not SPECIFIC_WORDS.search(utterance.get()))
         if self.spotify and kind in (None, "playlist"):
             found = match_name(name, self.spotify.playlists(), lambda p: p.title)
             if not found and kind == "playlist":  # perhaps created since Hobo started
@@ -533,6 +576,11 @@ class Sonos:
                 return fav
         if not self.spotify or kind == "station":
             return None
+        if genre:
+            found = _pick_playlist(
+                genre, self.spotify.search("playlist", genre, count=GENRE_RESULTS))
+            if found:
+                return found
         # The kind is the LLM's reading of the request and is often a guess, so
         # it only decides where to look first.
         if kind in ("artist", "album", "track") and (results := self.spotify.search(kind, name)):
@@ -545,15 +593,6 @@ class Sonos:
             if other != kind and (results := self.spotify.search(other, name)):
                 return results[0]  # `kind` itself was searched above, and found nothing
         return None
-        # What was said decides, whatever kind the model made of it. Its own "genre" only
-        # says where to look once the name is none of the user's: it called "swiss jazz"
-        # one, and the station of that name was passed over.
-        known = _genre(name)
-        genre = known or (name if kind == "genre" else None)
-        if genre:
-            kind = None
-        skip_stations = bool(known and self.spotify
-                             and not SPECIFIC_WORDS.search(utterance.get()))
 
     def _play_item(self, speaker, item: Item, where: str) -> str:
         """Start a Spotify item at once and fill the rest of the queue afterwards.
@@ -576,11 +615,6 @@ class Sonos:
             for first in ids[:START_ATTEMPTS]:
                 # The track is queued after what is there and jumped to, and the
                 # earlier tracks are removed afterwards. The queue is never cleared
-        if genre:
-            found = _pick_playlist(
-                genre, self.spotify.search("playlist", genre, count=GENRE_RESULTS))
-            if found:
-                return found
                 # first: a speaker whose queue was cleared plays the song it had
                 # before under the new song's name, and then refuses the next one
                 # (measured with test tones and a microphone).
@@ -831,6 +865,8 @@ class Sonos:
                 # 'all' works too but is only named in the "Which room?" error: said
                 # here, the model sent it for a plain "turn it up".
                 "description": "Only if the user named a room. Omit to use whatever is playing."}
+        # Where the user is (`here`) is not said to the model for music: with no room
+        # given, `_speaker` works out which is meant, from that and from where music is.
         return [
             Tool(
                 "sonos_control",

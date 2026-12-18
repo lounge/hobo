@@ -207,7 +207,9 @@ class Bindle:
         while True:
             try:
                 async with connect() as ws:
-                    has = {"sonos": self.cfg.sonos_room} if self.cfg.sonos_room else {}
+                    has: dict = {"room": self.cfg.room} if self.cfg.room else {}
+                    if self.cfg.room and self.cfg.speak_in_room:
+                        has["speak_in_room"] = True
                     if self.camera:
                         has["camera"] = True
                     await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token,

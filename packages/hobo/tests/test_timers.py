@@ -299,6 +299,8 @@ def _doing(reply="Done.", calls=None, error=None):
     asked, announced = [], []
     calls = [NS(name="set_lights", ok=True)] if calls is None else calls
 
+    assistants = []
+
     async def ask(text):
         asked.append((text, asker.get()))
         if error:
@@ -306,13 +308,15 @@ def _doing(reply="Done.", calls=None, error=None):
         return NS(reply=reply, calls=list(calls))
 
     engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: NS(ask=ask), timers=Timers())
+                    new_assistant=lambda: assistants.append(NS(ask=ask, room=""))
+                    or assistants[-1], timers=Timers())
+    engine.assistants = assistants
 
     async def announce(text, wanted):
         announced.append(text)
         return True
 
-    return engine, asked, announced, NS(announce=announce)
+    return engine, asked, announced, NS(announce=announce, room="")
 
 
 async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_bindle():
@@ -322,6 +326,19 @@ async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_b
     assert asked == [("turn off the bedroom lights", "kitchen")]
     engine.sessions["kitchen"] = session
     assert await engine._ring(timer) is True and announced == []
+
+
+async def test_what_a_timer_was_set_to_do_is_done_for_the_room_it_was_said_in():
+    # "Turn off the lights in ten minutes" names no room: it is the bindle's.
+    engine, _, _, session = _doing()
+    session.room = "Kitchen"
+    engine.sessions["kitchen"] = session
+    assert await engine._ring(Timer(0, "kitchen", command="turn off the lights")) is True
+    assert engine.assistants[-1].room == "Kitchen"
+    # A bindle that has gone cannot say where it was.
+    del engine.sessions["kitchen"]
+    assert await engine._ring(Timer(0, "kitchen", command="turn off the lights")) is True
+    assert engine.assistants[-1].room == ""
 
 
 @pytest.mark.parametrize("how", [
