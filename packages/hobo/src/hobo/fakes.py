@@ -78,6 +78,7 @@ class FakeSpeaker:
         self.rejected_uris: set[str] = set()
         self.queue_size, self.play_mode = 3, "NORMAL"  # speakers usually hold an old queue
         self.refuse = 0  # how many coming play_from_queue calls fail to start
+        self.fixed_order = False  # as on radio or TV: no play mode can be set
         self.position = 0  # queue index last played from
         self.is_visible = True
         self.favorites: list = []  # what the Sonos app would list
@@ -94,6 +95,20 @@ class FakeSpeaker:
     def volume(self, v: int) -> None:
         self._volume = v
         self.log.append(("volume", self.player_name, v))
+
+    @property
+    def shuffle(self) -> bool:
+        return self.play_mode.startswith("SHUFFLE")
+
+    @shuffle.setter
+    def shuffle(self, on: bool) -> None:
+        if self.fixed_order:
+            from soco.exceptions import SoCoUPnPException
+
+            raise SoCoUPnPException("UPnP Error 712 received: Play mode not supported",
+                                    "712", "")
+        self.log.append(("shuffle", self.player_name, on))
+        self.play_mode = "SHUFFLE_NOREPEAT" if on else "NORMAL"
 
     def get_current_transport_info(self) -> dict:
         return {"current_transport_state": self.state}

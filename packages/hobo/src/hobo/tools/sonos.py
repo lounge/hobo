@@ -22,7 +22,8 @@ from .spotify import Item, SpotifyLibrary
 
 log = logging.getLogger(__name__)
 
-ACTIONS = ("play", "pause", "next", "previous")
+SHUFFLE = {"shuffle": True, "shuffle_off": False}
+ACTIONS = ("play", "pause", "next", "previous", *SHUFFLE)
 PLAY_CHECK_SECONDS = 3.0  # how long to wait for music to really start
 # "Play music" names nothing in particular, even if a playlist happens to be
 # called "musik". Only these words make it a request for a specific saved item.
@@ -213,8 +214,12 @@ class Sonos:
 
         def run() -> str:
             speaker = self._speaker(room)
+            if action in SHUFFLE and room:
+                speaker = self._not_made_up(speaker)
             coordinator = speaker.group.coordinator
             where = _where(speaker.group)
+            if action in SHUFFLE:  # says nothing about whether music is to play
+                return self._shuffle(coordinator, SHUFFLE[action], where)
             # Music still being loaded there must not start over this command later. It
             # may keep filling the queue: "pause" is not "forget what was put on".
             self._asked[coordinator.uid] = next(self._tickets)
@@ -227,6 +232,36 @@ class Sonos:
             return f"OK: {action} in {where}"
 
         return await self._call(run)
+
+    def _not_made_up(self, speaker):
+        """The speaker to shuffle, given the one in the room the model named.
+
+        Asked to "put the playlist in shuffle" the model names a room, any room,
+        and shuffle is then said to be on where nothing plays. A silent room
+        that was not said gives way to where the music is.
+        """
+        said = re.sub(r"\W", "", utterance.get().lower())
+        if (not said or re.sub(r"\W", "", speaker.player_name.lower()) in said
+                or self._state(speaker) == "PLAYING"):
+            return speaker
+        try:
+            return self._speaker(None)
+        except ToolError:  # no music, or music in several places: go by the room given
+            return speaker
+
+    @staticmethod
+    def _shuffle(coordinator, on: bool, where: str) -> str:
+        """Have the speaker play its queue in random order, or in the queue's own again."""
+        from soco.exceptions import SoCoUPnPException
+
+        try:
+            coordinator.shuffle = on  # leaves repeat as it is
+        except SoCoUPnPException as e:
+            # Radio and TV are not played from the queue, and the speaker says no.
+            raise ToolError(f"Shuffle was NOT turned {'on' if on else 'off'} in {where}: the "
+                            "speaker refuses that for what is on there now, as it does for "
+                            "radio and TV.", final=True) from e
+        return f"OK: shuffle is {'on' if on else 'off'} in {where}"
 
     @staticmethod
     def _pause(coordinator) -> None:
@@ -710,7 +745,8 @@ class Sonos:
         return [
             Tool(
                 "sonos_control",
-                "Resume, pause or skip what is already on. Use play for a bare 'play music', "
+                "Resume, pause or skip what is already on, or turn shuffle on (shuffle) or "
+                "off (shuffle_off). Use play for a bare 'play music', "
                 "'start the music' or 'put the music back on', and pause for 'stop'. If the "
                 "user names what to play, use sonos_play_music instead.",
                 {

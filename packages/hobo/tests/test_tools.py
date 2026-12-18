@@ -204,6 +204,37 @@ async def test_stop_means_pause_so_it_can_resume(sonos):
     assert sonos.log == [("pause", "Kitchen"), ("play", "Kitchen")]
 
 
+async def test_shuffle_is_turned_on_and_off_where_the_music_plays(sonos):
+    assert await sonos.sonos_control("shuffle") == "OK: shuffle is on in Kitchen"
+    assert await sonos.sonos_control("shuffle_off", room="kitchen") == (
+        "OK: shuffle is off in Kitchen")
+    assert sonos.log == [("shuffle", "Kitchen", True), ("shuffle", "Kitchen", False)]
+
+
+async def test_shuffle_goes_where_the_music_is_not_to_a_silent_room_nobody_said(sonos):
+    token = utterance.set("Put the playlist in shuffle.")
+    try:  # the model names a room for this, and the kitchen is what plays
+        assert await sonos.sonos_control("shuffle", room="bedroom") == (
+            "OK: shuffle is on in Kitchen")
+        utterance.set("Put the playlist in the bedroom in shuffle.")
+        assert await sonos.sonos_control("shuffle", room="bedroom") == (
+            "OK: shuffle is on in Bedroom")
+        # A room from earlier in the conversation, where music plays, is kept.
+        utterance.set("Shuffle it.")
+        sonos.speakers[0].state = "PLAYING"
+        assert await sonos.sonos_control("shuffle", room="bedroom") == (
+            "OK: shuffle is on in Bedroom")
+    finally:
+        utterance.reset(token)
+
+
+async def test_shuffle_that_the_speaker_refuses_is_said_not_to_be_on(sonos):
+    sonos.speakers[1].fixed_order = True  # a radio station
+    with pytest.raises(ToolError, match="Shuffle was NOT turned on in Kitchen") as e:
+        await sonos.sonos_control("shuffle")
+    assert e.value.final and sonos.log == []
+
+
 async def test_source_that_cannot_pause_is_stopped(sonos):
     sonos.speakers[1].can_pause = False
     await sonos.sonos_control("pause", room="kitchen")
@@ -598,6 +629,15 @@ async def test_stop_while_a_long_playlist_loads_means_it_does_not_start(quick_lo
     del log[:]
     assert await s.sonos_play_music("big list", room="bedroom") == "OK: playing big list in Bedroom"
     assert log == [("play_from_queue", "Bedroom")]
+
+
+async def test_shuffle_while_a_long_playlist_loads_leaves_it_to_start(quick_loads):
+    # Unlike "pause", it is no word on whether the music should play.
+    s, log, gate = _loading_sonos()
+    await s.sonos_play_music("big list", room="bedroom")
+    await s.sonos_control("shuffle", room="bedroom")
+    gate.set()
+    await _until(log, ("play_from_queue", "Bedroom"))
 
 
 async def test_a_station_asked_for_while_a_playlist_loads_starts_at_once_and_stays(quick_loads):
