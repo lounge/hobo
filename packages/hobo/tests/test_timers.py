@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from hobo.config import Config
+from hobo.fakes import fake_timers
 from hobo.pipeline import Engine
 from hobo.timers import NOTHING_TO_DO, Timer, Timers, clock_time, doing
 from hobo.tools.base import ToolError, asker, utterance
@@ -98,6 +99,18 @@ async def test_a_timer_is_set_listed_and_cancelled():
     assert await timers.list_timers() == "No timers are set."
     with pytest.raises(ToolError, match="No timers"):
         await timers.cancel_timer("pasta")
+
+
+async def test_the_pretend_home_notes_a_timer_set_and_not_one_refused():
+    # `hobo-eval` counts what is noted as done: a refusal noted was a timer set.
+    log: list = []
+    _, tools = fake_timers(log)
+    set_timer = next(t for t in tools if t.name == "set_timer").handler
+    with pytest.raises(ToolError):
+        await set_timer(minutes=10, at="19:00")  # both: refused
+    assert log == []
+    await set_timer(minutes=10)
+    assert log == [("info", "set_timer", {"minutes": 10})]
 
 
 async def test_all_timers_are_cancelled_at_once():

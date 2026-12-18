@@ -360,12 +360,14 @@ async def fake_fetch(url: str, params: dict | None = None) -> bytes:
 
 
 def _recorded(tool, log: list):
-    """The tool, with each call of it noted in `log`."""
+    """The tool, with each call of it that it carried out noted in `log`. Not one that it
+    refused: noted before it ran, a timer refused was counted by `hobo-eval` as set."""
     from dataclasses import replace
 
     async def handler(**arguments) -> str:
+        result = await tool.handler(**arguments)
         log.append(("info", tool.name, arguments))
-        return await tool.handler(**arguments)
+        return result
 
     return replace(tool, handler=handler)
 
