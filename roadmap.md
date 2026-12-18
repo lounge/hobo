@@ -71,6 +71,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The dashboard shows how full each bindle's conversation is: the tokens the last turn took of the model's context, with a mark at the part past which the oldest half is dropped (by messages where the context is not known), and whether rude mode is on
 - [x] The dashboard shows the home room by room: each light on or off with its brightness, and what the room's speaker plays, how loud and with which other rooms. The speakers are asked in the background every five seconds while a page is open; the lights cost nothing. Seen with the pretend home only so far, whose lights are always on at 60
 - [x] The dashboard's log can be narrowed to warnings or errors and to the lines that hold every word typed in its box. In the page alone: Hobo still sends its last 200 lines
+- [x] The dashboard's last turns outlive a restart: each is added to `config/turns.jsonl`, which is written anew with the last 50 when it holds a hundred. Not for a pretend home, and not without a dashboard. The list of turns is kept to a screen's height, so the log below it stays within reach
 
 ## Talking
 

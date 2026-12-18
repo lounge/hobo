@@ -9,7 +9,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from protocol import MIC_RATE, Msg, encode
@@ -19,6 +19,7 @@ from .llm import ASKS, Assistant
 from .timers import doing
 from .tools.base import asker
 from .tts import Sentences, chime
+from .turns import KEPT_TURNS
 from .vad import Endpointer
 from .vision import LookError
 
@@ -44,7 +45,6 @@ HELD_END_SILENCE_MS = 800
 # that its `wake` for that is here first and the listening is not spoken into.
 SPEAKER_SPARE_SECONDS = 1.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
-KEPT_TURNS = 50  # the last commands answered, which the dashboard shows
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
 KEPT_RESULT = 2000
@@ -220,15 +220,16 @@ class Engine:
     voice: SonosVoice | None = None  # the Sonos rooms a bindle can have its replies in
     timers: Timers | None = None
     vision: Vision | None = None
+    # What was last heard and answered, by any bindle, with how long each step took:
+    # for the dashboard. In memory, unless given as `KeptTurns`, which also keeps
+    # them in a file.
+    turns: deque[dict] = field(default_factory=lambda: deque(maxlen=KEPT_TURNS))
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
-        # What was last heard and answered, by any bindle, with how long each step took:
-        # for the dashboard. Only in memory, and gone when Hobo stops.
-        self.turns: deque[dict] = deque(maxlen=KEPT_TURNS)
         if self.timers:
             self.timers.ring = self._ring
         if self.vision:

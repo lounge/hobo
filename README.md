@@ -222,6 +222,9 @@ home and the log.
   otherwise.
 - The log can be narrowed to warnings or errors, and to the lines with the words
   typed in its box ("kitchen stt").
+- The last 50 turns are kept in `config/turns.jsonl`, so they are there again
+  after a restart. They are what was said in the home: delete the file to forget
+  them. Nothing is kept with `--dry-run` or without a dashboard.
 - It only shows: nothing can be said or changed through it.
 - It is served to Hobo's own machine and no other.
 - `dashboard_port` under `[server]` moves it, and `0` switches it off.
@@ -317,6 +320,7 @@ Hobo prints one timing line per command.
 | `config/plejd_site.json` | The Plejd lights and their key, from `hobo-plejd-setup` | No |
 | `config/memory.json` | What you asked it to remember | No |
 | `config/timers.json` | Timers | No |
+| `config/turns.jsonl` | The last turns the dashboard shows | No |
 | `models/` | The voice model | No |
 
 `HOBO_CONFIG_DIR` moves the config folder and `HOBO_MODELS_DIR` the voice

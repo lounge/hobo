@@ -111,6 +111,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     from .stt import WhisperSTT
     from .timers import TIMERS_FILE, Timers
     from .tts import KokoroTTS
+    from .turns import TURNS_FILE, KeptTurns
     from .vad import silero_endpointer
     from .vision import Vision
 
@@ -155,6 +156,11 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         timers=timers,
         vision=vision,
     )
+    # What the dashboard shows of the last turns outlives a restart. Not a pretend
+    # home's, which would be mixed in with the real one's, and not without a
+    # dashboard: nothing else reads them, and they are what was said in the home.
+    if cfg.server.dashboard_port and not dry_run:
+        engine.turns = KeptTurns(config_dir() / TURNS_FILE)
     return engine, home
 
 
