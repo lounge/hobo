@@ -60,8 +60,15 @@ The speech models download themselves on the first run.
 | "Hey hobo, ..." over a reply | It drops the reply and takes the new command. |
 | "Set a timer for ten minutes" | A timer. Name it if you like: "a pasta timer". |
 | "Remind me at seven to call mom" | A reminder. |
-| "Wake me at 6:30 tomorrow" | An alarm. |
+| "Wake me at 6:30 tomorrow" | An alarm. It rings until you say "stop". |
+| "Wake me at 6:30 every weekday" | An alarm that comes back. "Every day", "on weekends", "every Monday and Thursday" too. |
+| "Make it recurring" | The alarm just set comes back every day. |
+| "Set a recurring alarm", then "7 pm every day" when it asks what time | The same in two steps. |
+| "Remind me on Saturday at 10 to call mom" | A reminder on that day, within the week ahead. |
+| "Remind me every Sunday at 8 to take out the trash" | A reminder that comes back; so can "turn on the lights every day at 7". |
+| "Set an alarm for 7 every day and call it wake up" | An alarm named "wake up", shown by that name on the dashboard. "…, turn on the bedroom lights and call it wake up" also turns the lights on as it rings. |
 | "How long is left?", "cancel the pasta timer" | Asks about a timer, or ends it. |
+| "Cancel wake up", "cancel the 8 o'clock alarm", "cancel the weekday alarm", "cancel all alarms" | Ends one alarm by its time, its days or its name, or all of them. With two that fit, Hobo asks which. |
 | "Turn off the bedroom lights in ten minutes" | Done then, without a word. |
 | "What do you see?", "what am I holding?" | Answered from a picture taken at that moment. |
 | "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat. "Normal mode", "stop being rude" or "turn off rude mode" ends it, however the last is heard. |
@@ -111,8 +118,8 @@ it again.
 - `echo_cancel`: takes Hobo's own voice out of what the microphone hears.
   With `false`, only the wake word interrupts a reply.
 - `interrupt`: `false` switches interrupting off.
-- `chime`: the sound as the bindle starts listening, the same two notes a timer
-  rings with. `false` for none, or the path of your own 16-bit WAV file.
+- `chime`: the sound as the bindle starts listening, the same two notes as
+  before a reminder. `false` for none, or the path of your own 16-bit WAV file.
 - `wake_threshold`: lower misses fewer calls, higher gives fewer false ones.
 - `wake_word`: the path of another openWakeWord `.onnx` model, or
   `"hey_hobo.tflite"` for the same phrase as a microWakeWord model (below).
@@ -146,11 +153,24 @@ it again.
 
 ### Timers
 
-- A timer rings on the bindle it was set from: a chime, then the words. It
-  waits for the reply under way to end.
-- It is said once. Nothing rings until stopped.
-- "Stop" or the wake word silences it. After the wake word it is said once
-  more after your command.
+- A timer rings on the bindle it was set from: two beeps, ten times over,
+  then the words. An alarm rings the same until "stop", for at most
+  `alarm_minutes`. A reminder has a chime before its words. Each waits for
+  the reply under way to end.
+- Anything set for a time of day can come back: "every day", "on weekdays",
+  "on weekends" or named days. Hobo keeps it only if you said so ("every",
+  "daily", "recurring", "on Mondays"); something set by how long ("every ten
+  minutes") cannot. There can be several alarms; one set for the same time on
+  the same bindle replaces the one there, if that rang once or on any of the
+  same days, which is how "make it recurring" and "make it weekdays only"
+  work. 7 on Mondays and 7 on Thursdays are two alarms. Cancelling one cancels
+  all the days. An alarm that comes back is in the morning unless you say
+  "pm".
+- A timer or a reminder is said once. One that comes back and was missed by
+  more than an hour, as Hobo was not running, waits for its next day; one
+  that rings once is said late.
+- "Stop" or "hey hobo, stop" silences it. After the wake word and another
+  command it is said once more, with the chime and not the ring.
 - "At seven" is the next seven o'clock, morning or evening, unless you say
   which: "7 pm", "seven in the morning", "at 7 tonight". "Tomorrow" counts
   when it is said of the time ("tomorrow at 7", not "to plan tomorrow's
@@ -163,8 +183,12 @@ it again.
   bindle connects.
 - "In two hours" is two hours, also on the night the clocks change. A timer
   that ran out while the machine slept rings within a second of its waking.
-- `chime` under `[timers]`: `false` for no chime, or the path of your own
-  16-bit WAV file (at most five seconds are played).
+- `ring` under `[timers]`: `false` for the chime in place of the ring, or the
+  path of your own 16-bit WAV file for one ring (at most five seconds of it).
+  `ring_times` is how many times a timer rings, `alarm_minutes` how long an
+  alarm at most rings.
+- `chime` under `[timers]`, before a reminder: `false` for no chime, or the
+  path of your own 16-bit WAV file (at most five seconds are played).
 
 ### Camera
 
@@ -249,6 +273,10 @@ home and the log, each as it changes.
   volume. The lights follow at once; the speakers are asked every five seconds
   while the page is open.
 - The tools the model is given are listed by name.
+- Each timer, alarm and reminder shows by its icon what it is: one set by how
+  long counts down, one set for a time of day shows that time and the days it
+  comes back on, or the one day it rings. The pointer on one shows what it does
+  then: the command it runs, or that it runs none and the words it says.
 - Each turn has what was heard, the reply, its time to the first word, and a bar
   of where the time went, in the chart's colours: hearing it, from there to the
   first word, and the rest of the reply. A slow turn has a long bar.

@@ -89,8 +89,16 @@ class VisionConfig:
 
 @dataclass
 class TimersConfig:
-    # The sound before a timer is said to have run out: true for the two notes that come
-    # with Hobo, false for none, or the path of a WAV file (16-bit) to play instead.
+    # The sound a timer or an alarm rings with before it is said to have run out: true for
+    # two beeps, false for the chime in its place, or the path of a WAV file (16-bit) for
+    # one ring of that.
+    ring: bool | str = True
+    ring_times: int = 10  # how many times a timer rings
+    # An alarm rings until it is stopped, for at most this long, and then is said.
+    alarm_minutes: float = 5.0
+    # The sound before a reminder is said, and anything else Hobo says unasked: true for
+    # the two notes a bindle plays as it listens, false for none, or the path of a WAV
+    # file (16-bit) to play instead.
     chime: bool | str = True
 
 

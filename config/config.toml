@@ -74,8 +74,8 @@ interrupt = true        # "stop" cuts a reply off; so does the wake word, for a 
 echo_cancel = true      # take the speaker's sound out of the microphone's, so that a
                         # "stop" is heard over a reply; without it only the wake word is
 chime = true            # the sound as it starts listening, after the wake word or a question:
-                        # the two notes a timer rings with. false: none; or the path of a WAV
-                        # file (16-bit) to play in its place
+                        # two soft notes, as before a reminder. false: none; or the path of a
+                        # WAV file (16-bit) to play in its place
 room = "Bedroom"        # the room this bindle is in, as the lights or the Sonos speaker
                         # there are named: "turn on the lights" and "play some jazz" are
                         # then for this room, unless another is named
@@ -97,8 +97,13 @@ model = "qwen/qwen3.5-9b"   # the model that looks at the picture, on the same s
                             # takes seconds each time
 
 [timers]
-chime = true            # the sound before a timer is said to have run out. false: just the
-                        # words; or the path of a WAV file (16-bit) to play in its place
+ring = true             # the sound a timer or an alarm rings with before it is said: two
+                        # beeps. false: the chime in its place; or the path of a WAV file
+                        # (16-bit) for one ring of your own
+ring_times = 10         # how many times a timer rings; "stop" or "hey hobo, stop" ends it
+alarm_minutes = 5       # an alarm rings until it is stopped, for at most this long
+chime = true            # the sound before a reminder is said: two soft notes. false: just
+                        # the words; or the path of a WAV file (16-bit) to play in its place
 
 [weather]
 # Where home is, for the forecast. Either here or, to keep it out of git, under

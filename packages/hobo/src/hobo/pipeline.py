@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from protocol import MIC_RATE, Msg, encode
-from protocol.sounds import chime
+from protocol.sounds import chime, ring
 
 from .config import Config
 from .llm import ASKS, Assistant
@@ -45,6 +45,9 @@ HELD_END_SILENCE_MS = 800
 # Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
 # that its `wake` for that is here first and the listening is not spoken into.
 SPEAKER_SPARE_SECONDS = 1.0
+# What is said unasked is sent at most this far ahead of the bindle's speaker. An alarm
+# rings for minutes, which sent at once is megabytes for the bindle to hold.
+AHEAD_SECONDS = 3.0
 # A bindle sends audio for as long as it holds a reply. One that has sent none for this
 # long holds nothing: the `pause` reached it after it had played the reply out, and it
 # let it pass. Without this, nothing would be said unasked until its next wake word.
@@ -265,7 +268,7 @@ class Engine:
         """Say that a timer has run out: on the bindle it was set from, or if that one
         is away on another, rather than not at all. False if none is connected."""
         session = self.sessions.get(timer.bindle) or next(iter(self.sessions.values()), None)
-        if timer.command:
+        if timer.kind == "command":
             # Done whether a bindle is there or not, and without a word: the lights
             # going out says it. Only what could not be done is said.
             if (failed := await self._do(timer)) and session:
@@ -273,9 +276,14 @@ class Engine:
             return True
         if session is None:
             return False
+        # An alarm with something to do ("and turn on the bedroom lights") does it as it
+        # rings, and says after its words what could not be done. Not before a bindle is
+        # there to ring on: it is rung again then, and would do it twice.
+        failed = await self._do(timer) if timer.command else ""
         timers = self.timers
-        return await session.announce(timer.announcement(),
-                                      lambda: timers is not None and timers.has(timer))
+        return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
+                                      lambda: timers is not None and timers.has(timer),
+                                      sound=timer.sound)
 
     async def _do(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, as if it were said now. Returns
@@ -344,6 +352,7 @@ class Session:
         self._free = asyncio.Event()  # set when a command or its answer is over
         self._unasked = asyncio.Lock()  # one thing at a time
         self._stopped: asyncio.Task | None = None  # the turn a "stop" last cut off
+        self._woke_over: asyncio.Task | None = None  # the turn the last wake word cut off
         # With `pause_on_speech`: the bindle has been told to hold the reply, because
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
@@ -398,11 +407,13 @@ class Session:
         # more "stop"s, or a command after them.
         self._interrupting = interrupted or (follow_up and self._after_stop)
         self._after_stop = False
+        self._woke_over = None
         if self._turn and not self._turn.done():
             # The wake word was said over the previous command, or the bindle has
             # given up on it. Stop answering that one. No `idle` is sent for it: the
             # bindle is already listening to the new command.
             self._interrupting = True
+            self._woke_over = self._turn
             self._turn.cancel()
         if follow_up and carry:
             # Said over the reply, which was held for it, so all of it was heard then.
@@ -643,23 +654,33 @@ class Session:
             if task and not task.done():
                 task.cancel()
 
-    async def announce(self, text: str, wanted: Callable[[], bool] = lambda: True) -> bool:
-        """Say something nobody asked for, such as that a timer has run out.
+    async def announce(self, text: str, wanted: Callable[[], bool] = lambda: True,
+                       sound: str = "chime") -> bool:
+        """Say something nobody asked for, such as that a timer has run out: after the
+        `sound`, which is "chime", "ring" (a timer's, a number of times) or "alarm" (the
+        ring, until it is stopped).
 
         It waits until no command is being heard or answered and the bindle's speaker is
         quiet, so it can take a while; `wanted` is asked then whether it still is to be
-        said. It can be cut off as a reply can. After "stop" it has been heard. After
-        the wake word it may not have been, when that was said as it began, so it is
-        said again once the command that followed is over: better twice than a timer
-        that nobody heard. False if the bindle goes away before it has been said."""
+        said. It can be cut off as a reply can. After "stop" it has been heard, and
+        after the wake word and "stop" too. After the wake word and a command it may not
+        have been, when that was said as it began, so it is said again once the command
+        is over: better twice than a timer that nobody heard. Then after the chime: the
+        ring was heard, or the wake word would not have been said over it, and ringing
+        all over again for a command is too much. False if the bindle goes away before
+        it has been said."""
+        cut: asyncio.Task | None = None  # what the wake word cut off
         async with self._unasked:
             while True:
                 await self._until_free()
                 if self._closed:
                     return False
+                if cut is not None and self._stopped is cut:
+                    return True  # "hey hobo, stop"
                 if not wanted():
                     return True
-                self._turn = saying = asyncio.create_task(self._say_unasked(text))
+                before = sound if cut is None else "chime"
+                self._turn = saying = asyncio.create_task(self._say_unasked(text, before))
                 saying.add_done_callback(lambda _: self._free.set())
                 try:
                     await asyncio.wait([saying])
@@ -675,6 +696,7 @@ class Session:
                     return True
                 if self._stopped is saying:
                     return True
+                cut = saying
 
     async def _until_free(self) -> None:
         while not self._closed:
@@ -696,7 +718,7 @@ class Session:
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._free.wait(), wait)
 
-    async def _say_unasked(self, text: str) -> None:
+    async def _say_unasked(self, text: str, sound: str = "chime") -> None:
         """Speak `text` as a reply is spoken, but with no `turn` on the messages: it
         answers no command. Runs as the turn, so that the wake word and "stop" cut it
         off as they do a reply, until the bindle has played all of it."""
@@ -704,7 +726,7 @@ class Session:
         self._saying = text
         pcm = await exclusive(e.tts_lock, e.tts.synthesize, text)
         rate = e.tts.sample_rate
-        pcm = chime(rate, e.cfg.timers.chime) + pcm
+        pcm = self._sound(sound, rate) + pcm
         saying = await self._say_on_sonos(rate)
         self._answering_now, self._overhear = True, None  # listen for "stop" over it
         log.info("[%s] unasked: %r", self.name, text)
@@ -718,6 +740,7 @@ class Session:
             else:
                 step = rate * 2 * SPEAK_CHUNK_MS // 1000
                 for i in range(0, len(pcm), step):
+                    await self._keep_ahead()
                     await self._play(pcm[i:i + step], rate)
             self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, None, listen=False)
@@ -729,6 +752,24 @@ class Session:
         finally:
             if saying and not heard_out:
                 saying.cut()
+
+    def _sound(self, sound: str, rate: int) -> bytes:
+        """What goes before what is said unasked (see `announce`)."""
+        t = self.engine.cfg.timers
+        if sound not in ("ring", "alarm") or t.ring is False:
+            return chime(rate, t.chime)
+        if sound == "ring":
+            return ring(rate, t.ring, t.ring_times)
+        # An alarm rings until it is stopped, but not for ever: nobody may be there.
+        once = ring(rate, t.ring, 1)
+        return once * max(1, math.ceil(t.alarm_minutes * 60 * rate * 2 / max(1, len(once))))
+
+    async def _keep_ahead(self) -> None:
+        """Wait while the bindle has more than `AHEAD_SECONDS` of it still to play. While
+        it holds what it has, that is what it held, which nothing plays until it lets go."""
+        while (ahead := self._left if self._held else
+               self._quiet_at - time.monotonic()) > AHEAD_SECONDS:
+            await asyncio.sleep(min(ahead - AHEAD_SECONDS, 0.5))
 
     async def _respond(self, no: int | None = None, audio: bytes = b"",
                        text: str | None = None) -> None:
@@ -775,6 +816,9 @@ class Session:
             # Being quiet is the whole answer. The model is not asked: it would pause
             # the music, or say "okay".
             log.info("[%s] %r -> quiet", self.name, text)
+            if self._woke_over:
+                # "Hey hobo, stop" over a timer that rang: heard, and not to be said again.
+                self._stopped = self._woke_over
             # It ends the listening too, as a "stop" over the reply does: see there.
             await self._idle(no)
             return

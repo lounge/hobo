@@ -10,7 +10,19 @@ import pytest
 from hobo.config import Config
 from hobo.fakes import fake_timers
 from hobo.pipeline import Engine
-from hobo.timers import NOTHING_TO_DO, Timer, Timers, clock_time, doing
+from hobo.timers import (
+    EVERY_DAY,
+    NOT_AGAIN,
+    NOTHING_TO_DO,
+    WEEKDAYS,
+    WEEKENDS,
+    Timer,
+    Timers,
+    _days,
+    _days_said,
+    clock_time,
+    doing,
+)
 from hobo.tools.base import ToolError, asker, utterance
 
 NOON = datetime(2026, 12, 17, 12, 0)
@@ -73,6 +85,7 @@ def test_what_is_said_when_each_kind_runs_out():
     assert Timer(0, name="pasta", length=480).announcement() == "Your pasta timer is done."
     assert Timer(0, reminder="call mom", length=60).announcement() == "Reminder: call mom."
     assert Timer(0).announcement() == "This is your alarm."
+    assert Timer(0, name="wake up", kind="alarm").announcement() == "This is your wake up alarm."
 
 
 def _timers(now=NOON, path=None):
@@ -110,7 +123,9 @@ async def test_the_pretend_home_notes_a_timer_set_and_not_one_refused():
         await set_timer(minutes=10, at="19:00")  # both: refused
     assert log == []
     await set_timer(minutes=10)
-    assert log == [("info", "set_timer", {"minutes": 10})]
+    # With what was set: "weekdays" is also "monday, tuesday, ...".
+    assert log == [("info", "set_timer", {"minutes": 10, "kind": "timer", "days": [],
+                                          "name": "", "command": ""})]
 
 
 async def test_all_timers_are_cancelled_at_once():
@@ -311,10 +326,11 @@ class Bindle:
     """Stands in for a bindle's session: notes what it is asked to say."""
 
     def __init__(self):
-        self.said = []
+        self.said, self.sounds = [], []
 
-    async def announce(self, text, wanted):
+    async def announce(self, text, wanted, sound="chime"):
         self.said.append((text, wanted()))
+        self.sounds.append(sound)
         return True
 
 
@@ -340,6 +356,15 @@ async def test_a_timer_is_said_on_the_bindle_it_was_set_from():
 
     engine.sessions.clear()
     assert not await timers.ring(timer)  # nobody to say it: kept for later
+
+
+async def test_a_timer_rings_an_alarm_rings_until_stopped_and_a_reminder_chimes():
+    engine = _engine(Timers())
+    kitchen = engine.sessions["kitchen"] = Bindle()
+    for timer in (Timer(0, "kitchen", name="tea", length=300), Timer(0, "kitchen"),
+                  Timer(0, "kitchen", reminder="call mom")):
+        assert await engine._ring(timer)
+    assert kitchen.sounds == ["ring", "alarm", "chime"]
 
 
 async def test_a_timer_can_be_set_with_something_to_do_when_it_runs_out(tmp_path):
@@ -377,7 +402,7 @@ def _doing(reply="Done.", calls=None, error=None):
                     or assistants[-1], timers=Timers())
     engine.assistants = assistants
 
-    async def announce(text, wanted):
+    async def announce(text, wanted, sound="chime"):
         announced.append(text)
         return True
 
@@ -481,4 +506,518 @@ async def test_a_time_of_day_the_model_passed_as_a_length_is_still_a_time_of_day
     assert said == "OK: will turn off the bedroom lights at 21:10 today"
     utterance.set("at 9 set a timer for 2 hours")  # a length that is one: not that time
     assert await timers.set_timer(hours=2) == "OK: 2 hour timer set"
+    utterance.set("set a timer for 7 hours every day")  # nor one a repeat makes no sense of
+    with pytest.raises(ToolError, match="time of day"):
+        await timers.set_timer(hours=7, repeat="daily")
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, hours, due", [
+    # As it came, refused: the hour in words, and the model's guess at which seven.
+    ("Set an alarm at seven every day.", 19, (18, 7)),
+    ("Set an alarm at 7 every day.", 19, (18, 7)),
+    ("Set an alarm at seven in the evening every day.", 19, (17, 19)),
+])
+async def test_an_hour_in_words_passed_as_a_length_is_the_time(heard, hours, due):
+    timers, _ = _timers()  # at noon
+    utterance.set(heard)
+    await timers.set_timer(hours=hours, minutes=0, command="turn on the bedroom lights",
+                           repeat="daily")
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.days, alarm.length, alarm.due) == (
+        "alarm", EVERY_DAY, 0, _at(*due).timestamp())
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, call, due, days", [
+    # As it came: the answer to "what time?", with no `at` and no `repeat`; set as an
+    # alarm in 19 hours, which the model said was at 7 every day.
+    ("Yes, set a recurring alarm for... E.T.M. 7 p.m. every day.", {"hours": 19}, (17, 19),
+     EVERY_DAY),
+    # The model's 20 is a guess: an alarm that comes back is in the morning, unless "pm".
+    ("Hey, Hobo set an alarm for 8 o'clock every day recurring.", {"hours": 20}, (18, 8),
+     EVERY_DAY),
+    ("set an alarm for 6:45 every weekday", {"hours": 6, "minutes": 45}, (18, 6, 45),
+     WEEKDAYS),
+    ("wake me at 7 on Mondays and Thursdays", {"at": "7"}, (21, 7), [0, 3]),
+    ("make it recurring", {"at": "8 a.m."}, (18, 8), EVERY_DAY),
+    ("set an alarm for 7 p.m.", {"hours": 19}, (17, 19), []),
+])
+async def test_what_comes_back_and_when_is_what_the_user_said(heard, call, due, days):
+    timers, _ = _timers()  # Thursday, at noon
+    utterance.set(heard)
+    await timers.set_timer(**call, command="turn on the bedroom lights and play music")
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.command, alarm.length, alarm.days, alarm.due) == (
+        "alarm", "", 0, days, _at(*due).timestamp())
+    utterance.set("")
+
+
+async def test_an_alarm_set_by_how_long_says_when_it_rings():
+    timers, _ = _timers()
+    utterance.set("set two timers for 2 hours")  # not two o'clock
+    assert await timers.set_timer(hours=2) == "OK: 2 hour timer set"
+    utterance.set("wake me up in 20 minutes")
+    assert await timers.set_timer(minutes=20) == "OK: alarm set, rings in 20 minutes"
+    utterance.set("")
+
+
+async def test_several_alarms_and_at_one_time_on_other_days():
+    timers, _ = _timers()  # Thursday
+    for heard, at, repeat in [("wake me at 6 tomorrow", "6 a.m.", ""),
+                              ("set an alarm at 7 every Monday", "7 a.m.", "monday"),
+                              ("and at 7 every Thursday", "7 a.m.", "thursday"),
+                              ("an alarm at 9 on weekends", "9 a.m.", "weekends")]:
+        utterance.set(heard)
+        await timers.set_timer(at=at, repeat=repeat)
+    assert [t.label() for t in timers.timers] == [
+        "alarm", "alarm on Mondays", "alarm on Thursdays", "alarm on weekends"]
+    # The same days again is that one, changed: every day takes Monday's and Thursday's.
+    utterance.set("make the 7 o'clock alarm every day")
+    said = await timers.set_timer(at="7 a.m.", repeat="daily")
+    assert said.startswith("OK: alarm set for 07:00 every day, first tomorrow, in place of")
+    assert [t.label() for t in timers.timers] == [
+        "alarm", "alarm on weekends", "alarm every day"]
+    utterance.set("")
+
+
+@pytest.mark.parametrize("repeat, days, said", [
+    ("daily", EVERY_DAY, "every day"),
+    ("every day", EVERY_DAY, "every day"),
+    ("true", EVERY_DAY, "every day"),  # a model's way of saying it comes back
+    ("weekdays", WEEKDAYS, "on weekdays"),
+    ("Monday to Friday", WEEKDAYS, "on weekdays"),
+    ("weekends", WEEKENDS, "on weekends"),
+    ("monday, thursday", [0, 3], "on Mondays and Thursdays"),
+    ("tues, wed and sat", [1, 2, 5], "on Tuesdays, Wednesdays and Saturdays"),
+    ("Sundays", [6], "on Sundays"),
+    ("", [], ""),
+    (None, [], ""),
+])
+def test_the_days_it_comes_back_on(repeat, days, said):
+    assert _days(repeat) == days and _days_said(days) == said
+
+
+@pytest.mark.parametrize("repeat", ["monthly", "every 2 hours", "hourly"])
+def test_what_is_no_days_of_the_week_is_refused(repeat):
+    with pytest.raises(ToolError, match="days of the week"):
+        _days(repeat)
+
+
+async def test_one_that_comes_back_is_set_for_its_first_day():
+    timers, _ = _timers()  # a Thursday, at noon
+    asker.set("kitchen")
+    # Seven is whichever seven comes first, which for an alarm that comes back says
+    # nothing of the days after: the morning, then.
+    utterance.set("wake me up at 7 every weekday")
+    assert await timers.set_timer(at="7", repeat="weekdays") == (
+        "OK: alarm set for 07:00 on weekdays, first tomorrow")
+    utterance.set("every Monday at 7 remind me to water the plants")
+    assert await timers.set_timer(at="7", reminder="water the plants", repeat="monday") == (
+        "OK: reminder: water the plants set for 07:00 on Mondays, first on Monday")
+    utterance.set("turn on the kitchen lights every day at 6 pm")
+    assert await timers.set_timer(at="18:00", command="turn on the kitchen lights",
+                                  repeat="daily") == (
+        "OK: will turn on the kitchen lights at 18:00 every day, first today")
+    assert await timers.list_timers() == (
+        "'turn on the kitchen lights', at 18:00 every day; alarm, at 07:00 on weekdays; "
+        "reminder: water the plants, at 07:00 on Mondays")
+    assert [t.due for t in timers.timers] == [
+        _at(18, 7).timestamp(), _at(21, 7).timestamp(), _at(17, 18).timestamp()]
+    assert await timers.cancel_timer("alarm on weekdays") == "OK: cancelled alarm on weekdays"
+    utterance.set("")
+
+
+async def test_only_what_the_user_asked_to_come_back_does():
+    timers, _ = _timers()
+    utterance.set("Set an alarm for 8.")
+    said = await timers.set_timer(at="8", repeat="daily")
+    assert said == "OK: alarm set for 20:00 today" + NOT_AGAIN and timers.timers[0].days == []
+    # Nor what is set by how long: "every ten minutes" is no day of the week.
+    utterance.set("Every ten minutes, remind me to stretch.")
+    with pytest.raises(ToolError, match="time of day"):
+        await timers.set_timer(minutes=10, reminder="stretch", repeat="daily")
+    utterance.set("")
+
+
+async def test_an_alarm_is_an_alarm_however_the_model_passes_it_on():
+    # As it came: named "alarm", and with "turn on the alarm" to do at eight, which made
+    # it a command for the model then, and no alarm at all.
+    timers, _ = _timers()
+    asker.set("bedroom")
+    utterance.set("Set an alarm for tomorrow at 8 a.m.")
+    said = await timers.set_timer(at="8 a.m.", name="alarm", command="turn on the alarm")
+    assert said == "OK: alarm set for 08:00 tomorrow" + NOTHING_TO_DO
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.name, alarm.command, alarm.sound) == ("alarm", "", "", "alarm")
+    # "Make it recurring" is that alarm, to come back: not a second one at eight.
+    utterance.set("Make the alarm recurring.")
+    said = await timers.set_timer(at="8 a.m.", name="daily alarm", repeat="daily")
+    assert said == ("OK: alarm set for 08:00 every day, first tomorrow, in place of the "
+                    "alarm set for that time")
+    [alarm] = timers.timers
+    assert alarm.days == EVERY_DAY and alarm.label() == "alarm every day"
+    # Waking someone is an alarm too, by how long as well; and a name is kept.
+    utterance.set("wake me up in 20 minutes")
+    await timers.set_timer(minutes=20)
+    utterance.set("set the wake-up alarm for 6:30")
+    await timers.set_timer(at="6:30", name="wake-up alarm")
+    assert [t.label() for t in timers.timers[1:]] == ["alarm", "wake-up alarm"]
+    # A timer is still a timer, whatever else was said in the same breath.
+    utterance.set("set a pasta timer for 7 pm and an alarm for 8")
+    await timers.set_timer(at="19:00", name="pasta")
+    assert timers.timers[-1].kind == "timer"
+    utterance.set("")
+
+
+async def test_one_that_comes_back_is_set_for_its_next_day_once_it_has_rung():
+    timers, clock = _timers()  # Thursday
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    [alarm] = timers.timers
+    clock.now = _at(18, 7)  # Friday at seven
+    await timers._ring(alarm)
+    # Kept, and not for the weekend: for Monday.
+    assert rang == ["alarm on weekdays"] and timers.timers == [alarm]
+    assert alarm.due == _at(21, 7).timestamp()
+    utterance.set("")
+
+
+async def test_one_that_comes_back_keeps_its_time_by_the_clock_when_the_clocks_go_back(
+        stockholm):
+    timers, clock = _timers(now=datetime(2026, 10, 23, 12))
+    timers.ring = lambda timer: asyncio.sleep(0, True)
+    utterance.set("wake me at 7 every day")
+    await timers.set_timer(at="7", repeat="daily")
+    [alarm] = timers.timers
+    clock.now = datetime(2026, 10, 24, 7)
+    await timers._ring(alarm)
+    # Seven on the morning after the clocks went back at three: 25 hours on.
+    assert datetime.fromtimestamp(alarm.due) == datetime(2026, 10, 25, 7)
+    assert alarm.due - datetime(2026, 10, 24, 7).timestamp() == 25 * 3600
+    utterance.set("")
+
+
+async def test_one_that_comes_back_and_was_missed_is_not_rung_late():
+    timers, clock = _timers()
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return True
+
+    timers.ring = ring
+    utterance.set("wake me at 7 every day")
+    await timers.set_timer(at="7", repeat="daily")  # first on Friday at seven
+    utterance.set("remind me tomorrow at 8 am to call mom")
+    await timers.set_timer(at="8", reminder="call mom")
+    alarm = timers.timers[0]
+    clock.now = _at(18, 10)  # Hobo was not running until ten on Friday
+    running = asyncio.create_task(timers.run())
+    await _until(lambda: rang)
+    await asyncio.sleep(0.02)
+    # One that rings once is said late, as it will not come again; one that comes back
+    # waits for its next day.
+    assert rang == ["reminder: call mom"] and timers.timers == [alarm]
+    assert alarm.due == _at(19, 7).timestamp()
+    running.cancel()
+    utterance.set("")
+
+
+async def test_timers_kept_before_there_were_kinds_or_days_are_read(tmp_path):
+    path = tmp_path / "timers.json"
+    old = {"due": 1000.0, "bindle": "hall", "name": "", "reminder": "", "length": 0,
+           "command": ""}
+    path.write_text(json.dumps([old, {**old, "name": "tea", "length": 300}]))
+    timers, _ = _timers(path=path)
+    assert [(t.kind, t.days) for t in timers.timers] == [("alarm", []), ("timer", [])]
+    # And what comes back is kept as such.
+    utterance.set("wake me at 7 every weekday")
+    await timers.set_timer(at="7", repeat="weekdays")
+    again, _ = _timers(path=path)
+    assert [(t.kind, t.days) for t in again.timers][-1] == ("alarm", WEEKDAYS)
+    utterance.set("")
+
+
+async def test_a_day_put_where_the_time_goes_is_the_day():
+    timers, _ = _timers()  # a Thursday, at noon
+    # As it came, every time: the day as the time, the hour as how long, "weekly", and
+    # what to be reminded of as something to do.
+    utterance.set("remind me every Sunday at 8 to take out the trash")
+    said = await timers.set_timer(hours=8, at="Sunday", command="take out the trash",
+                                  repeat="weekly")
+    assert said == "OK: reminder: take out the trash set for 08:00 on Sundays, first on Sunday"
+    [trash] = timers.timers
+    assert (trash.kind, trash.command, trash.days, trash.due) == (
+        "reminder", "", [6], _at(20, 8).timestamp())
+    # Once, on that day, and with the time beside it.
+    utterance.set("remind me on Saturday at 10 to call mom")
+    assert await timers.set_timer(at="Saturday 10:00", reminder="call mom") == (
+        "OK: reminder: call mom set for 10:00 on Saturday")
+    assert (timers.timers[-1].days, timers.timers[-1].due) == ([], _at(19, 10).timestamp())
+    # Weekly on no day named is on the first one's.
+    utterance.set("set a weekly reminder at 9 to water the plants")
+    assert await timers.set_timer(at="9", reminder="water the plants", repeat="weekly") == (
+        "OK: reminder: water the plants set for 21:00 on Thursdays, first today")
+    # A day with no time is not a timer of so many hours.
+    utterance.set("remind me on Sunday to call mom")
+    with pytest.raises(ToolError, match="Give `at` as the time"):
+        await timers.set_timer(hours=8, at="Sunday", reminder="call mom")
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, at", [
+    # As they came, Whisper's "Let" for "Set" and all, after "set an alarm for 8" had
+    # worked for a week: the alarm refused as being both how long and when.
+    ("Let an alarm for tomorrow at 8 o'clock.", "tomorrow"),
+    ("Set an alarm tomorrow at 8 o'clock.", "tomorrow"),
+    ("Set an alarm for 8 tomorrow morning.", "tomorrow morning"),
+])
+async def test_tomorrow_put_where_the_time_goes_is_read_from_what_was_said(heard, at):
+    timers, _ = _timers()  # at noon
+    utterance.set(heard)
+    said = await timers.set_timer(hours=8, minutes=0, at=at, command=heard.rstrip("."))
+    assert said == "OK: alarm set for 08:00 tomorrow" + NOTHING_TO_DO
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.command, alarm.due) == ("alarm", "", _at(18, 8).timestamp())
+    utterance.set("")
+
+
+async def test_the_time_said_with_tomorrow_beside_it_is_the_time():
+    timers, _ = _timers()
+    utterance.set("wake me tomorrow at 7:30 in the evening")
+    assert await timers.set_timer(at="tomorrow 7:30 in the evening") == (
+        "OK: alarm set for 19:30 tomorrow")
+    utterance.set("")
+
+
+async def test_what_to_be_reminded_of_is_not_done():
+    timers, _ = _timers()
+    utterance.set("remind me at 6 pm to call mom")
+    await timers.set_timer(at="6 pm", command="call mom", reminder="call mom")
+    utterance.set("turn off the lights in ten minutes and remind me to call mom at 6 pm")
+    await timers.set_timer(minutes=10, command="turn off the lights")
+    assert [(t.kind, t.reminder, t.command) for t in timers.timers] == [
+        ("reminder", "call mom", ""), ("command", "", "turn off the lights")]
+    utterance.set("")
+
+
+async def test_an_alarm_with_something_to_do_does_it_and_rings():
+    # As it came: an alarm, a command and a name, of which the model passed on only the
+    # command; it was set as the command alone, named by it, and would not have rung.
+    timers, _ = _timers()  # at noon
+    utterance.set("Start a recurring alarm for 8 o'clock every day. Then you should start "
+                  "the bedroom lights and call it a wake up alarm.")
+    said = await timers.set_timer(hours=8, minutes=0, repeat="every day",
+                                  command="start the bedroom lights")
+    assert said == ("OK: wake up alarm set for 08:00 every day, first tomorrow, and will "
+                    "start the bedroom lights then")
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.name, alarm.command, alarm.sound) == (
+        "alarm", "wake up", "start the bedroom lights", "alarm")
+    assert await timers.list_timers() == (
+        "wake up alarm, at 08:00 every day, and then start the bedroom lights")
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, command, kept", [
+    # As it came, carried over from earlier turns, and kept for its "start".
+    ("Start a recurring alarm every Monday at 11 p.m. and call it wake up.",
+     "start the bedroom lights", False),
+    ("Slep alarm for tomorrow at 8.m.", "start the bedroom lights", False),
+    ("set an alarm for 7 and turn off the kitchen lights", "turn off the kitchen lights", True),
+    ("an alarm at 7, and switch the light on", "turn on the lights", True),  # put otherwise
+    ("alarm at 7 and it should start all the lights", "start all the lights", True),
+    # Naming it, put where the command goes: all of it said, and nothing to do.
+    ("set an alarm for 7 every day and call it wake up", "call it wake up", False),
+])
+async def test_a_command_the_user_did_not_say_is_dropped(heard, command, kept):
+    timers, _ = _timers()
+    utterance.set(heard)
+    said = await timers.set_timer(at="7" if "7" in heard else "8", command=command)
+    assert timers.timers[0].command == (command if kept else "")
+    assert said.endswith(NOTHING_TO_DO) != kept
+    utterance.set("")
+
+
+async def test_naming_it_is_taken_out_of_what_is_to_be_done():
+    timers, _ = _timers()
+    utterance.set("an alarm at 7, turn on the lights and call it wake up")
+    said = await timers.set_timer(at="7", command="turn on the lights and call it wake up")
+    assert said == "OK: wake up alarm set for 19:00 today, and will turn on the lights then"
+    utterance.set("")
+
+
+async def test_an_alarm_is_the_one_at_the_hour_said_with_it():
+    timers, _ = _timers()  # at noon
+    utterance.set("turn off the lights at 11 pm and set an alarm for 7")
+    await timers.set_timer(at="11 pm", command="turn off the lights")
+    await timers.set_timer(at="7")
+    assert [(t.kind, t.command) for t in timers.timers] == [
+        ("command", "turn off the lights"), ("alarm", "")]
+    utterance.set("wake me up in 20 minutes and turn on the bedroom lights")
+    assert await timers.set_timer(minutes=20, command="turn on the bedroom lights") == (
+        "OK: alarm set, rings in 20 minutes, and will turn on the bedroom lights then")
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, name, label", [
+    ("set a timer for 10 minutes and name it pasta", "", "pasta timer"),
+    ("an alarm at 6 called the early one, please", "", "early one alarm"),
+    ("set an alarm for 7 and call it 'gym'", "alarm", "gym alarm"),
+    ("remind me to call mom at 6", "", "reminder: call mom"),  # no name in "call mom"
+])
+async def test_the_name_is_the_one_the_user_gave(heard, name, label):
+    timers, _ = _timers()
+    utterance.set(heard)
+    reminder = "call mom" if "remind" in heard else ""
+    await timers.set_timer(**({"minutes": 10} if "minutes" in heard else {"at": "6"}
+                              if "6" in heard else {"at": "7"}), name=name, reminder=reminder)
+    assert timers.timers[0].label() == label
+    utterance.set("")
+
+
+async def test_one_of_several_alarms_is_cancelled_by_its_time_its_days_or_its_name():
+    timers, _ = _timers()  # Thursday, at noon
+    for heard, at, repeat in [("set an alarm for 8 tomorrow", "8 a.m.", ""),
+                              ("set an alarm for 9 every day", "9 a.m.", "daily"),
+                              ("set an alarm for 9 pm", "9 pm", ""),
+                              ("wake me at 6:30 on weekdays, call it the gym alarm", "6:30",
+                               "weekdays")]:
+        utterance.set(heard)
+        await timers.set_timer(at=at, repeat=repeat)
+    utterance.set("")
+    await timers.set_timer(minutes=10, name="pasta")
+    # As it came, twice: by its time, and as the list gave it back.
+    with pytest.raises(ToolError, match="which one") as asked:
+        await timers.cancel_timer("the alarm")
+    assert "alarm, at 08:00; alarm, at 09:00 every day; alarm, at 21:00" in str(asked.value)
+    assert await timers.cancel_timer("8 o'clock alarm") == "OK: cancelled alarm"
+    assert await timers.cancel_timer("alarm, at 21:00") == "OK: cancelled alarm"
+    await timers.set_timer(at="21:00")
+    assert [t.label() for t in timers._which("alarm, at 09:00 every day")] == ["alarm every day"]
+    # "Nine" is two of them, until it is said which.
+    with pytest.raises(ToolError, match="which one"):
+        await timers.cancel_timer("the nine o'clock alarm")
+    assert await timers.cancel_timer("the 9 pm alarm") == "OK: cancelled alarm"
+    assert await timers.cancel_timer("the daily alarm") == "OK: cancelled alarm every day"
+    assert await timers.cancel_timer("gym") == "OK: cancelled gym alarm on weekdays"
+    assert await timers.cancel_timer("the pasta timer") == "OK: cancelled pasta timer"
+    assert timers.timers == []
+
+
+async def test_all_of_one_kind_are_cancelled_and_the_rest_kept():
+    timers, _ = _timers()
+    utterance.set("set an alarm for 7 and one for 8")
+    await timers.set_timer(at="7 a.m.")
+    await timers.set_timer(at="8 a.m.")
+    utterance.set("")
+    await timers.set_timer(minutes=10, name="pasta")
+    assert await timers.cancel_timer("all alarms") == "OK: cancelled alarm, alarm"
+    assert [t.label() for t in timers.timers] == ["pasta timer"]
+
+
+async def test_an_alarm_with_something_to_do_does_it_then_rings():
+    engine, asked, announced, session = _doing()
+    timer = Timer(0, "kitchen", name="wake up", command="turn on the bedroom lights",
+                  kind="alarm")
+    # Not before a bindle is there to ring on, or it would be done twice.
+    assert await engine._ring(timer) is False and asked == []
+    engine.sessions["kitchen"] = session
+    assert await engine._ring(timer) is True
+    assert asked == [("turn on the bedroom lights", "kitchen")]
+    assert announced == ["This is your wake up alarm."]
+
+
+async def test_what_an_alarm_could_not_do_is_said_after_it():
+    engine, _, announced, session = _doing(calls=[])
+    engine.sessions["kitchen"] = session
+    await engine._ring(Timer(0, "kitchen", command="turn on the lights", kind="alarm"))
+    assert announced == [
+        "This is your alarm. I could not turn on the lights, as you asked me to do now."]
+
+
+@pytest.mark.parametrize("said", ["the wake up alarm", "wake up", "Wake-up alarm",
+                                  "the alarm called wake up"])
+async def test_a_named_alarm_is_cancelled_by_its_name(said):
+    timers, _ = _timers()
+    for heard in ("set an alarm for 7 every weekday and call it wake up",
+                  "set an alarm for 7 on weekends and call it gym"):
+        utterance.set(heard)
+        await timers.set_timer(at="7", repeat="weekends" if "weekends" in heard else "weekdays")
+    utterance.set("")
+    assert await timers.cancel_timer(said) == "OK: cancelled wake up alarm on weekdays"
+    assert [t.title() for t in timers.timers] == ["gym alarm"]
+
+
+async def test_an_alarm_with_no_name_among_named_ones_is_the_alarm():
+    # As it came: "cancel the alarm alarm" and "the one named Alarm" asked which, and
+    # "the one at 8 o'clock" and "at 8 o'clock on weekends" came as `at` and were refused.
+    timers, _ = _timers()
+    for heard, at, repeat in [("an alarm at 8 on weekdays, call it go to school", "8", "weekdays"),
+                              ("an alarm at 8 on weekends", "8", "weekends"),
+                              ("an alarm at 7 on weekends, call it wakna", "7", "weekends")]:
+        utterance.set(heard)
+        await timers.set_timer(at=at, repeat=repeat)
+    utterance.set("")
+    assert [t.title() for t in timers._which("alarm")] == ["alarm"]
+    assert [t.title() for t in timers._which("Alarm")] == ["alarm"]
+    assert await timers.cancel_timer(at="8 o'clock on weekends") == (
+        "OK: cancelled alarm on weekends")
+    with pytest.raises(ToolError, match="None that is set is that one"):
+        await timers.cancel_timer(at="8", repeat="weekends")  # cancelled already
+    assert await timers.cancel_timer(at="8 o'clock") == (
+        "OK: cancelled go to school alarm on weekdays")
+    # Whatever else of setting one comes with it is no reason to refuse.
+    assert await timers.cancel_timer(name="wakna", command="turn on the bedroom lights") == (
+        "OK: cancelled wakna alarm on weekends")
+    assert timers.timers == []
+
+
+WAKNA = ("Set a recurring alarm for 8 o'clock weekends and turn the bedroom lights on. "
+         "Call it wakna.")
+
+
+@pytest.mark.parametrize("heard, call", [
+    # As they came, four times over, each refused as both how long and when.
+    (WAKNA, {"at": "weekends", "name": "wakna", "command": "turn on the bedroom lights",
+             "repeat": "weekends"}),
+    ("Set an alarm for 8 o'clock every weekend.", {"at": "weekends", "repeat": "weekends"}),
+    ("Set an alarm for 8 o'clock every weekend.", {"at": "weekends"}),
+    # The same time twice: as the time, and as how long.
+    ("Set an alarm for 8 o'clock every weekend.", {"at": "8 o'clock", "repeat": "weekends"}),
+])
+async def test_the_days_or_the_time_given_twice_are_not_both_how_long_and_when(heard, call):
+    timers, _ = _timers()  # Thursday, at noon
+    utterance.set(heard)
+    await timers.set_timer(hours=8, minutes=0, seconds=0, **call)
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.days, alarm.length, alarm.due) == (
+        "alarm", [5, 6], 0, _at(19, 8).timestamp())
+    utterance.set("")
+
+
+async def test_the_same_alarm_set_again_keeps_its_name_and_what_it_does():
+    timers, _ = _timers()  # Thursday, at noon
+    utterance.set("set an alarm for 8 tomorrow, turn on the bedroom lights and call it wakna")
+    await timers.set_timer(at="8 a.m.", command="turn on the bedroom lights")
+    utterance.set("make it recurring")
+    said = await timers.set_timer(at="8 a.m.", repeat="daily", command="turn on the alarm")
+    assert said == ("OK: wakna alarm set for 08:00 every day, first tomorrow, and will turn "
+                    "on the bedroom lights then, in place of the wakna alarm set for that time")
+    [alarm] = timers.timers
+    assert (alarm.name, alarm.command, alarm.days) == (
+        "wakna", "turn on the bedroom lights", EVERY_DAY)
+    # A new name, or something new to do, is taken.
+    utterance.set("make the 8 o'clock alarm turn on the kitchen lights instead")
+    await timers.set_timer(at="8 a.m.", repeat="daily", command="turn on the kitchen lights")
+    assert (timers.timers[0].name, timers.timers[0].command) == (
+        "wakna", "turn on the kitchen lights")
     utterance.set("")

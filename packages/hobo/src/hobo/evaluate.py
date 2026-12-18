@@ -9,6 +9,7 @@ import statistics
 from .config import load_config
 from .devices import fake_home
 from .llm import Assistant, new_client
+from .timers import EVERY_DAY
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
@@ -32,6 +33,10 @@ def asks(tool: str, arguments: dict | None = None) -> tuple:
 # (what is said, actions the home must record). An expected action matches a
 # recorded one when the kind and name agree and its state is a subset. Several
 # things said, as a tuple, are one conversation.
+# As it was said, in one breath.
+WAKE_UP_ALARM = ("Start a recurring alarm for 8 o'clock every day. Then you should start the "
+                 "bedroom lights and call it a wake up alarm.")
+
 CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("turn on the living room lights", [("set_state", "Living Room", {"on": True})]),
     ("turn off the kitchen lights", [("set_state", "Kitchen", {"on": False})]),
@@ -123,13 +128,46 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("set a pasta timer for 8 minutes", [asks("set_timer", {"minutes": 8, "name": "pasta"})]),
     ("timer, 90 seconds", [asks("set_timer")]),
     ("remind me in 20 minutes to check the oven", [asks("set_timer", {"minutes": 20})]),
-    ("wake me up at 7 tomorrow morning", [asks("set_timer")]),
-    ("remind me at 6 pm to call mom", [asks("set_timer")]),
+    ("wake me up at 7 tomorrow morning", [asks("set_timer", {"kind": "alarm"})]),
+    ("remind me at 6 pm to call mom", [asks("set_timer", {"kind": "reminder"})]),
+    # An alarm is one, not a command to turn an alarm on, and comes back if asked to.
+    ("set an alarm for tomorrow at 8 a.m.", [asks("set_timer", {"kind": "alarm", "days": []})]),
+    ("Set an alarm tomorrow at 8 o'clock.", [asks("set_timer", {"kind": "alarm", "days": []})]),
+    ("wake me up at 6:30 every weekday",
+     [asks("set_timer", {"kind": "alarm", "days": [0, 1, 2, 3, 4]})]),
+    ("set an alarm for 7 every day", [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
+    ("Set an alarm at seven every day.",
+     [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
+    # An alarm that does something as well, with a name: it was the command alone.
+    (WAKE_UP_ALARM,
+     [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY, "name": "wake up"})]),
+    # Named, and nothing to do: "call it wake up" came as the command.
+    ("set an alarm for 7 every day and call it wake up",
+     [asks("set_timer", {"kind": "alarm", "name": "wake up", "command": ""})]),
+    # One of two alarms, by its time: both were "alarm", and neither could be cancelled.
+    (("set an alarm for 8 am", "set an alarm for 9 am", "cancel the 8 o'clock alarm"),
+     [asks("set_timer"), asks("set_timer"), asks("cancel_timer")]),
+    # The one with no name among named ones: "alarm" asked which, of every alarm.
+    (("set an alarm at 8 every weekday and call it go to school",
+      "set an alarm at 8 every weekend", "cancel the alarm alarm"),
+     [asks("set_timer"), asks("set_timer"), asks("cancel_timer")]),
+    # The time and the days in answer to "what time?": the model left the days out.
+    (("set a recurring alarm", "7 p.m. every day"),
+     [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
+    ("remind me every Sunday at 8 to take out the trash",
+     [asks("set_timer", {"kind": "reminder", "days": [6]})]),
+    (("set an alarm for 8 am", "make it recurring"),
+     [asks("set_timer", {"kind": "alarm"}),
+      asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
-    ("turn the lights off in bedroom in one minute", [asks("set_timer")]),
-    ("turn off the lights in bedroom at 21:10", [asks("set_timer")]),
-    ("pause the music in half an hour", [asks("set_timer", {"minutes": 30})]),
+    # And kept as something to do: a command the model made up is dropped.
+    ("turn the lights off in bedroom in one minute", [asks("set_timer", {"kind": "command"})]),
+    ("turn off the lights in bedroom at 21:10", [asks("set_timer", {"kind": "command"})]),
+    ("pause the music in half an hour",
+     [asks("set_timer", {"minutes": 30, "kind": "command"})]),
+    ("set an alarm for 7 and turn on the bedroom lights",
+     [asks("set_timer", {"kind": "alarm", "command": "turn on the bedroom lights"})]),
     (("set a timer for 5 minutes", "how long is left on the timer"),
      [asks("set_timer", {"minutes": 5}), asks("list_timers")]),
     (("set a timer for 5 minutes", "cancel the timer"),

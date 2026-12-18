@@ -259,6 +259,7 @@ async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
 
 
 CHIME = b"\x02\x00" * 1200
+RING = b"\x03\x00" * 120  # rung ten times, as long as the chime
 
 
 def _runs(messages):
@@ -278,6 +279,7 @@ async def _state(rig, state):
 async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monkeypatch):
     monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.05)
     monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: CHIME)
+    monkeypatch.setattr("hobo.pipeline.ring", lambda rate, sound, times: RING * times)
     timers = Timers()
     rig, assistant, ends = _rig([], timers=timers)
     rig.audio._frames.clear()  # nobody says a word
@@ -296,7 +298,7 @@ async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monke
     assert _runs(to_bindle.got) == [
         (Msg.READY, {}), (Msg.SPEAK_START, {"rate": 24000}), "audio",
         (Msg.SPEAK_END, {"listen": False})]
-    assert _played(rig) == CHIME + VOICE and rig.audio.echoes == 0
+    assert _played(rig) == RING * 10 + VOICE and rig.audio.echoes == 0  # an egg timer rings
     assert rig.bindle.states == [State.OFFLINE, State.IDLE, State.SPEAKING, State.IDLE]
     assert timers.timers == [] and assistant.asked == []
     assert [m for m in _kinds(to_hobo.got) if m != "audio"] == [

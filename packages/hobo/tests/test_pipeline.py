@@ -11,7 +11,16 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.llm import Turn
-from hobo.pipeline import Engine, Session, cuts_in, declines, is_command, is_stop, may_cut_in
+from hobo.pipeline import (
+    SPEAK_CHUNK_MS,
+    Engine,
+    Session,
+    cuts_in,
+    declines,
+    is_command,
+    is_stop,
+    may_cut_in,
+)
 from hobo.tools.base import asker
 from hobo.tts import Sentences, spoken
 
@@ -770,8 +779,10 @@ async def test_the_wake_word_silences_a_reply_in_the_sonos_room(while_):
 
 @pytest.fixture
 def unasked(monkeypatch):
-    """No chime to wait through, and next to no wait for the speaker to fall quiet."""
+    """No chime or ring to wait through, and next to no wait for the speaker to fall quiet."""
     monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: b"ding " if sound else b"")
+    monkeypatch.setattr("hobo.pipeline.ring",
+                        lambda rate, sound, times: b"ring " * times if sound else b"")
     monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.01)
 
 
@@ -859,6 +870,73 @@ async def test_what_the_wake_word_cut_off_is_said_again_after_the_command(unaske
     assert await saying
     assert _kinds(sent)[-3:] == ["speak_start", "audio", "speak_end"]
     assert _kinds(sent).count("speak_start") == 3
+
+
+@pytest.mark.parametrize("ring, times, before", [
+    (True, 10, b"ring " * 10),
+    (True, 2, b"ring " * 2),
+    (False, 10, b"ding "),  # the chime in its place
+])
+async def test_a_timer_or_an_alarm_rings_before_it_is_said(unasked, ring, times, before):
+    session, sent, _ = _session("unused", "unused", [])
+    session.engine.cfg.timers.ring, session.engine.cfg.timers.ring_times = ring, times
+    assert await session.announce("Time is up.", sound="ring")
+    assert b"".join(m for m in sent if isinstance(m, bytes)) == before + b"Time is up."
+
+
+async def test_an_alarm_rings_for_as_long_as_it_is_set_to(unasked):
+    session, sent, _ = _session("unused", "unused", [])
+    # A ring of the stand-in is b"ring ", five bytes: a tenth of a millisecond.
+    session.engine.cfg.timers.alarm_minutes = 3.5 * 5 / 2 / 24000 / 60
+    assert await session.announce("This is your alarm.", sound="alarm")
+    assert b"".join(m for m in sent if isinstance(m, bytes)) == (
+        b"ring " * 4 + b"This is your alarm.")
+
+
+async def test_what_is_said_unasked_is_sent_no_further_ahead_than_it_needs(unasked, monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.AHEAD_SECONDS", 0.2)
+    session, sent, _ = _session("unused", "unused", [])
+    session.engine.tts.synthesize = lambda text: bytes(24000)  # half a second
+    ahead, send = [], session.send
+
+    async def noted(message):
+        if isinstance(message, bytes):
+            ahead.append(session._quiet_at - time.monotonic())
+        await send(message)
+
+    session.send = noted
+    assert await session.announce("Time is up.")
+    # A step of 0.1 s may go out when less than 0.2 s are left to play.
+    assert sum(len(m) for m in sent if isinstance(m, bytes)) == len(b"ding ") + 24000
+    assert max(ahead) <= 0.2 + SPEAK_CHUNK_MS / 1000 + 0.02 and min(ahead) > 0
+
+
+async def test_what_rang_and_the_wake_word_cut_off_is_said_again_after_the_chime(unasked):
+    session, sent, assistant = _session("lights off", "Done.", ["end"])
+    spoken = iter([bytes(48000), b"Done.", b"Time is up."])
+    session.engine.tts.synthesize = lambda text: next(spoken)
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
+    await session.on_wake(interrupted=True, turn=1)
+    await session.on_audio(b"a")
+    await session._turn
+    assert await saying and assistant.asked == ["lights off"]
+    # The ring was heard, or the wake word would not have been said over it.
+    audio = [m for m in sent if isinstance(m, bytes)]
+    assert audio[0].startswith(b"ring ") and audio[-1] == b"ding Time is up."
+
+
+async def test_the_wake_word_and_stop_over_what_rang_end_it(unasked):
+    session, sent, assistant = _session("Stop.", "unused", ["end"])
+    session.engine.tts.synthesize = lambda text: bytes(48000)
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
+    await session.on_wake(interrupted=True, turn=1)  # "hey hobo, stop"
+    await session.on_audio(b"a")
+    await session._turn
+    assert await asyncio.wait_for(saying, 0.5)  # heard, and not said again
+    await asyncio.sleep(0.05)
+    assert _kinds(sent).count("speak_start") == 1 and assistant.asked == []
 
 
 async def test_what_is_no_longer_wanted_is_not_said(unasked):
