@@ -55,6 +55,15 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A reply held before it began, for someone who said "no" or "wait" while Hobo was still working, was never played by a bindle without echo cancelling, and left one that speaks through a Sonos room waiting for ever: neither sends audio once the reply has started, so Hobo did not hear the person finish. A bindle now sends audio while it holds a reply, which makes no sound then, and a reply that turns out to be a Sonos room's is not held
 - [x] Whoever a reply is held for has 0.8 s of quiet before they are taken to have finished, where a command has 0.4: a pause after "no, wait" ended it there, "No wait" was heard as "No way", and "way" was answered ("You said 'way.' Could you clarify?")
 - [x] `ruff check` holds lines to 100 characters, which it was set to but did not check, and `hobo-eval` has cases for undoing, ungrouping and questions about the home: 87 of 90, in rude mode too
+- [x] A dashboard: a web page that shows the bindles and what each is doing, what was last heard and answered with its timings, the timers, the home and the log (`dashboard_port` under `[server]`, 0 for none). Served to Hobo's machine only, and it only shows: nothing can be said or changed through it
+- [x] Rude mode ends when asked to, without the model: "rude mode" is heard as "Brood Mode" or "Roadmood", and nothing in the conversation tells the model which mode it is in, so it said it was in normal mode already, or that it had switched and called no tool. While it is on, "normal mode", "stop being rude" or any mode asked to end is taken by Hobo itself
+- [x] "What do you see?" asked alone is looked at without leaving it to the model: after a few questions answered with a stock line, it took "what are you seeing?" for small talk and said it had no camera
+- [x] A lone "stop" ends the listening with `keep_listening` too: in a room full of sound there was always something to hear next, which was answered, and stopped, and so on
+- [x] The next command after a reply is waited for 2.5 s (`keep_listening_s`), where the wake word and a question give 4: the sounds of the room had four seconds to be taken for a command
+- [x] `keep_listening` is off as it comes, so only a question is listened on after: in a room full of sound the listening after every reply took noise for the next command
+- [x] "Start a timer for three seconds" no longer sets itself again every three seconds: it was kept as the command of a three second timer. A command that is the timer itself is dropped when the timer is set, and nothing can be set for later while a timer's command is carried out
+- [x] The model is told when a command it made up for a timer was dropped: "set the timer for three seconds" was answered "I'll turn off the bedroom lights when it goes off", and with that in the conversation every later timer was given the same command and promise
+- [x] `camera = 1` works on a Mac whether or not an iPhone offers itself as a camera: a number no camera has at the moment means the last camera there is
 
 ## Talking
 
@@ -95,13 +104,12 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Keep the vision model loaded beside the one that talks without a hand: LM Studio unloads one to load the other, and a look took 11 s. `lms load qwen/qwen3.5-9b` keeps it, but only until LM Studio restarts. One model for both is the other way, but `qwen3.5-9b` scored 68/74 against 72/74 and was three times slower to a tool call
 - [ ] A look still takes about 3 s: 1.3 s of it is the camera opening and finding its exposure (2.5 s in a dim room), 0.8 s the vision model reading the picture. Warming the camera at the wake word would save most of the first, at the price of its light coming on with every command
 - [ ] A reply the vision model gives is in its own words: rude mode does not colour it
-- [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not
+- [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not. A number no camera has now means the last one there is, which covers the Mac's own and no other choice
 - [ ] A picture nobody asked for (motion, a doorbell): Hobo logs it and does nothing
 - [ ] Phone: send things to the phone ("send that to my phone")
 - [-] Controll the Ring camera? - NOPE NO GO!
 
 ## System
-- [ ] Hobo Web dashboard
 
 - [ ] Words of the reply itself get into what is heard over it: "No, Arctic Island. No, wait, tell me about the kitchen" where the reply was saying "the remote Arctic island". The reply was held, played on and held again within two seconds, and the model made sense of the command all the same. Only what is the reply's words and nothing else is taken for the assistant's own voice
 - [ ] One "stop" over a reply is sometimes lost and has to be said twice: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation

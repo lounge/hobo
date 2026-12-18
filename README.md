@@ -52,7 +52,8 @@ The speech models download themselves on the first run.
 | Say | What happens |
 | --- | --- |
 | "Hey hobo, ..." | It listens for a command. |
-| A command right after a reply | No wake word needed. |
+| An answer to a question Hobo asked | No wake word needed. |
+| A command right after a reply | No wake word needed either, with `keep_listening`. |
 | "Okay", "thanks", or nothing | It stops listening. |
 | "Stop", "shut up", "never mind", "be quiet" | It falls silent at once and stops listening, until the wake word. |
 | "Hey hobo, ..." over a reply | It drops the reply and takes the new command. |
@@ -83,8 +84,11 @@ A long conversation loses its oldest half, so it never outgrows the context.
 
 ### Conversation `[conversation]`
 
-- `keep_listening`: listen for the next command after a reply, without the
-  wake word.
+- `follow_up` (on): after a reply that asks you something, listen for the
+  answer without the wake word.
+- `keep_listening` (off): listen for the next command after every reply,
+  without the wake word. In a room full of sound, noise is then taken for a
+  command.
 - `keep_listening_limit`: how many commands in a row before the wake word is
   needed again.
 - `keep_listening_s`: how long it listens for that next command to begin.
@@ -106,16 +110,28 @@ it again.
 - `wake_word`: the path of another openWakeWord `.onnx` model.
 - `input_device`, `output_device`: the microphone and the speaker, by name or
   number. Without them, the system's own.
-- `camera`: the camera's number. See [Camera](#camera).
+- `camera`: the camera's number, or the path of a picture to send in its
+  place. See [Camera](#camera).
 - `room`: the room the bindle is in. See [The bindle's room](#the-bindles-room).
 - `speak_in_room`: `true` has the Sonos speaker in that room speak the replies.
   See [Replies on Sonos](#replies-on-sonos).
 
-### Weather and news
+### Hobo `[server]`
+
+- `host`, `port`: where Hobo listens for bindles. It listens to its own
+  machine only, until `host` is `"0.0.0.0"`. See
+  [A bindle on another machine](#a-bindle-on-another-machine).
+- `token`: a password the bindles must give. It goes in `config/secrets.toml`.
+- `dashboard_port` (8767): where the [dashboard](#dashboard) is. `0` for none.
+
+### Weather, news and music
 
 - `[weather]`: your `latitude` and `longitude`. Put them in
   `config/secrets.toml` to keep them out of git.
 - `[news]`: the feeds the headlines are read from.
+- `[music]`: names of your own for playlists and albums, each with its Spotify
+  link: with `dinner = "https://open.spotify.com/playlist/..."`, "play dinner"
+  plays it.
 
 ## Features
 
@@ -184,6 +200,25 @@ Try a room on its own:
 uv run python -m hobo.clips "Living Room"
 ```
 
+### Dashboard
+
+While Hobo runs, <http://127.0.0.1:8767> shows the bindles and what each is
+doing, what was last heard and answered and how long it took, the timers, the
+home and the log.
+
+- It only shows: nothing can be said or changed through it.
+- It is served to Hobo's own machine and no other.
+- `dashboard_port` under `[server]` moves it, and `0` switches it off.
+
+### A bindle on another machine
+
+1. On Hobo's machine, set `host = "0.0.0.0"` under `[server]`, and a `token`
+   under `[server]` in `config/secrets.toml`. Hobo refuses to listen beyond its
+   own machine without one.
+2. On the bindle's machine, set `hobo_url` under `[bindle]` to Hobo's address,
+   such as `ws://192.168.0.20:8765` (or give it as `uv run bindle --hobo ...`),
+   and the same `token` under `[bindle]` in its `config/secrets.toml`.
+
 ### Plejd
 
 Plejd lights are controlled over Bluetooth: Hobo's machine must be within range
@@ -222,6 +257,7 @@ uv run bindle --wav-in command.wav --wav-out reply.wav   # a 16 kHz mono recordi
 
 ```sh
 uv run pytest                           # the tests; no hardware or network needed
+uv run ruff check                       # the linter
 uv run hobo-eval --model A --model B    # compare models: accuracy and speed
 uv run hobo-eval --rude                 # the same commands with rude mode on
 ```
@@ -234,6 +270,8 @@ Hobo prints one timing line per command.
 | --- | --- | --- |
 | `config/config.toml` | Settings | Yes |
 | `config/secrets.toml` | Keys | No |
+| `config/sonos_tokens.json` | The Spotify login, from `hobo-spotify-setup` | No |
+| `config/plejd_site.json` | The Plejd lights and their key, from `hobo-plejd-setup` | No |
 | `config/memory.json` | What you asked it to remember | No |
 | `config/timers.json` | Timers | No |
 | `models/` | The voice model | No |
