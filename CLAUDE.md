@@ -67,4 +67,8 @@ Three packages under `packages/`:
 
 Python code follows [PEP 8](https://peps.python.org/pep-0008/), except that lines may be up to 100 characters (`[tool.ruff]` in `pyproject.toml`).
 
-Comments and docstrings say why, in plain words, and the code relies on them: keep that up when changing behaviour. Commit messages follow Conventional Commits with the package as scope (`feat(bindle): ...`).
+Comments and docstrings say why, in plain words, and the code relies on them: keep that up when changing behaviour.
+
+After every feature added or bug fixed, read `README.md`, `roadmap.md` and this file and bring them up to date with the change before calling it done: what a user can say or set goes in the README, what was done (and what was tried and dropped) on the roadmap, with the open item it settles moved to Done, and how the code now works here.
+
+Commit messages follow Conventional Commits with the package as scope (`feat(bindle): ...`).
