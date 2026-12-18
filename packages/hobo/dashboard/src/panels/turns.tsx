@@ -6,6 +6,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { clock, median, ms } from "@/lib/format"
 import type { Call, Turn } from "@/lib/state"
 
@@ -142,11 +143,14 @@ export function Turns({ turns }: { turns: Turn[] }) {
         ))}
       </div>
       {turns.length ? (
-        <ul className="divide-y">
-          {turns.map((t) => (
-            <One key={t.at} turn={t} longest={longest} />
-          ))}
-        </ul>
+        // No taller than a screen's worth: the log below stays within reach.
+        <ScrollArea className="*:data-[slot=scroll-area-viewport]:max-h-[36rem]">
+          <ul className="divide-y pr-3">
+            {turns.map((t) => (
+              <One key={t.at} turn={t} longest={longest} />
+            ))}
+          </ul>
+        </ScrollArea>
       ) : (
         <Empty>Nothing yet.</Empty>
       )}
