@@ -11,6 +11,19 @@ export type Bindle = {
   room: string
   speaks_in: string
   saying: string
+  talk: Talk
+}
+
+/** The bindle's conversation: `Assistant.status` in `llm.py`. */
+export type Talk = {
+  rude: boolean
+  messages: number
+  max_messages: number
+  /** Tokens the last turn took of the model's `context`; 0 where that is not known. */
+  used: number
+  context: number
+  /** The part of the context past which the oldest half is dropped. */
+  full: number
 }
 
 export type Call = {

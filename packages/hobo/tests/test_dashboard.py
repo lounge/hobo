@@ -30,6 +30,9 @@ class FakeAssistant:
     async def warm_up(self):
         pass
 
+    def status(self):
+        return {"rude": False, "messages": 2}
+
     async def ask(self, text, on_text=None):
         if self.go:
             await self.go.wait()
@@ -151,7 +154,8 @@ async def test_it_follows_a_bindle_through_a_command(shown):
     # Sent in a moment, and played for as long as it is: the bindle is still saying it.
     [bindle] = dashboard.state()["bindles"]
     assert bindle == {"name": "hall", "doing": "speaking", "camera": True, "room": "Hallway",
-                      "speaks_in": "",                       "saying": "Done."}
+                      "speaks_in": "", "saying": "Done.",
+                      "talk": {"rude": False, "messages": 2}}
     session._quiet_at = time.monotonic()  # ...and has now played it out
     assert doing() == "idle"
 

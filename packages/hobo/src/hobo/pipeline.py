@@ -349,7 +349,8 @@ class Session:
             doing = "idle"
         return {"name": self.name, "doing": doing, "camera": self.camera,
                 "room": self.room, "speaks_in": self.voice.name if self.voice else "",
-                "saying": self._saying if doing in ("speaking", "held") else ""}
+                "saying": self._saying if doing in ("speaking", "held") else "",
+                "talk": self.assistant.status()}
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
                       turn: int | None = None) -> None:

@@ -253,6 +253,7 @@ class Assistant:
         # for with no room named are that room's.
         self.room = ""
         self._used = 0  # tokens the last request took, prompt and answer, by the server's count
+        self._before = 0  # ...and the turn before took, to show while this one is counted
         own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
         self.tools = {t.name: t for t in [*tools, *own]}
         self._base = SYSTEM.format(devices=devices)
@@ -298,6 +299,15 @@ class Assistant:
             },
             set_mode,
         )
+
+    def status(self) -> dict:
+        """How full the conversation is and which mode it is in: for the dashboard.
+        `used` of `context` tokens, of which the oldest half goes past `full` of it;
+        `context` is 0 where the model server did not say."""
+        return {"rude": self.rude, "messages": len(self.history),
+                "max_messages": self.conversation.max_messages,
+                "used": (self._used or self._before) if self.history else 0,
+                "context": self.cfg.context, "full": FULL}
 
     def _forget_old(self) -> None:
         """Drop the conversation if it has gone quiet, or its oldest part if it is long."""
@@ -399,7 +409,7 @@ class Assistant:
         utterance.set(self._said)
         here.set(self.room)
         before = len(self.history)
-        self._used = 0
+        self._before, self._used = self._used, 0
         heard = with_the_hour(text, self.now())
         self.history.append({"role": "user", "content": heard})
         try:

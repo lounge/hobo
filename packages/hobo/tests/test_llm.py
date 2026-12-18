@@ -730,6 +730,26 @@ async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(cap
     assert _said(client.requests[3]) == ["second", "third", "fourth"]
 
 
+async def test_it_says_how_full_the_conversation_is_for_the_dashboard():
+    def answer(text, used):
+        return [_chunk(text), NS(choices=[], usage=NS(total_tokens=used))]
+
+    assistant, _ = _assistant(ScriptedClient(answer("One.", 300), answer("Two.", 450)))
+    assistant.cfg.context = 1000
+    assert assistant.status() == {"rude": False, "messages": 0, "max_messages": 40,
+                                  "used": 0, "context": 1000, "full": 0.6}
+    await assistant.ask("first")
+    assert assistant.status()["used"] == 300 and assistant.status()["messages"] == 2
+    await assistant.ask("second")
+    assert assistant.status()["used"] == 450
+    # While the next turn is being counted, it is still what the last one took.
+    assistant._before, assistant._used = assistant._used, 0
+    assert assistant.status()["used"] == 450
+    assistant.rude = True
+    assistant.history.clear()  # a conversation begun afresh takes nothing yet
+    assert assistant.status()["used"] == 0 and assistant.status()["rude"]
+
+
 @pytest.mark.parametrize("hour, wish", [(7, "morning"), (11, "morning"), (12, "afternoon"),
                                         (17, "afternoon"), (18, "evening"), (22, "evening"),
                                         (23, "night"), (4, "night"), (5, "morning")])
