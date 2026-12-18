@@ -66,7 +66,8 @@ hobo_url = "ws://127.0.0.1:8765"
 # there; one on another machine has it under [bindle] in its own secrets.toml.
 # input_device = "MacBook Pro Microphone"   # the microphone and the speaker, each by
 # output_device = "MacBook Pro Speakers"    # name or number; without, the system's own
-wake_word = "hey_hobo"  # or the path of another openWakeWord .onnx model
+wake_word = "hey_hobo.tflite"  # or "hey_hobo", the openWakeWord model of the same, or the
+                        # path of another model of either kind (.onnx, .tflite)
 wake_threshold = 0.5
 interrupt = true        # "stop" cuts a reply off; so does the wake word, for a new command
 echo_cancel = true      # take the speaker's sound out of the microphone's, so that a
