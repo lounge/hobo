@@ -31,6 +31,7 @@ npm install
 npm run dev      # the page with live reload, over a running Hobo's /state
 npm run build    # into packages/hobo/src/hobo/dashboard_dist/
 npm run lint
+npm run typecheck   # tsc -b: the root tsconfig.json lists no files, only the others
 ```
 
 The built page is in git, so that Hobo runs without Node: after a change to the page, build it and commit `dashboard_dist/` with the change.
