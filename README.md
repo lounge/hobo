@@ -62,6 +62,7 @@ The speech models download themselves on the first run.
 | "How long is left?", "cancel the pasta timer" | Asks about a timer, or ends it. |
 | "Turn off the bedroom lights in ten minutes" | Done then, without a word. |
 | "What do you see?", "what am I holding?" | Answered from a picture taken at that moment. |
+| "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat. "Normal mode" ends it. |
 
 ## Settings
 
@@ -199,6 +200,7 @@ uv run bindle --wav-in command.wav --wav-out reply.wav   # a 16 kHz mono recordi
 ```sh
 uv run pytest                           # the tests; no hardware or network needed
 uv run hobo-eval --model A --model B    # compare models: accuracy and speed
+uv run hobo-eval --rude                 # the same commands with rude mode on
 ```
 
 Hobo prints one timing line per command.
