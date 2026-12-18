@@ -47,9 +47,12 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] Something to do later: "turn off the bedroom lights in ten minutes", "play music at nine". Kept as a timer with the command, which is done when it runs out, without a word unless it fails
 - [x] A conversation that outgrows the model's context no longer fails every command after it ("Context size has been exceeded"): it is started afresh and the command asked again. Before that, its oldest half is dropped once it takes six tenths of the context, by the model server's count of tokens. At startup Hobo warns if LM Studio has loaded the model with too little context for the prompt and the tools
 - [x] Greet by time of day: "hello" at seven is answered "good morning". The part of the day is added to a bare greeting before the model sees it, not to the prompt, where the clock would be read with every command
+- [x] Rude mode is a lot ruder: a groan, swearing and an insult or a threat with every reply. It words the reply and nothing else: the command is handled as in normal mode, the reply that comes of it is not said, and the model is asked, in a small request of its own, to word that reply rudely. The groan ("Ugh.", "Christ.", "Oh, for fuck's sake.") is picked and said at once, which covers the wait: the first word comes as soon as in normal mode (0.57 s), the whole reply 0.4 s later. What it calls the user is picked too: left to choose, `qwen3-8b` said "you lazy bastard" every time. The conversation keeps the reply as it was first given, so there is no insult in it to copy and none to forget when rude mode ends. In `hobo-eval --rude` it does the same 78 of 80 as normal mode. No other model was needed: `qwen3-8b` swears when told to, where `qwen3-14b` with the insults in its prompt did 37, saying that things were done without calling a tool. Tried and dropped: the insults in the system prompt (three music commands lost once a speaker was called Living Room, and every rewording that mended one command broke another); the request for the rude wording put at the end of the conversation (read back aloud one time in four); a higher temperature (two commands lost, the same insults); a sigh made of shaped noise where the model wrote `*sigh*` (it did not sound like one)
+- [x] The pretend home's third speaker is called Living Room, as the real one now is (both were TV Room), so that `hobo-eval` measures the home there is. A speaker and a room of lights then share a name, which costs a command: 78 of 80 where it was 79
 
 ## Talking
 
+- [ ] Makevoice brittish female?
 - [ ] "Stop" over a reply spoken by a Sonos room: only the wake word interrupts one, as the room's sound cannot be taken out of the microphone's
 - [ ] Replies in a Sonos room whose speaker cannot play clips (S1): pause the music, speak, put it back
 - [ ] Replies that stay short in a long conversation: after a while each one ends with an offer ("Let me know if you'd like to adjust the volume"), which invites a "yes" that means nothing
@@ -62,13 +65,18 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] Unknown rooms: with the talking tools added, "turn on the lights in the garage" is answered "already on" without a tool call (a prompt line fixes it but costs two music commands in `hobo-eval`; try a larger model)
 - [ ] Remember things without being asked
 - [ ] Something to do and something to answer in one breath: "turn on the kitchen lights and tell me the weather" turns the lights on and only promises the weather (two rewordings of the prompt each cost a music command; the case is in `hobo-eval`, where the larger models tried score lower overall). The three timer tools cost the other such case, "turn off the bedroom lights and what's in the news", which passed before them
-- [ ] Rude mode needs to be a lot more ruder, like sighs, and swear words
+- [ ] "Dim the living room to 20 percent and pause the music" pauses the speaker in the living room, which is not the one playing: the kitchen plays on and the music is said to be paused. The room named for the lights is taken for the music too (the case is in `hobo-eval`). When the speaker was called TV Room the room was left out
+- [ ] A sigh for rude mode that sounds like one: a recording, a WAV file as for the chime
+- [ ] In rude mode the command after a long reply (the news) is sometimes slow to its tool call, 0.9 to 1.5 s where 0.4 is usual. Not looked into: the request for the rude wording may cost the model server part of what it had cached of the conversation
+- [ ] A named timer set in the middle of a conversation is sometimes given something to do that nobody asked for ("set a pasta timer for 8 minutes" after a command about the kitchen lights: `command: "turn on the kitchen lights"`), and then does that without a word in place of ringing. In normal mode too; not in `hobo-eval`, where each command begins a conversation
 
 ## Music
 
+- [ ] more than 50 songs in queue for a playlist thats longer. can we stream in the rest of the playlist after it starts?
+- [ ] Shuffle doesnt seem to work
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
-- [ ] more than 50 songs in queue for a playlist thats longer
+
 
 ## Information
 
