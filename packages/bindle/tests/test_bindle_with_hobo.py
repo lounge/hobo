@@ -411,6 +411,28 @@ async def test_a_command_said_over_a_reply_is_answered_without_being_said_again(
     await rig.stop()
 
 
+async def test_a_pause_in_what_is_said_over_a_held_reply_does_not_end_it():
+    # "No wait", a pause of half a second, and then the rest. The pause is longer than
+    # the quiet that ends a command, and the words before it were once answered alone.
+    rig, assistant, _ = _rig([], pause=True, chunk_seconds=5.0, cancels_echo=True)
+    before_the_pause = 25 * len(SPEECH)
+    texts = iter(["what is stockholm"])
+    rig.engine.stt.transcribe = lambda pcm: next(texts, None) or (
+        "No wait." if len(pcm) <= before_the_pause + 8 * len(SPEECH)
+        else "No wait, turn on the kitchen lights.")
+    rig.start()
+    await _state(rig, State.SPEAKING)
+    rig.audio.say(*[SPEECH] * 25, *[SILENCE] * 7, *[SPEECH] * 25)
+    await until(lambda: rig.audio.pauses)
+    rig.audio.chunk_seconds = 0.01  # the next reply is a short one
+    await rig.turn(timeout=5)
+
+    assert assistant.asked == ["what is stockholm", "turn on the kitchen lights."]
+    assert rig.audio.stops == 1
+    assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
+    await rig.stop()
+
+
 def _slow(assistant, seconds=0.4):
     """Have the assistant take its time, so that there is work to talk over."""
     async def ask(text, on_text=None):
