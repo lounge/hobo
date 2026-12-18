@@ -74,6 +74,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 ## Music
 
 - [ ] Shuffle doesnt seem to work
+- [ ] "Repeat this song" is answered with "which song?" by `qwen3-8b`, where "put this song on repeat" and "loop this song" repeat it. Naming the phrase in the tool's description fixed it and made "go back to the previous track" name a room nobody said (the case is in `hobo-eval`)
 - [ ] Pick music for a mood or occasion ("something calm for dinner")
 - [ ] Move playback from one room or device to another
 
