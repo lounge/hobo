@@ -8,7 +8,16 @@ import openai
 import pytest
 from hobo.config import ConversationConfig, LLMConfig
 from hobo.devices import fake_home
-from hobo.llm import MAX_ROUNDS, RUDE, Assistant, new_client, part_of_day, with_the_hour
+from hobo.llm import (
+    GROANS,
+    MAX_ROUNDS,
+    NAMES,
+    RUDE,
+    Assistant,
+    new_client,
+    part_of_day,
+    with_the_hour,
+)
 from hobo.memory import Memory
 
 
@@ -150,21 +159,95 @@ async def test_a_conversation_starts_fresh_after_a_quiet_while():
 async def test_rude_mode_is_switched_on_and_off_by_the_model():
     client = ScriptedClient(
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "rude"}', "a")])],
-        [_chunk("Fine, genius.")],
+        [_chunk("Rude "), _chunk("mode is on.")],
+        [_chunk("Rude mode is on, "), _chunk("dumbass. Happy now.")],
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "b")])],
         [_chunk("Back to normal.")],
         [_chunk("You are welcome.")],
     )
-    assistant, actions = _assistant(client)
-    await assistant.ask("activate rude mode")
-    await assistant.ask("normal mode")
+    assistant, actions = _assistant(client, pick=lambda names: names[0])
+    spoken = []
+    turn = await assistant.ask("activate rude mode", on_text=spoken.append)
+    # In force from the confirmation of the very turn that switched it. The reply the
+    # model gives is not heard: a groan is, at once, and then the rude wording of it.
+    assert spoken == [GROANS[0] + " ", "Rude mode is on, ", "dumbass. Happy now."]
+    assert turn.reply == f"{GROANS[0]} Rude mode is on, dumbass. Happy now."
+    # The rude wording is asked for on its own, away from the conversation and the tools.
+    asked = client.requests[2]
+    assert asked["messages"][0]["content"] == RUDE and "tools" not in asked
+    assert asked["messages"][-1]["content"] == (
+        f"Asked: activate rude mode\nReply: Rude mode is on.\nName: {NAMES[0]}")
+
+    spoken.clear()
+    await assistant.ask("normal mode", on_text=spoken.append)
+    await assistant.ask("thanks", on_text=spoken.append)
+    assert spoken == ["Back to normal.", "You are welcome."] and actions == []
+    # The prompt is the same in both modes, and the conversation never held an insult:
+    # the model chooses its tools as ever, and has no roasting to carry on with.
+    assert len({r["messages"][0]["content"] for r in client.requests if "tools" in r}) == 1
+    assert _said(client.requests[5]) == ["activate rude mode", "normal mode", "thanks"]
+    assert [m["content"] for m in client.requests[5]["messages"] if m["role"] == "assistant"
+            and m["content"]] == ["Rude mode is on.", "Back to normal."]
+
+
+async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}', "a")])],
+        [_chunk("Kitchen is off.")],
+        [_chunk("Kitchen is off, moron.")],
+        [_chunk("Sure.")],
+        [],  # no rude wording comes
+    )
+    picks = iter([GROANS[1], NAMES[1], GROANS[2], NAMES[2]])  # where the real one picks at random
+    assistant, actions = _assistant(client, pick=lambda _: next(picks))
+    assistant.rude = True
+    turn = await assistant.ask("kitchen off")
+    assert actions == [("set_state", "Kitchen", {"on": False})]
+    assert turn.reply == f"{GROANS[1]} Kitchen is off, moron." and len(turn.calls) == 1
+    assert turn.kept == "Kitchen is off."  # what tells whether it asked something
+    assert client.requests[2]["messages"][-1]["content"].endswith(f"Name: {NAMES[1]}")
+    # A new groan and a new name with each reply, and the reply itself if nothing rude
+    # comes of it, rather than a groan and no more.
+    spoken = []
+    turn = await assistant.ask("thanks", on_text=spoken.append)
+    assert spoken == [GROANS[2] + " ", "Sure."] and turn.reply == f"{GROANS[2]} Sure."
+    assert client.requests[4]["messages"][-1]["content"].endswith(f"Name: {NAMES[2]}")
+    assert assistant.history[-1] == {"role": "assistant", "content": "Sure."}
+
+
+async def test_a_rude_reply_cut_short_leaves_the_reply_in_the_conversation():
+    waiting = asyncio.Event()
+
+    class Hangs(ScriptedClient):
+        async def _create(self, **kwargs):
+            if "tools" not in kwargs:  # the request for the rude wording
+                self.requests.append(kwargs)
+
+                async def stream():
+                    yield _chunk("Kitchen is ")
+                    waiting.set()
+                    await asyncio.sleep(60)
+
+                return stream()
+            return await super()._create(**kwargs)
+
+    client = Hangs(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}', "a")])],
+        [_chunk("Kitchen is off.")],
+        [_chunk("ok")],
+    )
+    assistant, _ = _assistant(client)
+    assistant.rude = True
+    asking = asyncio.create_task(assistant.ask("kitchen off"))
+    await waiting.wait()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    # What was done and answered stays, once, for the next command to refer to.
+    assert [m["role"] for m in assistant.history] == ["user", "assistant", "tool", "assistant"]
+    assert assistant.history[-1]["content"] == "Kitchen is off."
+    assistant.rude = False
     await assistant.ask("thanks")
-    system = [r["messages"][0]["content"] for r in client.requests]
-    # In force from the confirmation of the very turn that switched it.
-    assert [RUDE in s for s in system] == [False, True, True, False, False] and actions == []
-    # And once it is off, the roasting is not left in the conversation as an example.
-    assert _said(client.requests[3]) == ["activate rude mode", "normal mode"]
-    assert _said(client.requests[4]) == ["thanks"]
 
 
 async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_path):

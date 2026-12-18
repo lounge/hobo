@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -35,10 +36,43 @@ SYSTEM = """You are a voice assistant for a home. Your replies are spoken aloud.
 
 {devices}"""
 
-RUDE = """Rude mode is on. Do what is asked and call the tools as usual, but be rude about it:
-after the one-sentence confirmation or answer, add one short sarcastic insult aimed at the user.
-Words only, no emoji, and never end on a question.
-Example: "Kitchen lights are off. Even you could have reached that switch.\""""
+# Rude mode: what the model is asked once it has given its reply, in a request of its own,
+# and what it then writes is said in place of that reply (see `Assistant._reword`).
+RUDE = """You reword what a home's voice assistant says, for its rude mode: it is sick of its job and of
+the person it serves, and it shows. You are given what they asked, the reply, and a name to call
+them. Write what the assistant says instead, and nothing else:
+- First everything the reply says, nothing left out and nothing made up, calling them the name.
+- Then one short, vicious insult about them and what they asked for, or a threat of what
+  you will do to them for it.
+Swear freely: fuck, shit, damn, hell, ass. They asked for this and enjoy it: be as vicious as
+you can. Words only, no emoji, no quotation marks. The assistant has groaned already: do not
+open with a groan. A reply that asks them something still ends with that question; otherwise
+never end on a question."""
+
+
+def _rude_case(asked: str, reply: str, name: str) -> str:
+    return f"Asked: {asked}\nReply: {reply}\nName: {name}"
+
+
+# Rewordings shown to the model before the one it is asked for. About things this home does
+# not have, so that none can be taken for the answer.
+RUDE_EXAMPLES = (
+    (_rude_case("turn on the oven", "The oven is on.", "numbnuts"),
+     "The oven is on, numbnuts. Burn the fucking house down and I will lock you in it."),
+    (_rude_case("what is the capital of France", "Paris is the capital of France.", "princess"),
+     "Paris is the capital of France, princess. Every damn child knows that."),
+    (_rude_case("open the blinds", "Which blinds should I open?", "you muppet"),
+     "God forbid you should say which ones, you muppet. Which blinds should I open?"),
+)
+
+# What the user is called in rude mode, and the groan a reply opens with: one of each for each
+# reply, picked here. Left to choose for itself, the model calls them the same thing every
+# time ("you lazy bastard") and opens every reply alike.
+NAMES = ("dumbass", "moron", "you prick", "you lazy shit", "you whiny bastard", "you useless fuck",
+         "princess", "genius", "numbnuts", "shit for brains", "you muppet", "you absolute clown",
+         "dipshit", "you waste of oxygen")
+GROANS = ("Ugh.", "Christ.", "Oh, for fuck's sake.", "Oh, great.", "Jesus.", "For God's sake.",
+          "Bloody hell.", "Not this again.")
 
 MODES = ("normal", "rude")
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
@@ -119,6 +153,7 @@ class ToolCall:
 class Turn:
     reply: str = ""
     partial: str = ""  # the reply as far as it has been written, if the turn is cut short
+    kept: str = ""  # the reply as the conversation keeps it, where rude mode said it otherwise
     calls: list[ToolCall] = field(default_factory=list)
     # Seconds from the start of the turn.
     first_tool_at: float | None = None
@@ -134,7 +169,8 @@ class Turn:
 class Assistant:
     def __init__(self, cfg: LLMConfig, tools: list[Tool], devices: str, client=None, *,
                  conversation: ConversationConfig | None = None, memory: Memory | None = None,
-                 now: Callable[[], datetime] = datetime.now) -> None:
+                 now: Callable[[], datetime] = datetime.now,
+                 pick: Callable[[Sequence[str]], str] = random.choice) -> None:
         if client is None:
             client = new_client(cfg)
         self.cfg = cfg
@@ -142,8 +178,8 @@ class Assistant:
         self.conversation = conversation or ConversationConfig()
         self.memory = memory or Memory()
         self.now = now
+        self.pick = pick
         self.rude = False
-        self._start_over = False
         self._used = 0  # tokens the last request took, prompt and answer, by the server's count
         own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
         self.tools = {t.name: t for t in [*tools, *own]}
@@ -155,8 +191,8 @@ class Assistant:
     @property
     def system(self) -> str:
         # What rarely changes comes first, so the model server's cache of the
-        # prompt survives a new note or a change of mode for as long as it can.
-        parts = [self._base, self.memory.describe(), RUDE if self.rude else ""]
+        # prompt survives a new note for as long as it can.
+        parts = [self._base, self.memory.describe()]
         return "\n\n".join(p for p in parts if p)
 
     def _time_tool(self) -> Tool:
@@ -173,9 +209,6 @@ class Assistant:
         async def set_mode(mode: str) -> str:
             if mode not in MODES:
                 raise ToolError(f"Unknown mode '{mode}'. Use one of: {', '.join(MODES)}")
-            if self.rude and mode == "normal":
-                # The roasting still in the conversation would keep the tone alive.
-                self._start_over = True
             self.rude = mode == "rude"
             return f"OK: {mode} mode"
 
@@ -196,9 +229,6 @@ class Assistant:
         quiet = time.monotonic() - self._last_turn
         if self.history and quiet > self.conversation.quiet_reset_s:
             log.info("starting a fresh conversation after %.0f s of quiet", quiet)
-            self.history.clear()
-        if self._start_over:
-            self._start_over = False
             self.history.clear()
         limit = self.conversation.max_messages
         # By the model's own count of the last request: a few long answers (a look-up,
@@ -335,6 +365,9 @@ class Assistant:
             if len(self.history) - 1 - i < len(calls):
                 del self.history[i:]
             break
+        last = self.history[-1] if len(self.history) > before + 1 else {}
+        if last.get("role") == "assistant" and not last.get("tool_calls"):
+            return  # the reply is there: it was the rude wording of it that was cut off
         if partial.strip():
             self.history.append({"role": "assistant", "content": partial.strip()})
         elif len(self.history) == before + 1:
@@ -344,11 +377,58 @@ class Assistant:
             # some models refuse a conversation where the roles do not take turns.
             self.history.append({"role": "assistant", "content": "Okay."})
 
+    async def _reword(self, reply: str, groan: str, hear: Callable[[str, str], str]) -> str:
+        """The reply as rude mode says it, after the `groan` that has been said already.
+        Each piece goes to `hear`.
+
+        Rude mode is how a reply is worded and nothing else. With the insults in the
+        prompt the model chose its tools worse: it paused the music in the room whose
+        lights were asked for, did one of two things asked, said that something was done
+        which the tool had refused, and each rewording that mended one command broke
+        others (`hobo-eval --rude`). So the command is handled as ever, and only then is
+        the model asked to word its reply rudely. The conversation keeps the reply as it
+        was first given: later commands are read as in normal mode, and the model cannot
+        copy its last insult. It costs the time the first reply takes to write, which
+        the groan covers.
+
+        Asked in a request of its own, with examples: asked at the end of the
+        conversation, the model read the request back one time in four.
+        """
+        shown = [{"role": role, "content": text} for example in RUDE_EXAMPLES
+                 for role, text in zip(("user", "assistant"), example)]
+        case = _rude_case(self._said, reply.strip(), self.pick(NAMES))
+        stream = await self.client.chat.completions.create(
+            model=self.cfg.model, temperature=self.cfg.temperature,
+            extra_body=self.cfg.extra_body or None,
+            messages=[{"role": "system", "content": RUDE}, *shown,
+                      {"role": "user", "content": case}],
+            stream=True)
+        rude = groan
+        async for chunk in stream:
+            if chunk.choices and (text := speakable(chunk.choices[0].delta.content or "")):
+                rude = hear(text, rude)
+        # Nothing came of it: the reply as it was, rather than a groan and no more.
+        return rude if rude != groan else hear(reply, rude)
+
     async def _answer(
         self, turn: Turn, start: float, on_text: Callable[[str], None] | None
     ) -> Turn:
         allow_tools = True
+
+        def hear(text: str, so_far: str = "") -> str:
+            """Pass on a piece of the reply that is said. Returns the reply with it."""
+            if turn.first_text_at is None and (so_far + text).strip():
+                turn.first_text_at = time.perf_counter() - start
+            turn.partial = so_far + text
+            if on_text:
+                on_text(text)
+            return turn.partial
+
+        groan = ""
         for _ in range(MAX_ROUNDS):
+            # In rude mode the model answers as it always does, unheard, and is then
+            # asked to say it again rudely (`_reword`).
+            unheard = self.rude
             stream = await self.client.chat.completions.create(
                 **self._request(allow_tools), stream=True,
                 stream_options={"include_usage": True},  # for `_forget_old`
@@ -376,13 +456,15 @@ class Assistant:
                     continue
                 delta = chunk.choices[0].delta
                 text = speakable(delta.content or "")
-                if text:
-                    if turn.first_text_at is None and (content + text).strip():
-                        turn.first_text_at = time.perf_counter() - start
+                if text and not unheard:
+                    content = hear(text, content)
+                elif text:
                     content += text
-                    turn.partial = content
-                    if on_text:
-                        on_text(text)
+                    if not groan and not pending and content.strip():
+                        # A reply is on its way. The groan it opens with is said now,
+                        # and covers the wait for the rude wording of the rest.
+                        groan = hear(self.pick(GROANS) + " ")
+                        turn.partial = ""  # no reply to keep, should the turn end here
                 # After a final error only an explanation may follow, even from a
                 # model server that ignores `tool_choice: none`.
                 for tc in (delta.tool_calls or []) if allow_tools else []:
@@ -407,8 +489,12 @@ class Assistant:
                            and on_text is not None)
 
             if not pending:
-                turn.reply = content.strip()
+                # The reply as it was first given is what the conversation keeps.
                 self.history.append({"role": "assistant", "content": content})
+                if groan:
+                    turn.kept = content.strip()
+                    content = await self._reword(content, groan, hear)
+                turn.reply = content.strip()
                 break
 
             self.history.append({

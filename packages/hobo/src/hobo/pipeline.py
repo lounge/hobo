@@ -719,7 +719,9 @@ class Session:
             # A reply that ends in a question is answered without a new wake word, and
             # with `keep_listening` so is every reply: the next command can follow at once.
             # A question is listened to even past the limit on those.
-            self._asked = e.cfg.conversation.follow_up and bool(ASKS.search(turn.reply))
+            # By the reply itself, not by the insult rude mode ends it with.
+            self._asked = e.cfg.conversation.follow_up and bool(
+                ASKS.search(turn.kept or turn.reply))
             # For a reply spoken by a Sonos room, which has just finished it.
             self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())

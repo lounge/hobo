@@ -17,6 +17,7 @@ from hobo.tts import Sentences, spoken
 class FakeAssistant:
     def __init__(self, reply):
         self.reply, self.asked, self.warmed = reply, [], 0
+        self.kept = ""  # the reply before rude mode worded it, if it did
 
     async def warm_up(self):
         self.warmed += 1
@@ -25,7 +26,7 @@ class FakeAssistant:
         self.asked.append(text)
         for word in self.reply.split(" "):
             on_text(word + " ")
-        return Turn(reply=self.reply)
+        return Turn(reply=self.reply, kept=self.kept)
 
 
 def _session(heard, reply, results):
@@ -90,6 +91,18 @@ async def test_a_question_is_recognised_by_how_the_reply_ends():
                         ("Which one? \U0001f60a", True), ("Done.", False),
                         ("Why not? It is off now.", False)]:
         session, sent, _ = _session("the lights", reply, ["end"])
+        await session.on_wake()
+        await session.on_audio(b"a")
+        await session._turn
+        assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
+
+
+async def test_in_rude_mode_a_question_is_recognised_by_the_reply_and_not_the_insult():
+    for reply, kept, asks in [
+            ("Ugh. Which room, genius? You useless fuck.", "Which room?", True),
+            ("Ugh. Done, genius. Happy now?", "Done.", False)]:
+        session, sent, assistant = _session("the lights", reply, ["end"])
+        assistant.kept = kept
         await session.on_wake()
         await session.on_audio(b"a")
         await session._turn

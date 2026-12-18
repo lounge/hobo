@@ -154,8 +154,8 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
     for i, (text, expected) in enumerate(CASES):
         home, actions = fake_home()
         assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
-        # The insults must not cost a command: rude mode is a longer prompt, and one
-        # that asks for more than the confirmation.
+        # The insults must not cost a command: rude mode is to word the reply and
+        # leave the tools alone.
         assistant.rude = rude
         for said in [text] if isinstance(text, str) else text:
             turn = await assistant.ask(said)
