@@ -284,6 +284,8 @@ class Session:
         # With `pause_on_speech`: the bindle has been told to hold the reply, because
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
+        # The reply being given is spoken by a Sonos room, which cannot be held.
+        self._in_a_room = False
         # A command heard whole over a held reply. The bindle is told to stop and
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
@@ -435,7 +437,7 @@ class Session:
 
         Not at the first sound of a voice: music and talk in the room are that all the
         time, and held a reply at every other word."""
-        if self._held:
+        if self._held or self._in_a_room:
             return
         self._held = True
         self._left, self._quiet_at = max(0.0, self._quiet_at - time.monotonic()), math.inf
@@ -628,6 +630,7 @@ class Session:
         self._reply += 1
         reply = self._reply
         self._saying = ""
+        self._in_a_room = False
         await self._tell(Msg.LISTENING_END, no)
 
         if text is None:
@@ -678,6 +681,13 @@ class Session:
                 if first_audio_ms is None:
                     first_audio_ms = since()
                     saying = await self._say_on_sonos(e.tts.sample_rate)
+                    if saying:
+                        # A hold begun while Hobo was working ends here. The room
+                        # speaks on whatever the bindle is told, and the bindle sends
+                        # no audio over it: nobody would be heard to finish, and the
+                        # bindle would wait for ever to be told to play on.
+                        self._in_a_room = True
+                        await self._play_on()
                     # `remote`: no audio follows, and the reply ends when `speak_end` comes.
                     await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate,
                                      **({"remote": True} if saying else {}))
