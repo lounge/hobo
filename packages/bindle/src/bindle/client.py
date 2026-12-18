@@ -137,12 +137,23 @@ class Bindle:
         self._replied, self._error, self._heard = False, None, ""
         self._set(State.LISTENING)
 
-    def _hush(self) -> None:
-        """Stop the speaker at once, and stop waiting for it to finish."""
+    def _stop_waiting(self) -> None:
+        """Stop waiting for the reply to have played."""
         if self._ending:
             self._ending.cancel()
             self._ending = None  # at once: the next reply's end must not be taken for it
+
+    def _hush(self) -> None:
+        """Stop the speaker at once, and stop waiting for it to finish."""
+        self._stop_waiting()
         self.audio.stop()
+
+    async def _listen_on(self) -> None:
+        """Listen for what the person says next, as if the wake word had been said."""
+        self._turn += 1
+        # Announced before the state changes, so no audio can reach Hobo first.
+        await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
+        self._set(State.LISTENING)
 
     async def _end_reply(self, listen: bool, trouble: str | None = None) -> None:
         """Let the reply play out, then listen for the answer or for the wake word. The
@@ -154,10 +165,7 @@ class Bindle:
         if turn != self._turn:
             return  # interrupted meanwhile: the next command is already being heard
         if listen:
-            self._turn += 1
-            # Announced before the state changes, so no audio can reach Hobo first.
-            await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
-            self._set(State.LISTENING)
+            await self._listen_on()
         else:
             self._finish_turn(trouble)
 
@@ -226,9 +234,7 @@ class Bindle:
     async def _lost(self) -> None:
         """The connection has gone, perhaps in the middle of a turn."""
         mid_turn = self.state in (State.LISTENING, State.WAITING, State.SPEAKING)
-        if self._ending:
-            self._ending.cancel()
-            self._ending = None  # at once: the next reply's end must not be taken for it
+        self._stop_waiting()
         self._set(State.OFFLINE)
         self.audio.resume()  # nobody is left to say so
         # What had arrived of a reply is still playing, and the wake word must not be
@@ -302,9 +308,7 @@ class Bindle:
                 self._hush()
                 self._replied = True  # it did answer; being cut off is no trouble
                 if data.get("listen"):
-                    self._turn += 1
-                    await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
-                    self._set(State.LISTENING)
+                    await self._listen_on()
                 else:
                     self._finish_turn()
         elif kind is Msg.LOOK:

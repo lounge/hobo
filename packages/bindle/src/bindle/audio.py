@@ -99,7 +99,7 @@ class SoundDeviceAudio:
             if not frames.full():  # if the consumer stalls, drop audio; never block capture
                 frames.put_nowait(data)
 
-        def callback(indata, n, time, status) -> None:
+        def callback(indata, n, _time, status) -> None:
             data = bytes(indata)
             if self._echo:
                 # Here, on the microphone's own thread: the canceller needs each side

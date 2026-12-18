@@ -1,3 +1,6 @@
+"""The `bindle` command: the client with a real microphone and speaker, or with WAV
+files in their place for one turn without either."""
+
 from __future__ import annotations
 
 import argparse
