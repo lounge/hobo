@@ -85,6 +85,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A turn cut off by "stop" or a new wake word stops the tools it had started, and the conversation keeps each call with what came of it ("stopped part-way" for one still at work). A tool went on after the turn had ended, and the whole round of calls was dropped from the conversation, so "no, the kitchen" had nothing to correct
 - [x] A playlist that is not the user's is looked for on all of Spotify: asked for as a playlist, one by Spotify or anyone else was never found, and a song or an album of the name played in its place
 - [x] A light change that one system makes and the other fails (Hue and Plejd lights in one room) is said to be partly done, and "undo" puts back what did change: it was said to have failed, and left out of undo
+- [x] `config/turns.jsonl` stays short across restarts: it was written anew only once one run of Hobo had added a hundred turns, so restarts that each added fewer let it grow for ever. Only its owner can read it, as with the other files Hobo keeps
 
 ## Talking
 

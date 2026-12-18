@@ -31,6 +31,29 @@ def test_only_the_last_are_kept_and_the_file_does_not_grow_for_ever(tmp_path):
     assert not list(tmp_path.glob(".*.tmp"))
 
 
+def test_the_file_does_not_grow_over_restarts_that_each_add_a_few(tmp_path):
+    path = tmp_path / "turns.jsonl"
+    for run in range(10):  # each run of Hobo answers two commands
+        turns = KeptTurns(path, kept=3)
+        for n in range(2):
+            turns.append({"heard": f"command {run}.{n}"})
+        assert len(_lines(path)) <= 6
+    assert [t["heard"] for t in KeptTurns(path, kept=3)] == [
+        "command 8.1", "command 9.0", "command 9.1"]
+
+
+def test_only_its_owner_can_read_the_file(tmp_path):
+    path = tmp_path / "turns.jsonl"
+    KeptTurns(path, kept=2).append({"heard": "unlock the door"})
+    assert path.stat().st_mode & 0o777 == 0o600
+    for n in range(4):  # written anew, too
+        KeptTurns(path, kept=2).append({"heard": f"command {n}"})
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)  # as one was written before
+    KeptTurns(path, kept=2)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
 def test_a_line_cut_off_half_way_does_not_cost_the_rest(tmp_path):
     path = tmp_path / "turns.jsonl"
     path.write_text('{"heard": "one"}\n{"heard": "tw\n[1, 2]\n{"heard": "three"}\n',

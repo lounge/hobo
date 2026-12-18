@@ -242,8 +242,9 @@ home and the log, each as it changes.
 - The log can be narrowed to warnings or errors, and to the lines with the words
   typed in its box ("kitchen stt").
 - The last 50 turns are kept in `config/turns.jsonl`, so they are there again
-  after a restart. They are what was said in the home: delete the file to forget
-  them. Nothing is kept with `--dry-run` or without a dashboard.
+  after a restart. They are what was said in the home: only you can read the
+  file, and deleting it forgets them. Nothing is kept with `--dry-run` or
+  without a dashboard.
 - It only shows: nothing can be said or changed through it.
 - It is served to Hobo's own machine and no other.
 - `dashboard_port` under `[server]` moves it, and `0` switches it off.
