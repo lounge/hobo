@@ -8,6 +8,7 @@ dependencies = [
     "numpy>=1.26",
     "openwakeword>=0.6",
     "onnxruntime>=1.17",  # runs the wake word models; openwakeword is told to use ONNX
+    "pymicro-wakeword>=2.5",  # runs a microWakeWord model, as a microcontroller would
     "sounddevice>=0.5",
     "websockets>=13",
     "livekit>=1.0",

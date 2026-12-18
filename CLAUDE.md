@@ -32,7 +32,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 Three packages under `packages/`:
 
 - `protocol`: the message types shared by both sides. Its module docstring is the specification of a turn, of interruption and of turn numbers. Read it before changing either side.
-- `bindle`: the client. `client.py` is a state machine (`OFFLINE` until Hobo has taken it, then `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. `audio.py` holds the real and the file-based microphone and speaker (which can be paused and played on), `camera.py` the camera, which takes one picture when Hobo asks (`look`) and, if the number it was given is no camera's at the moment, takes it with the last camera there is, `echo.py` the WebRTC echo canceller, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`.
+- `bindle`: the client. `client.py` is a state machine (`OFFLINE` until Hobo has taken it, then `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. `audio.py` holds the real and the file-based microphone and speaker (which can be paused and played on), `camera.py` the camera, which takes one picture when Hobo asks (`look`), `echo.py` the WebRTC echo canceller, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`, or microWakeWord with `hey_hobo.tflite` (`wake_word = "hey_hobo.tflite"`): the same phrase as a microcontroller would run it, kept to compare the two.
 - `hobo`: the server, in layers:
   - `server.py`: one WebSocket per bindle. `build_engine` loads the models and the home once; each connection gets a `Session`.
   - `pipeline.py`: `Session` runs one bindle's turns: endpointing (VAD), transcription, the LLM, and speech synthesized sentence by sentence while the LLM is still writing. It also listens for "stop" over a reply. `Engine` holds what all bindles share; `exclusive` runs each blocking model call in a thread, one at a time per model.
@@ -60,7 +60,7 @@ Three packages under `packages/`:
 
 - `config/config.toml` is in git. `config/secrets.toml`, `sonos_tokens.json`, `plejd_site.json`, `memory.json` and `timers.json` are not; the setup commands write them. `HOBO_CONFIG_DIR` moves the folder, which otherwise is `config/` under the current directory, so run commands from the repository root.
 - `models/` (voice model, wake word training data) and `rec/` are not in git.
-- `tools/train_wake_word.py` is a standalone uv script with its own dependencies, not part of the workspace. It downloads about 28 GB and runs for an hour or two; do not run it casually.
+- `tools/train_wake_word.py` is a standalone uv script with its own dependencies, not part of the workspace. It downloads about 28 GB and runs for an hour or two; do not run it casually. `tools/train_micro_wake_word.py` beside it trains the microWakeWord model on the same clips (it imports the first script for them) and its `test` prints the two models side by side.
 - Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket connections that send an `Origin` header (a browser).
 
 ## Style

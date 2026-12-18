@@ -1,0 +1,17 @@
+{
+  "type": "micro",
+  "wake_word": "hey hobo",
+  "author": "tools/train_micro_wake_word.py",
+  "model": "hey_hobo.tflite",
+  "trained_languages": [
+    "en"
+  ],
+  "version": 2,
+  "micro": {
+    "probability_cutoff": 0.9133,
+    "feature_step_size": 10,
+    "sliding_window_size": 5,
+    "tensor_arena_size": 30000,
+    "minimum_esphome_version": "2024.7.0"
+  }
+}

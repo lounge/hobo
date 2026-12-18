@@ -107,7 +107,9 @@ it again.
   With `false`, only the wake word interrupts a reply.
 - `interrupt`: `false` switches interrupting off.
 - `wake_threshold`: lower misses fewer calls, higher gives fewer false ones.
-- `wake_word`: the path of another openWakeWord `.onnx` model.
+- `wake_word`: the path of another openWakeWord `.onnx` model, or
+  `"hey_hobo.tflite"` for the same phrase as a microWakeWord model (below).
+  The path of another `.tflite` model works too, with its `.json` beside it.
 - `input_device`, `output_device`: the microphone and the speaker, by name or
   number. Without them, the system's own.
 - `camera`: the camera's number, or the path of a picture to send in its
@@ -243,6 +245,28 @@ uv run tools/train_wake_word.py all --recordings me.m4a \
   phrase fifty times, with a pause after each. Give one per person.
 - The model may not be used commercially: part of its training data is
   licensed CC BY-NC-SA.
+
+A second model of the same phrase comes with the bindle: `hey_hobo.tflite`, a
+[microWakeWord](https://github.com/kahrendt/microWakeWord) model, the kind a
+microcontroller such as an ESP32-S3 can run. It is there to be compared with
+the first one. `wake_word = "hey_hobo.tflite"` under `[bindle]` wakes the
+bindle with it, run as the board would run it.
+
+To train that one again, on the clips the command above has made:
+
+```sh
+uv run tools/train_micro_wake_word.py all \
+    --out packages/bindle/src/bindle/hey_hobo.tflite
+```
+
+- Downloads about 6 GB more, keeps about 35 GB in
+  `models/wake-word-training/micro/` and takes half an hour.
+- Its `test` step plays the model the same voices and the same hours of talk
+  as `train_wake_word.py test` plays the first one, and prints the two side by
+  side.
+- `hey_hobo.json` beside the model is what ESPHome's `micro_wake_word` asks
+  for. Its `tensor_arena_size` is a guess until a board has loaded the model.
+- The same licence applies.
 
 ## Without a microphone
 

@@ -12,7 +12,7 @@ from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
 from .client import Bindle
 from .config import load_config
-from .wakeword import WakeWord, phrase
+from .wakeword import load, phrase
 
 
 async def _run(args: argparse.Namespace) -> str | None:
@@ -20,7 +20,7 @@ async def _run(args: argparse.Namespace) -> str | None:
     cfg = load_config()
     if args.hobo:
         cfg.hobo_url = args.hobo
-    wake = WakeWord(cfg.wake_word, cfg.wake_threshold)
+    wake = load(cfg.wake_word, cfg.wake_threshold)
     if args.wav_in:
         audio = WavAudio(args.wav_in, args.wav_out)
     else:

@@ -13,7 +13,9 @@ class BindleConfig:
     id: str = "mac"
     hobo_url: str = "ws://127.0.0.1:8765"
     token: str = ""
-    wake_word: str = "hey_hobo"  # or the path of another openWakeWord .onnx model
+    # Or "hey_hobo.tflite", the same phrase as a microWakeWord model, or the path of
+    # another model of either kind (.onnx, .tflite).
+    wake_word: str = "hey_hobo"
     wake_threshold: float = 0.5
     # While the assistant is working or talking it goes on listening: "stop" cuts it
     # off, and so does the wake word, which starts a new command.
