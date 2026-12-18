@@ -707,6 +707,11 @@ class Sonos:
                 # itself and answers with an error (UPnP 402).
                 return (f"OK: {speaker.player_name} and {other.player_name} already play "
                         f"together ({_where(speaker.group)})")
+            if self._state(speaker) == "PLAYING" and self._state(other) != "PLAYING":
+                # The music is what the rooms are to share. The model names them
+                # in the order they were said ("connect the bedroom to the living
+                # room"), and the room with the music would go silent with the other.
+                speaker, other, leader = other, speaker, speaker.group.coordinator
             # From here it plays what the others do, not its own queue. A playlist
             # still being queued there stops: the speaker refuses more tracks once it
             # follows another (UPnP 800). A batch on its way is waited out first.

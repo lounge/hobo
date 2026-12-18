@@ -570,6 +570,18 @@ async def test_group_and_ungroup(sonos):
     assert sonos.log == [("join", "Bedroom", "Kitchen"), ("unjoin", "Bedroom")]
 
 
+async def test_a_silent_room_joins_the_one_with_music_whichever_is_named_first(sonos):
+    # "Connect the kitchen to the bedroom", with music in the kitchen only.
+    assert await sonos.sonos_group("kitchen", with_room="bedroom") == "OK: Bedroom joined Kitchen"
+    assert sonos.log == [("join", "Bedroom", "Kitchen")]
+    # With music in both, or in neither, it is as asked.
+    del sonos.log[:]
+    await sonos.sonos_group("bedroom", with_room="living room")
+    sonos.speakers[0].state = "PLAYING"
+    await sonos.sonos_group("kitchen", with_room="bedroom")
+    assert sonos.log == [("join", "Bedroom", "Living Room"), ("join", "Kitchen", "Bedroom")]
+
+
 async def test_rooms_that_already_play_together_are_not_joined_again(sonos):
     # The room that leads the others would be told to follow itself, which it refuses.
     bedroom, kitchen, living = sonos.speakers
