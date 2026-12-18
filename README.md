@@ -99,7 +99,8 @@ A long conversation loses its oldest half, so it never outgrows the context.
   wait": Hobo gives you a little longer to go on than it does after a command.
 
 Without `pause_on_speech`, "no, ..." silences the reply; say what you meant
-again when it is quiet. A "stop" that lands on a loud word can be missed: say
+again when it is quiet. "Stop the music" or "cancel my alarm" said over a reply
+is that whole command, not "the music". A "stop" that lands on a loud word can be missed: say
 it again.
 
 ### Bindle `[bindle]`

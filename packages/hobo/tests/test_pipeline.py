@@ -527,6 +527,24 @@ def test_what_cuts_in_on_a_reply_without_the_wake_word():
         assert cuts_in(text) is None, text
 
 
+def test_a_command_that_begins_with_stop_is_kept_whole():
+    # It was "the music" that the model was asked, and "the timer".
+    for text in ("Stop the music.", "Cancel my alarm", "Okay, stop playing music",
+                 "Hobo, stop the music."):
+        assert cuts_in(text) == text.removeprefix("Hobo, "), text
+    # Said apart, the lead-in is still only that; and "stop stop" is no command.
+    assert cuts_in("Cancel. Play some jazz.") == "Play some jazz."
+    assert cuts_in("Stop stop.") == "" and cuts_in("Cancel, stop.") == ""
+
+
+async def test_stop_the_music_said_after_the_wake_word_over_a_reply_is_asked_whole():
+    session, _, assistant = _session("Stop the music.", "Okay.", ["end"])
+    await session.on_wake(interrupted=True, turn=2)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["Stop the music."]
+
+
 def _long_reply(heard_over_it):
     """A session part-way through a long reply, with `heard_over_it` to be transcribed
     from what the bindle sends meanwhile."""

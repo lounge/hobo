@@ -99,6 +99,9 @@ def declines(text: str) -> bool:
 # Said first over a reply, these cut it off too, with something else to say after:
 # "no, I meant Gothenburg".
 LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
+# Of these, a lead-in run straight into what follows is part of a command: "stop the
+# music", "cancel my alarm". Only one said apart ("stop, what's the weather?") is cut off.
+TAKES_AN_OBJECT = {"stop", "cancel"}
 
 
 # Not acted on until the person has finished: half-way through, "nobody" and "waiter"
@@ -126,7 +129,8 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     """How something heard over the assistant's work or its reply, without the wake
     word, interrupts it. None: it does not, and is not for the assistant. "": it asks
     for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
-    as far as it was heard.
+    as far as it was heard, or all of it for a command that begins with "stop" or
+    "cancel" ("stop the music").
     `unfinished` is for what someone has said so far, while they are still talking."""
     words = _words(text).split()
     while words and words[0] in POLITE - {"no"}:
@@ -146,8 +150,15 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     for lead in LEAD:
         if said.startswith(lead + " "):
             # As it was said, capitals and all, from where the lead-in ends.
-            rest = text.split(None, len(text.split()) - len(words) + len(lead.split()))[-1]
+            skipped = len(text.split()) - len(words) + len(lead.split())
+            rest = text.split(None, skipped)[-1]
             again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
+            if again == "":
+                return ""
+            # Whisper writes a comma, or a full stop, where the voice paused.
+            apart = not text.split()[skipped - 1][-1].isalnum()
+            if lead in TAKES_AN_OBJECT and not apart:
+                return text  # "stop the music" is that, and not "the music"
             return again if again is not None else rest if is_command(rest) else ""
     return None
 
