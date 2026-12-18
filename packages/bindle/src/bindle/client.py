@@ -184,7 +184,9 @@ class Bindle:
         if connect is None:
             import websockets
 
-            connect = lambda: websockets.connect(self.cfg.hobo_url, max_size=2**22)
+            def connect():
+                return websockets.connect(self.cfg.hobo_url, max_size=2**22)
+
         while True:
             try:
                 async with connect() as ws:

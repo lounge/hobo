@@ -41,9 +41,11 @@ async def test_what_is_heard_after_the_command_is_sent_on_unless_it_is_the_reply
     rig = Rig([WAKE] + [SPEECH] * 300, [hobo], chunk_seconds=0.1, cancels_echo=cancels_echo)
     await rig.turn()
     events = rig.links[0].events
-    audio_after = lambda message: [
-        item for what, item in events[events.index(("delivered", message)):]
-        if what == "sent" and is_audio(item)]
+
+    def audio_after(message):
+        return [item for what, item in events[events.index(("delivered", message)):]
+                if what == "sent" and is_audio(item)]
+
     # While Hobo works, for it to hear a "stop" in.
     assert audio_after(encode(Msg.LISTENING_END, turn=1))
     # While the reply plays, only if the reply itself is not in it.

@@ -185,7 +185,7 @@ async def test_a_plain_stop_over_a_reply_silences_it():
 
 async def test_after_a_stop_the_next_command_needs_no_wake_word_with_keep_listening():
     rig, assistant, _ = _rig(["what is stockholm", "Stop.", "lights off"],
-                                keep_listening=True, chunk_seconds=5.0, cancels_echo=True)
+                             keep_listening=True, chunk_seconds=5.0, cancels_echo=True)
     rig.start()
     while rig.bindle.state is not State.SPEAKING:
         await asyncio.sleep(0.001)

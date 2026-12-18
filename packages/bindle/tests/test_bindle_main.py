@@ -105,8 +105,7 @@ async def test_a_recording_is_played_and_the_reply_saved(tmp_path, monkeypatch, 
     monkeypatch.setattr("bindle.audio.FRAME_SECONDS", 0.002)
     monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
     monkeypatch.setattr(bindle_main, "WakeWord", lambda *_: FakeWake(word=wake))
-    monkeypatch.setattr(bindle_main, "Bindle", functools.partial(Bindle,
-                                                                       connect=rig.connect))
+    monkeypatch.setattr(bindle_main, "Bindle", functools.partial(Bindle, connect=rig.connect))
     args = argparse.Namespace(hobo=None, wav_in=str(tmp_path / "in.wav"),
                               wav_out=str(tmp_path / "out.wav"), timeout=2)
     assert await bindle_main._run(args) == problem

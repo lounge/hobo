@@ -198,7 +198,7 @@ class Rig:
 
         self.connect = connect or connect_to_hobo
         self.bindle = Recording(BindleConfig(token="t"), self.audio, self.wake,
-                                   connect=self.connect)
+                                connect=self.connect)
         self.wake.bindle = self.bindle
         self.task = None
 
