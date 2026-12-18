@@ -232,19 +232,20 @@ class Engine:
         """Carry out the command a timer was set with, as if it were said now. Returns
         what to tell the user if it could not be done, and "" if it was."""
         asker.set(timer.bindle)
+        could_not = f"I could not {timer.command}, as you asked me to do now."
         try:
             # By an assistant of its own: it is no part of any bindle's conversation.
             turn = await self.new_assistant().ask(timer.command)
         except Exception:  # the model server is away, for one
             log.exception("could not '%s', set for now", timer.command)
-            return f"I could not {timer.command}, as you asked me to do now."
+            return could_not
         done = [call.name for call in turn.calls if call.ok]
         # A timer set from here would be the command putting itself off for ever.
         if done and len(done) == len(turn.calls) and "set_timer" not in done:
             log.info("did '%s', set for now -> %s | %r", timer.command, done, turn.reply)
             return ""
         log.warning("could not '%s', set for now: %r", timer.command, turn.reply)
-        return f"I could not {timer.command}, as you asked me to do now."
+        return could_not
 
 
 class Session:

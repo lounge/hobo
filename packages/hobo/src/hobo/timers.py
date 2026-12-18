@@ -74,6 +74,12 @@ def _left(seconds: float) -> str:
     return " ".join(f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in parts) or "no time"
 
 
+def _tidy(value) -> str:
+    """A name or a command as the model gave it, which may be null, a number, or have
+    line breaks and runs of spaces in it."""
+    return " ".join(str(value or "").split())
+
+
 def _number(value) -> float:
     """A model writes a number as 10, "10" or null, as it pleases."""
     try:
@@ -206,7 +212,7 @@ class Timers:
         if len(self.timers) >= MAX_TIMERS:
             raise ToolError("Too many timers are set. Ask the user which to cancel first.",
                             final=True)
-        command = " ".join(str(command or "").split()).rstrip(".")
+        command = _tidy(command).rstrip(".")
         # A model fills in what it was not asked: a command with no word of what the
         # user said in it ("wake me at 7" with the example's lights to turn off) is not
         # theirs. Nor is waking or reminding something to do: that is the timer itself.
@@ -214,8 +220,7 @@ class Timers:
         if (said and not said & set(re.findall(r"[a-z]{4,}", command.lower()))
                 or re.match(r"(wake|remind|alarm)", command, re.IGNORECASE)):
             command = ""
-        timer = Timer(due.timestamp(), asker.get(), " ".join(str(name or "").split()),
-                      " ".join(str(reminder or "").split()).rstrip("."),
+        timer = Timer(due.timestamp(), asker.get(), _tidy(name), _tidy(reminder).rstrip("."),
                       0 if at else max(1, round(length)), command)
         self.timers.append(timer)
         self._save()
@@ -242,7 +247,7 @@ class Timers:
     async def cancel_timer(self, name: str | None = "") -> str:
         if not self.timers:
             raise ToolError("No timers are set.")
-        name = " ".join(str(name or "").split())
+        name = _tidy(name)
         everything = name.lower() in ("all", "all timers", "everything")
         if everything or (not name and len(self.timers) == 1):
             found = list(self.timers)
