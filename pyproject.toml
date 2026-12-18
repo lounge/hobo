@@ -24,6 +24,10 @@ testpaths = ["packages"]
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.lint]
+# The rules ruff runs unasked do not check the length of a line, nor a lambda given a name.
+extend-select = ["E501", "E731"]
+
 [tool.uv]
 # openwakeword asks for tflite-runtime on Linux, which has no wheels for Python 3.12.
 # The bindle uses the ONNX models instead, so leave it out.
