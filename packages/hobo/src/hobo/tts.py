@@ -18,6 +18,10 @@ CHIME_SECONDS = 5.0  # of a sound of one's own, at most: it comes before every t
 
 # A sentence ends at . ! ? followed by space; ignore decimals like "21.5".
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# A sigh as a model may write one: "*sigh*", "*sighs heavily*", "(groan)".
+_SIGH = re.compile(r"[*(\[]\s*(?:\w+\s+)?(?:sigh|groan)s?(?:\s+\w+)?\s*[*)\]]", re.IGNORECASE)
+# The asterisks around a word, as in "*Ugh.*": the voice reads each out as "asterisk".
+_STARS = re.compile(r"\*+(?=\w)|(?<=[\w.,!?])\*+")
 
 
 class Sentences:
@@ -35,6 +39,14 @@ class Sentences:
     def flush(self) -> list[str]:
         rest, self._buf = self._buf.strip(), ""
         return [rest] if rest else []
+
+
+def spoken(text: str) -> str:
+    """A sentence as the voice is given it: without a sigh the model has written, for
+    which the voice says "asterisk sigh asterisk", and without the asterisks around
+    other words. The sigh is left out and not made a sound: one made of noise was
+    tried, and was no sigh."""
+    return " ".join(_STARS.sub("", _SIGH.sub(" ", text)).split())
 
 
 def chime(rate: int, sound: bool | str = True) -> bytes:
@@ -86,7 +98,10 @@ class KokoroTTS:
 
     def synthesize(self, text: str) -> bytes:
         """Blocking; call it from a worker thread."""
-        samples, rate = self._kokoro.create(text, voice=self.cfg.voice, speed=self.cfg.speed,
+        words = spoken(text)
+        if not re.search(r"\w", words) and words != text.strip():
+            return b""  # a sigh and nothing else
+        samples, rate = self._kokoro.create(words, voice=self.cfg.voice, speed=self.cfg.speed,
                                             lang="en-us")
         self.sample_rate = rate
         return (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()

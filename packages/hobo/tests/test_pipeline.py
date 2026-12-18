@@ -11,7 +11,7 @@ import pytest
 from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine, Session, cuts_in, is_command, is_stop, may_cut_in
-from hobo.tts import Sentences
+from hobo.tts import Sentences, spoken
 
 
 class FakeAssistant:
@@ -170,6 +170,17 @@ def test_sentences_split_streamed_text():
         out += s.feed(piece)
     assert out == ["It is 21.5 degrees.", "The lights are off!"]
     assert s.flush() == ["Ok"] and s.flush() == []
+
+
+def test_the_voice_is_spared_a_written_sigh_and_the_asterisks():
+    assert spoken("*sigh* The kitchen is off, genius.") == "The kitchen is off, genius."
+    assert spoken("(sighs heavily) Fine.") == "Fine." and spoken("*groan*") == ""
+    assert spoken("Fine. [deep sigh] It is on.") == "Fine. It is on."
+    # Around other words the asterisks go, or each would be read out as "asterisk".
+    assert spoken("*Ugh.* That is **really** bright.") == "Ugh. That is really bright."
+    # Talk of sighs is not one, and a sum keeps its sign.
+    assert spoken("No sighs here: 3 * 4 is 12.") == "No sighs here: 3 * 4 is 12."
+    assert spoken("-") == "-"  # left for the voice to refuse
 
 
 async def test_a_bindle_leaving_mid_reply_ends_the_turn_quietly(caplog):
