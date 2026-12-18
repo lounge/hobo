@@ -81,6 +81,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] "Tomorrow" and the part of the day are taken from near the time that was said: "remind me at 9 to plan tomorrow's meeting" was set for the next day, "Good night, wake me up at 7" for 19:00, and "what's the weather tonight? ... wake me at 7", which reaches the timer as one, for the evening. After midnight "wake me at 7 tomorrow" is the morning ahead, not thirty hours away
 - [x] Timers ring side by side: saying one waits until its bindle is free, and one bindle in a long conversation held up every other bindle's timers, and those set to do something. A failed write of `config/timers.json` no longer ends the loop that rings them: they ring on, and only a restart loses what changed
 - [x] "Everywhere" is where the music goes only when it is said of the music: "turn on the lights everywhere and play jazz in the kitchen" played jazz in every room. A part of the command about the lights is not looked in, and a room the user names for the music is the one meant. Music that is not found leaves the rooms as they were, where they had been grouped for it first
+- [x] A "No." over a reply that says "now" or "not" stops it: Hobo told its own voice in the microphone by letters, and took the "no" for its own
 
 ## Talking
 

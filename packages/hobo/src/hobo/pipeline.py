@@ -485,8 +485,10 @@ class Session:
             return  # the turn ended, or was interrupted, while this was transcribed
         rest = cuts_in(text, unfinished)
         # Its own voice, where the bindle did not get all of it out of the
-        # microphone: a reply that says "stop" must not stop itself.
-        own = _words(text) in _words(self._saying)
+        # microphone: a reply that says "stop" must not stop itself. Word by word:
+        # a "No." over a reply that says "now" or "not" is the person's.
+        heard = _words(text)
+        own = bool(heard) and f" {heard} " in f" {_words(self._saying)} "
         if rest is None or own:
             log.debug("[%s] overheard %r", self.name, text)
             if not unfinished:

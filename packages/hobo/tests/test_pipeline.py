@@ -613,6 +613,21 @@ async def test_a_reply_that_says_stop_does_not_stop_itself():
     await session.close()
 
 
+async def test_its_own_voice_is_told_by_words_and_not_by_letters():
+    # "no" is in "now" and in "not", but a "No." over this reply was not said by it.
+    session, sent, _, start = _long_reply("No.")
+    original = session.assistant.ask
+
+    async def ask(text, on_text=None):
+        on_text("Not now. ")
+        return await original(text, on_text)
+
+    session.assistant.ask = ask
+    await start()
+    await asyncio.wait_for(asyncio.gather(session._turn, return_exceptions=True), 2)
+    assert session._turn.cancelled() and sent[-1]["type"] == "stop"
+
+
 async def test_stop_after_the_wake_word_over_a_reply_ends_the_listening():
     session, sent, assistant = _session("Stop.", "unused", ["end"])
     session.engine.cfg.conversation.keep_listening = True
