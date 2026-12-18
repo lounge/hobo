@@ -20,6 +20,7 @@ class EchoCanceller:
         self._frame = AudioFrame
         self._apm = AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
         self._played = b""  # played audio not yet a whole step
+        self._resampled: Resampler | None = None  # for played audio not at MIC_RATE
         # Steps of played audio the canceller has been told of and the microphone has
         # not yet caught up with. See clean().
         self._ahead = 0
@@ -28,7 +29,9 @@ class EchoCanceller:
     def played(self, pcm: bytes, rate: int) -> None:
         """Tell it what goes to the speaker, as it goes. From the player's thread."""
         if rate != MIC_RATE:
-            pcm = _resample(pcm, rate, MIC_RATE)
+            if not self._resampled or self._resampled.rate != rate:
+                self._resampled = Resampler(rate, MIC_RATE)
+            pcm = self._resampled(pcm)
         pcm = self._played + pcm
         whole = len(pcm) - len(pcm) % MIC_STEP
         self._played = pcm[whole:]
@@ -66,10 +69,28 @@ class EchoCanceller:
         return bytes(out)
 
 
-def _resample(pcm: bytes, rate: int, to: int) -> bytes:
-    samples = np.frombuffer(pcm, dtype=np.int16)
-    if not len(samples):
-        return b""
-    count = max(1, round(len(samples) * to / rate))
-    at = np.linspace(0, len(samples) - 1, count)
-    return np.interp(at, np.arange(len(samples)), samples).astype(np.int16).tobytes()
+class Resampler:
+    """Linear resampling of audio that comes in pieces, as one stream.
+
+    The player gives the canceller what it plays 10 ms at a time. Resampled each on its
+    own, every piece was stretched to begin and end on a sample of its own, and the
+    seams between them came 100 times a second: a buzz in what the canceller was told
+    was played, which is not in what the microphone hears. Here each piece goes on
+    from where the last one ended."""
+
+    def __init__(self, rate: int, to: int) -> None:
+        self.rate = rate
+        self._step = rate / to  # samples in for each sample out
+        self._last = np.zeros(0, dtype=np.int16)  # the piece before's last sample
+        self._at = 0.0  # where the next sample out falls, from the start of `_last`
+
+    def __call__(self, pcm: bytes) -> bytes:
+        samples = np.concatenate([self._last, np.frombuffer(pcm, dtype=np.int16)])
+        end = len(samples) - 1  # nothing beyond the last sample in can be worked out yet
+        if end < self._at:
+            self._last, self._at = samples[-1:], self._at - max(0, end)
+            return b""
+        at = self._at + self._step * np.arange(int((end - self._at) / self._step) + 1)
+        out = np.interp(at, np.arange(len(samples)), samples)
+        self._last, self._at = samples[-1:], at[-1] + self._step - end
+        return np.round(out).astype(np.int16).tobytes()

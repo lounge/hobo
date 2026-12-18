@@ -88,6 +88,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] `config/turns.jsonl` stays short across restarts: it was written anew only once one run of Hobo had added a hundred turns, so restarts that each added fewer let it grow for ever. Only its owner can read it, as with the other files Hobo keeps
 - [x] "Not now" to a question Hobo asked ends it, as "no" does: its "now" was dropped first as a polite word, and the rest went to the model as an answer
 - [x] A bindle without an `id` goes by its machine's name, where every one was "mac", and `config.toml` no longer sets it: two bindles of one name are one to Hobo, which asked whichever had connected last for a picture and said the other's timers there. Hobo warns when a bindle connects under a name that is connected already
+- [x] The echo canceller's reference, the reply as played, is resampled to 16 kHz as one stream: each 10 ms piece of it was resampled apart, with a jump at every edge, and a 24 kHz voice's echo was taken out by 28 dB where it now is by 44
 
 ## Talking
 
