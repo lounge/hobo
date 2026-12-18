@@ -29,7 +29,8 @@ voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
 # speed = 1.0           # how fast it talks; above 1 is faster
 
 [vad]
-end_silence_ms = 400    # quiet time that ends a command
+end_silence_ms = 400    # quiet time that ends a command. Someone a reply is held for
+                        # (pause_on_speech) has 800: people pause after "no, wait"
 # threshold = 0.5       # how sure the detector must be that a sound is speech, 0 to 1
 # no_speech_timeout_s = 4.0   # give up if nothing is said after the wake word
 # max_seconds = 15.0    # the longest a command may be

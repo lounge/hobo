@@ -89,7 +89,8 @@ A long conversation loses its oldest half, so it never outgrows the context.
   needed again.
 - `pause_on_speech`: hold the reply when you begin with "no", "wait" or "hobo".
   "No, turn on the kitchen lights" is then done without saying it twice. If you
-  were talking to someone else, the reply plays on.
+  were talking to someone else, the reply plays on. You can pause after "no,
+  wait": Hobo gives you a little longer to go on than it does after a command.
 
 Without `pause_on_speech`, "no, ..." silences the reply; say what you meant
 again when it is quiet. A "stop" that lands on a loud word can be missed: say
@@ -102,6 +103,8 @@ it again.
 - `interrupt`: `false` switches interrupting off.
 - `wake_threshold`: lower misses fewer calls, higher gives fewer false ones.
 - `wake_word`: the path of another openWakeWord `.onnx` model.
+- `input_device`, `output_device`: the microphone and the speaker, by name or
+  number. Without them, the system's own.
 - `camera`: the camera's number. See [Camera](#camera).
 - `sonos_room`: a Sonos room that speaks the replies. See
   [Replies on Sonos](#replies-on-sonos).
