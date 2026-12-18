@@ -309,6 +309,16 @@ class Assistant:
                 "used": (self._used or self._before) if self.history else 0,
                 "context": self.cfg.context, "full": FULL}
 
+    def transcript(self) -> dict:
+        """The conversation as the model is given it, for the dashboard: the system
+        prompt, and each message with the tools it calls by name and arguments."""
+        return {"system": self.system, "messages": [
+            {"role": m["role"], "content": m.get("content") or "",
+             "calls": [{"name": c["function"]["name"],
+                        "arguments": c["function"]["arguments"]}
+                       for c in m.get("tool_calls") or []]}
+            for m in self.history]}
+
     def _forget_old(self) -> None:
         """Drop the conversation if it has gone quiet, or its oldest part if it is long."""
         quiet = time.monotonic() - self._last_turn

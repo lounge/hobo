@@ -33,6 +33,10 @@ class FakeAssistant:
     def status(self):
         return {"rude": False, "messages": 2}
 
+    def transcript(self):
+        return {"system": "You are Hobo.", "messages": [
+            {"role": "user", "content": "hello", "calls": []}]}
+
     async def ask(self, text, on_text=None):
         if self.go:
             await self.go.wait()
@@ -304,6 +308,18 @@ async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):
 
     await dashboard.close()
     assert dashboard.recent not in logging.getLogger().handlers
+
+
+async def test_a_bindles_conversation_is_shown_when_asked_for(shown):
+    engine = _engine(FakeAssistant("Okay."))
+    _, url = await shown(engine)
+    await (await _say(engine, "living room"))._turn
+    status, _, body = await _get(url + "/conversation/living%20room")
+    assert status == 200 and json.loads(body)["messages"][0]["content"] == "hello"
+    status, _, body = await _get(url + "/conversation/attic")
+    assert status == 404 and "hello" not in body
+    status, _, body = await _get(url + "/conversation/living%20room", Host="evil.example")
+    assert status == 403 and "hello" not in body
 
 
 async def test_no_secret_is_shown(shown):

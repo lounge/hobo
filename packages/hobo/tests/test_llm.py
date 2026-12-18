@@ -730,6 +730,23 @@ async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(cap
     assert _said(client.requests[3]) == ["second", "third", "fourth"]
 
 
+async def test_the_conversation_as_the_model_is_given_it_for_the_dashboard():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_light", '{"target": "kitchen", "on": true}', "a")])],
+        [_chunk("The kitchen lights are on.")])
+    assistant, _ = _assistant(client)
+    assistant.room = "Kitchen"
+    await assistant.ask("turn on the lights")
+    shown = assistant.transcript()
+    assert shown["system"] == assistant.system and "Kitchen" in shown["system"]
+    user, call, result, reply = shown["messages"]
+    assert user == {"role": "user", "content": "turn on the lights", "calls": []}
+    assert call["role"] == "assistant" and call["content"] == "" and call["calls"] == [
+        {"name": "set_light", "arguments": '{"target": "kitchen", "on": true}'}]
+    assert result["role"] == "tool" and result["content"]
+    assert reply == {"role": "assistant", "content": "The kitchen lights are on.", "calls": []}
+
+
 async def test_it_says_how_full_the_conversation_is_for_the_dashboard():
     def answer(text, used):
         return [_chunk(text), NS(choices=[], usage=NS(total_tokens=used))]

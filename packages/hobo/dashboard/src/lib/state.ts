@@ -61,6 +61,18 @@ export type LogLine = {
   said: string
 }
 
+/** A bindle's conversation as the model is given it: `Assistant.transcript`, asked
+ * for at `/conversation/<bindle>` when it is opened. */
+export type Transcript = {
+  system: string
+  messages: {
+    role: "user" | "assistant" | "tool"
+    content: string
+    /** The tools an assistant's message calls; `arguments` is JSON as written. */
+    calls: { name: string; arguments: string }[]
+  }[]
+}
+
 export type Light = {
   name: string
   /** null: the light cannot be reached, so its state is not known. */

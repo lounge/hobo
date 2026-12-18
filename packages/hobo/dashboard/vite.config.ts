@@ -27,6 +27,7 @@ export default defineConfig({
     proxy: {
       "/state": { target: HOBO, changeOrigin: true },
       "/events": { target: HOBO, changeOrigin: true },
+      "/conversation": { target: HOBO, changeOrigin: true },
     },
   },
 })

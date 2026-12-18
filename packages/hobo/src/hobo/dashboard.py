@@ -106,6 +106,7 @@ class Dashboard:
         app.router.add_get("/assets/{name}", self._asset)
         app.router.add_get("/state", self._state)
         app.router.add_get("/events", self._events)
+        app.router.add_get("/conversation/{bindle}", self._conversation)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         try:
@@ -192,6 +193,14 @@ class Dashboard:
             "home": {"description": self.home.description, "notes": self.home.notes,
                      "tools": [t.name for t in self.home.tools], "rooms": self.rooms()},
         }
+
+    async def _conversation(self, request: web.Request) -> web.Response:
+        """What the model holds of one bindle's conversation, and the prompt before
+        it. Asked for when someone opens it: it is long, and not for every page."""
+        session = self.engine.sessions.get(request.match_info["bindle"])
+        if session is None:
+            raise web.HTTPNotFound(text="No such bindle is connected.")
+        return web.json_response(session.assistant.transcript())
 
     async def _events(self, request: web.Request) -> web.StreamResponse:
         """What `/state` holds, as server-sent events for as long as the page stays:

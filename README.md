@@ -214,6 +214,9 @@ home and the log, each as it changes.
 - The home is shown room by room: each light on or off with its brightness, and
   what the room's speaker is playing and how loud. The lights follow at once; the
   speakers are asked every five seconds while the page is open.
+- The button beside a bindle opens its conversation as the model is given it: the
+  prompt, what was heard, what each tool answered and what Hobo said. Why it
+  answered as it did is usually in there.
 - A chart shows how long each of the last turns took to its first spoken word,
   split into hearing the command and the time from there, with the typical turn
   drawn across.

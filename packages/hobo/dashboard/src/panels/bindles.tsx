@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge"
 import type { Bindle, Doing, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
+import { Conversation } from "./conversation"
 import { Empty, Panel } from "./panel"
 
 const LOOKS: Record<Doing, string> = {
@@ -81,6 +82,7 @@ function One({ bindle }: { bindle: Bindle }) {
             {more.join(" · ")}
           </span>
         )}
+        <Conversation bindle={bindle} />
       </div>
       {bindle.saying && (
         <p className="mt-1.5 wrap-anywhere text-muted-foreground">

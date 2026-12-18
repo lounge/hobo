@@ -73,6 +73,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The dashboard's log can be narrowed to warnings or errors and to the lines that hold every word typed in its box. In the page alone: Hobo still sends its last 200 lines
 - [x] The dashboard's last turns outlive a restart: each is added to `config/turns.jsonl`, which is written anew with the last 50 when it holds a hundred. Not for a pretend home, and not without a dashboard. The list of turns is kept to a screen's height, so the log below it stays within reach
 - [x] The dashboard is sent what changes, when it changes, over a stream it keeps open (server-sent events at `/events`), where it asked for everything every second and was sent the whole log each time. Hobo looks four times a second for something new to send, so a bindle that starts to listen shows at once. `/state` still answers with everything, for a look from a terminal
+- [x] The dashboard opens a bindle's conversation as the model is given it: the system prompt, what was heard, each tool call with its arguments and answer, and what Hobo said. Asked for when it is opened and again when a message is added, not sent with everything else
 
 ## Talking
 
