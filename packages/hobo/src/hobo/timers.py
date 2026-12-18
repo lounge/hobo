@@ -36,6 +36,9 @@ _ITSELF = re.compile(r"(wake|remind|alarm|timer|countdown)"
                      r"|(set|start|make|begin|create|run|put on|give me)\b.*"
                      r"\b(timer|alarm|reminder|countdown)", re.IGNORECASE)
 
+# Added to the result when the model gave a command the user did not (see `set_timer`).
+NOTHING_TO_DO = (". The user asked for nothing to be done when it runs out, and nothing "
+                 "will be: say only that it is set")
 
 @dataclass(eq=False)  # two timers set alike are still two timers
 class Timer:
@@ -233,21 +236,25 @@ class Timers:
         # theirs. Nor is waking, reminding or setting a timer something to do: that is
         # the timer itself.
         said = set(re.findall(r"[a-z]{4,}", utterance.get().lower()))
-        if (said and not said & set(re.findall(r"[a-z]{4,}", command.lower()))
-                or _ITSELF.match(command)):
-            command = ""
+        dropped = ""
+        if command and (said and not said & set(re.findall(r"[a-z]{4,}", command.lower()))
+                        or _ITSELF.match(command)):
+            # The model is told, or its reply promises what it put in the call ("I'll
+            # turn off the bedroom lights when it goes off"), and with that in the
+            # conversation it gave every later timer the same command and promise.
+            command, dropped = "", NOTHING_TO_DO
         timer = Timer(due.timestamp(), asker.get(), _tidy(name), _tidy(reminder).rstrip("."),
                       0 if at else max(1, round(length)), command)
         self.timers.append(timer)
         self._save()
         if not at:
             return (f"OK: will {timer.command} in {_left(timer.length)}" if timer.command
-                    else f"OK: {timer.label()} set")
+                    else f"OK: {timer.label()} set{dropped}")
         # Said back, since which seven o'clock it is was decided here.
         day = "today" if due.date() == now.date() else "tomorrow"
         if timer.command:
             return f"OK: will {timer.command} at {due:%H:%M} {day}"
-        return f"OK: {timer.label()} set for {due:%H:%M} {day}"
+        return f"OK: {timer.label()} set for {due:%H:%M} {day}{dropped}"
 
     def _describe(self, timer: Timer) -> str:
         if timer.length:

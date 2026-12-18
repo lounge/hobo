@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.pipeline import Engine
-from hobo.timers import Timer, Timers, clock_time, doing
+from hobo.timers import NOTHING_TO_DO, Timer, Timers, clock_time, doing
 from hobo.tools.base import ToolError, asker, utterance
 from hobo.tts import chime
 
@@ -375,9 +375,27 @@ async def test_a_timer_is_not_its_own_command():
                           ("Set a five minute timer.", "set a timer"),
                           ("Timer, 90 seconds.", "timer")]:
         utterance.set(said)
-        assert await timers.set_timer(seconds=3, command=command) == "OK: 3 second timer set"
+        assert (await timers.set_timer(seconds=3, command=command)).startswith(
+            "OK: 3 second timer set.")
     utterance.set("")
     assert [t.command for t in timers.timers] == [""] * 3
+
+
+async def test_the_model_is_told_when_the_command_it_gave_was_not_the_users():
+    # Or it says what it put in the call: "I'll turn off the bedroom lights when it
+    # goes off", for a timer that does nothing of the kind.
+    timers = Timers(now=lambda: NOON)
+    utterance.set("Set the timer for three seconds.")
+    made_up = await timers.set_timer(seconds=3, command="turn off the bedroom lights")
+    assert made_up == "OK: 3 second timer set" + NOTHING_TO_DO
+    assert (await timers.set_timer(at="7", command="turn off the bedroom lights")).endswith(
+        NOTHING_TO_DO)
+    # Not when it gave none, or one that is the user's: there is nothing to put right.
+    assert await timers.set_timer(seconds=3) == "OK: 3 second timer set"
+    utterance.set("Turn off the bedroom lights in three seconds.")
+    assert await timers.set_timer(seconds=3, command="turn off the bedroom lights") == (
+        "OK: will turn off the bedroom lights in 3 seconds")
+    utterance.set("")
 
 
 async def test_nothing_is_set_for_later_while_a_timers_command_is_carried_out():
