@@ -10,7 +10,7 @@ import sys
 
 from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
-from .client import Bindle
+from .client import Bindle, TurnedAway
 from .config import load_config
 from .wakeword import load, phrase
 
@@ -65,6 +65,8 @@ async def one_turn(bindle: Bindle, timeout: float) -> str | None:
         if not bindle.woke:
             return "timed out: the wake word in the recording was not heard"
         return "timed out: Hobo did not finish the turn"
+    if not bindle.ready.is_set():
+        return bindle.trouble  # turned away: there was no turn
     return bindle.trouble and f"the turn failed: {bindle.trouble}"
 
 
@@ -81,5 +83,7 @@ def main() -> None:
         problem = asyncio.run(_run(args))
     except KeyboardInterrupt:
         sys.exit(0)
+    except TurnedAway as e:
+        sys.exit(str(e))
     if problem:
         sys.exit(problem)

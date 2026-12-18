@@ -7,7 +7,7 @@ import wave
 
 import pytest
 from bindle import main as bindle_main
-from bindle.client import Bindle
+from bindle.client import Bindle, TurnedAway
 from bindle.config import BindleConfig
 from bindle.main import one_turn
 from bindle_rig import GONE, SPEECH, WAKE, FakeWake, Rig, command, greet, reply
@@ -71,12 +71,22 @@ NO_HOBO = "no hobo took the bindle at ws://127.0.0.1:8765"
 
 @pytest.mark.parametrize("frames, hobos, why", [
     ([WAKE], [], NO_HOBO),
-    ([WAKE], [turned_away], f"{NO_HOBO} (not authorized)"),
     ([SPEECH], [greet], "the wake word in the recording was not heard"),
     ([WAKE, SPEECH], [silent], "Hobo did not finish the turn"),
-], ids=["no hobo", "turned away", "no wake word", "unfinished"])
+], ids=["no hobo", "no wake word", "unfinished"])
 async def test_a_turn_that_never_ends_says_where_it_stopped(frames, hobos, why):
     assert await _outcome(Rig(frames, hobos), timeout=0.2) == f"timed out: {why}"
+
+
+async def test_a_bindle_turned_away_says_so_at_once_and_does_not_try_again():
+    rig = Rig([WAKE], [turned_away, greet])
+    rig.start()
+    assert await one_turn(rig.bindle, timeout=5) == (
+        "Hobo at ws://127.0.0.1:8765 turned the bindle away (not authorized): "
+        "`token` under [bindle] must be Hobo's [server] token")
+    with pytest.raises(TurnedAway):
+        await rig.task
+    assert rig.attempts == 1  # a wrong token stays wrong: it is not tried every two seconds
 
 
 @pytest.mark.parametrize("heard, problem", [

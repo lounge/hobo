@@ -269,7 +269,9 @@ run; to change the page, see the README there.
    own machine without one.
 2. On the bindle's machine, set `hobo_url` under `[bindle]` to Hobo's address,
    such as `ws://192.168.0.20:8765` (or give it as `uv run bindle --hobo ...`),
-   and the same `token` under `[bindle]` in its `config/secrets.toml`.
+   and the same `token` under `[bindle]` in its `config/secrets.toml`. A
+   bindle whose token Hobo does not take stops and says so: trying again would
+   not change it.
 
 ### Plejd
 

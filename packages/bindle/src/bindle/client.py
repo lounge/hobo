@@ -26,6 +26,11 @@ STUCK_SECONDS = 30
 SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
 
 
+class TurnedAway(Exception):
+    """Hobo will not take this bindle as it is set up, a wrong token being the one reason
+    there is. Trying again would not change that: it tried every two seconds for ever."""
+
+
 class State(Enum):
     OFFLINE = "offline"
     IDLE = "idle"  # waiting for the wake word
@@ -59,6 +64,7 @@ class Bindle:
         self.woke = False  # the wake word has been heard at least once
         self.trouble: str | None = None  # why the last turn went wrong, if it did
         self.last_error: str | None = None  # Hobo's last error message
+        self._turned_away: str | None = None  # why Hobo would not take the bindle
         # How the turn is going, from the wake word on, for `trouble`.
         self._replied = False
         self._error: str | None = None
@@ -70,14 +76,24 @@ class Bindle:
         self.state, self._since = state, time.monotonic()
 
     async def run(self) -> None:
+        """Serve until cancelled. Raises TurnedAway if Hobo will not take the bindle."""
         link = asyncio.create_task(self._link())
+        hearing = asyncio.create_task(self._hear())
         try:
-            # Nothing heard before Hobo is there could be sent, and a recording
-            # played in place of the microphone must not be used up waiting for it.
-            await self.ready.wait()
-            await self._microphone()
+            # The link ends only when Hobo has turned the bindle away.
+            await asyncio.wait({link, hearing}, return_when=asyncio.FIRST_COMPLETED)
+            for task in (link, hearing):
+                if task.done():
+                    task.result()
         finally:
             link.cancel()
+            hearing.cancel()
+
+    async def _hear(self) -> None:
+        # Nothing heard before Hobo is there could be sent, and a recording
+        # played in place of the microphone must not be used up waiting for it.
+        await self.ready.wait()
+        await self._microphone()
 
     async def _microphone(self) -> None:
         async for frame in self.audio.frames():
@@ -222,7 +238,15 @@ class Bindle:
                         await self._on_message(await self._receive(ws))
             except asyncio.CancelledError:
                 raise
-            except Exception as e:  # noqa: BLE001 - any failure means: try again
+            except Exception as e:  # any failure means: try again, unless turned away
+                if self._turned_away:
+                    why = (f"Hobo at {self.cfg.hobo_url} turned the bindle away "
+                           f"({self._turned_away}): `token` under [bindle] must be Hobo's "
+                           "[server] token")
+                    log.error("%s", why)
+                    self.trouble = why
+                    self.turn_done.set()  # a recording's turn is not coming either
+                    raise TurnedAway(why) from e
                 log.warning("connection to Hobo lost (%s); retrying", str(e) or type(e).__name__)
             self._ws = None
             await self._lost()
@@ -348,4 +372,6 @@ class Bindle:
             self._play_on()
         elif kind is Msg.ERROR:
             self._error = self.last_error = str(data.get("message"))
+            if self.state is State.OFFLINE:  # before `ready`: it will not take the bindle
+                self._turned_away = self.last_error
             log.error("hobo: %s", data.get("message"))

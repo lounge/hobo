@@ -9,6 +9,10 @@ Hobo to bindle is 16-bit mono PCM at the rate given in `speak_start`.
 A bindle sends no `Origin` header when it connects: Hobo refuses one that
 does, since that is how a web page in a browser would reach it.
 
+Hobo answers `hello` with `ready`, or with `error` and a close when it will not take
+the bindle (its `token` is wrong). A bindle turned away does not connect again as it
+is: it would be turned away every time.
+
 A turn:  bindle `wake` + audio  ->  Hobo `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 

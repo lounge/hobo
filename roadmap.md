@@ -92,6 +92,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] The echo canceller's reference, the reply as played, is resampled to 16 kHz as one stream: each 10 ms piece of it was resampled apart, with a jump at every edge, and a 24 kHz voice's echo was taken out by 28 dB where it now is by 44
 - [x] A timer set by its length is that long when the clocks change while it runs: the length was added to the time on the clock, and two hours from 01:30 on the night the clocks go back rang an hour late. A timer that runs out while the machine sleeps rings within a second of its waking, where it rang as long after as the machine had slept: the wait was counted on a clock that stands still in sleep
 - [x] The dashboard says Hobo does not answer once its stream has been silent for 25 seconds, and connects again: a Hobo that hung, or a connection lost while the machine slept, left the page saying "live" over what it had last been sent. A part of the page that fails on what it was sent says so in its place, where one turn of an unexpected shape left the page blank
+- [x] A bindle with the wrong token stops and says why, where it tried again every two seconds for ever, with a warning each time
 
 ## Talking
 
