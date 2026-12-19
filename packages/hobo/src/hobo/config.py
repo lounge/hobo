@@ -35,9 +35,10 @@ class LLMConfig:
     # Longest wait for the model server to answer, or to send the next piece of a reply.
     # By then the person has given up, and so has the bindle.
     timeout_s: float = 30.0
-    # How many tokens the model is loaded with room for. The conversation is cut back
-    # before it fills them. 0: ask the server at startup (LM Studio says); a server
-    # that does not say is only found out by its refusing a request.
+    # How many tokens of context the model has. The conversation is cut back before it
+    # fills them. LM Studio is told to load the model with this many, 16384 if 0, and
+    # says what it has (see `lmstudio`); another server must be told itself, and if this
+    # is 0 is only found out by its refusing a request.
     context: int = 0
 
 

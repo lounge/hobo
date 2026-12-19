@@ -255,6 +255,10 @@ class Engine:
         if self.vision:
             self.vision.see = self._see
 
+    def idle(self) -> bool:
+        """No bindle is being listened to, answered or spoken to."""
+        return all(s.status()["doing"] == "idle" for s in self.sessions.values())
+
     async def _see(self, bindle: str) -> bytes:
         """A picture through the camera of the bindle that is being talked to."""
         session = self.sessions.get(bindle)

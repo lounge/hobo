@@ -237,3 +237,26 @@ async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     assert made == [{"camera": True, "room": "", "wake_word": ""}]
     # The second has no frame after it: nothing that follows is taken for its picture.
     assert got == [(b"\xff\xd8 a JPEG", ""), (None, "the lens is covered")]
+
+
+async def test_the_models_are_loaded_before_the_warm_up_and_then_kept():
+    # The warm-up first would have LM Studio load the model with its own 4096 tokens.
+    done, engine = [], _engine()
+
+    async def step(name):
+        done.append(name)
+        return 100
+
+    engine.new_assistant = lambda: NS(warm_up=lambda: step("warm up"))
+    await server._models(engine, NS(check=lambda: step("check"), keep=lambda: step("keep")))
+    assert done == ["check", "warm up", "keep"]
+
+
+def test_the_engine_is_idle_while_no_bindle_is_heard_answered_or_spoken_to():
+    engine = _engine()
+    assert engine.idle()
+    engine.sessions["a"] = NS(status=lambda: {"doing": "idle"})
+    assert engine.idle()
+    for doing in ("listening", "thinking", "speaking", "held"):
+        engine.sessions["b"] = NS(status=lambda doing=doing: {"doing": doing})
+        assert not engine.idle()
