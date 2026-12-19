@@ -18,8 +18,7 @@ dependencies = [
     "pysilero-vad>=2.0",
     "requests>=2.31",
     "websockets>=13",
-    "sonos-websocket>=0.2",  # the audio clip command, which SoCo lacks
-    "aiohttp>=3.9",  # serves the replies a Sonos speaker fetches
+    "aiohttp>=3.9",  # serves the dashboard
 ]
 
 [project.scripts]
