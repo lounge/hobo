@@ -42,6 +42,14 @@ def spoken(text: str) -> str:
     return " ".join(_STARS.sub("", _SIGH.sub(" ", text)).split())
 
 
+def accent(voice: str) -> str:
+    """How the words are sounded out for a Kokoro voice, whose name starts with its own:
+    "b" British (bf_emma), "a" American (af_heart). A British voice given American
+    sounds says "tomayto", "skedule" and "haf past seven". Replies are in English, so
+    a voice of another language is given American English."""
+    return "en-gb" if voice.startswith("b") else "en-us"
+
+
 class KokoroTTS:
     def __init__(self, cfg: TTSConfig) -> None:
         from kokoro_onnx import Kokoro
@@ -57,6 +65,6 @@ class KokoroTTS:
         if not re.search(r"\w", words) and words != text.strip():
             return b""  # a sigh and nothing else
         samples, rate = self._kokoro.create(words, voice=self.cfg.voice, speed=self.cfg.speed,
-                                            lang="en-us")
+                                            lang=accent(self.cfg.voice))
         self.sample_rate = rate
         return (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()

@@ -22,7 +22,7 @@ from hobo.pipeline import (
     may_cut_in,
 )
 from hobo.tools.base import asker
-from hobo.tts import Sentences, spoken
+from hobo.tts import Sentences, accent, spoken
 
 
 class FakeAssistant:
@@ -225,6 +225,12 @@ def test_the_voice_is_spared_a_written_sigh_and_the_asterisks():
     # Talk of sighs is not one, and a sum keeps its sign.
     assert spoken("No sighs here: 3 * 4 is 12.") == "No sighs here: 3 * 4 is 12."
     assert spoken("-") == "-"  # left for the voice to refuse
+
+
+def test_a_british_voice_is_given_british_sounds():
+    assert accent("bf_emma") == "en-gb" and accent("bm_george") == "en-gb"
+    assert accent("af_heart") == "en-us" and accent("am_michael") == "en-us"
+    assert accent("ff_siwis") == "en-us"  # replies are in English
 
 
 async def test_a_bindle_leaving_mid_reply_ends_the_turn_quietly(caplog):
