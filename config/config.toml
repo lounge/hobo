@@ -62,17 +62,26 @@ pause_on_speech = true  # hold a reply when someone says "no", "wait" or "hobo" 
                         # clear; it plays on if they were not talking to it
 
 [server]
-host = "127.0.0.1"      # use "0.0.0.0" to accept bindles on the LAN (needs a token)
-port = 8765
-# token: a password the bindles must give. Hobo will not listen beyond this machine
-# without one. It goes under [server] in secrets.toml.
-dashboard_port = 8767   # http://127.0.0.1:8767 shows the bindles, what was last said and
-                        # answered, the timers and the log, to this machine only; 0: off
+host = "127.0.0.1"      # "0.0.0.0" accepts bindles on the LAN, over TLS (wss://), with
+port = 8765             # the token
+# token: a password the bindles must give, and browsers on other machines to see the
+# dashboard. Hobo will not listen beyond this machine without one. It goes under
+# [server] in secrets.toml; make it long (16 characters or more).
+dashboard_port = 8767   # shows the bindles, what was last said and answered, the timers
+                        # and the log; 0: off
+dashboard_host = "0.0.0.0"  # at http://127.0.0.1:8767, to this machine only. "0.0.0.0":
+                              # at https://<this machine>.local:8767 to the LAN as well,
+                              # to browsers that give the token
+# Beyond this machine Hobo is reached over TLS. Devices trust it by config/hobo-ca.pem,
+# which Hobo makes the first time: see "Hobo on the network" in the README.
 
 [bindle]
 id = "Bedroom"          # the name Hobo knows this bindle by; each needs its own. Without,
                         # the machine's name
-hobo_url = "ws://127.0.0.1:8765"
+hobo_url = "ws://127.0.0.1:8765"  # wss://, and the same port, while [server] host is
+                                  # beyond 127.0.0.1: "wss://hobo.local:8765"
+# ca: the certificate Hobo's is checked by over wss://, a copy of Hobo's
+# config/hobo-ca.pem. Without, config/hobo-ca.pem itself, if there is one.
 # token: Hobo's [server] token. A bindle that reads the same files as Hobo finds it
 # there; one on another machine has it under [bindle] in its own secrets.toml.
 # input_device = "MacBook Pro Microphone"   # the microphone and the speaker, each by

@@ -81,8 +81,13 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `lmstudio.py`: `Keeper` loads the models through LM Studio's API before the warm-up
     (a model loaded just in time gets 4096 tokens and is evicted), and every minute
     after. It reloads one only while `Engine.idle`; other servers are left alone.
-  - `dashboard.py`: the page at `[server] dashboard_port`, this machine only and read only:
-    `/state`, `/events` (server-sent events, changes only) and `/conversation/<bindle>`.
+  - `dashboard.py`: the page at `[server] dashboard_port`, read only: `/state`, `/events`
+    (server-sent events, changes only) and `/conversation/<bindle>`. To this machine
+    alone, or with `dashboard_host` beyond it over HTTPS, where those need the token,
+    given once at `/login` for a cookie made from it (`src/login.tsx`).
+  - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
+    trust), and signs a certificate for this machine at each start with
+    `hobo-signer.pem`, limited to home names. The authority's own key is never kept.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
 
 ## Things that span files
@@ -149,13 +154,15 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 ## Configuration and files
 
 - `config/config.toml` is in git. `secrets.toml`, `sonos_tokens.json`, `plejd_site.json`,
-  `memory.json`, `timers.json` and `turns.jsonl` are not. `HOBO_CONFIG_DIR` moves the
+  `memory.json`, `timers.json`, `turns.jsonl`, `hobo-ca.pem` and `hobo-signer.pem` are
+  not. `HOBO_CONFIG_DIR` moves the
   folder, which is `config/` in the current directory: run commands from the repo root.
 - `models/` and `rec/` are not in git.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
   scripts that download about 28 GB and run for hours: do not run them casually.
 - Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket
-  connections that send an `Origin` header.
+  connections that send an `Origin` header. Beyond localhost it serves TLS only (`wss://`,
+  `https://`), and a bindle refuses a `ws://` address of another machine.
 
 ## Style
 

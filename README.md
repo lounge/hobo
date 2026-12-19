@@ -80,6 +80,7 @@ in `config/secrets.toml`, which is not in git.
 | `[weather]` | Your latitude and longitude. |
 | `[music]` | Names for Spotify links: `dinner = "https://open.spotify.com/..."` |
 | `[server] dashboard_port` | The [dashboard](#dashboard)'s port, 8767. `0` for none. |
+| `[server] dashboard_host` | `"0.0.0.0"` shows the dashboard on your phone too. See [Hobo on the network](#hobo-on-the-network). |
 
 **Give the model room.** The prompt is about 2600 tokens and LM Studio
 defaults to a 4096 context. Hobo loads its models in LM Studio itself, the one
@@ -146,8 +147,8 @@ Commands that name no room are then for that room:
 
 ### Dashboard
 
-<http://127.0.0.1:8767> while Hobo runs, on Hobo's machine only. It shows,
-live:
+<http://127.0.0.1:8767> while Hobo runs, on Hobo's machine only, or on your
+phone too: see [Hobo on the network](#hobo-on-the-network). It shows, live:
 
 - the models, uptime and whether the page still hears Hobo, and a warning if
   the model thinks before it answers
@@ -162,14 +163,66 @@ It only shows: nothing can be changed through it. `d` switches dark mode. The
 last 50 turns are kept in `config/turns.jsonl`; delete it to forget them. To
 change the page, see [its README](packages/hobo/dashboard/README.md).
 
-### A bindle on another machine
+### Hobo on the network
 
-1. On Hobo's machine, under `[server]`: `host = "0.0.0.0"`, and a `token` in
-   `config/secrets.toml`.
-2. On the bindle's, under `[bindle]`: `hobo_url = "ws://192.168.0.20:8765"`,
-   and the same `token` in its `config/secrets.toml`.
+Beyond its own machine Hobo is reached over TLS only, and only with its token,
+so nobody else on the network can read the token or what is said, or pass for
+Hobo. Hobo is its own certificate authority: the first time it listens beyond
+its machine it makes `config/hobo-ca.pem`, which each device that reaches it
+trusts once. The log says where it is, and its SHA-256 fingerprint.
 
-A bindle with the wrong token stops and says so.
+First, on Hobo's machine, a long `token` under `[server]` in
+`config/secrets.toml`:
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(24))"
+```
+
+**A bindle on another machine**
+
+1. On Hobo's machine, under `[server]`: `host = "0.0.0.0"`.
+2. On the bindle's, under `[bindle]`: `hobo_url = "wss://<hobo's machine>.local:8765"`
+   (or its address, `wss://192.168.0.20:8765`), the same `token` in its
+   `config/secrets.toml`, and a copy of Hobo's `config/hobo-ca.pem` in its
+   `config/` (or `ca` set to where it is).
+
+A bindle on Hobo's own machine then uses `wss://localhost:8765`, and finds
+`hobo-ca.pem` itself. A bindle with the wrong token stops and says so; one
+given a `ws://` address of another machine refuses to send the token.
+
+**The dashboard on your phone**
+
+1. On Hobo's machine, under `[server]`: `dashboard_host = "0.0.0.0"`.
+2. Install Hobo's certificate on the phone, before opening the dashboard:
+   until then the phone refuses the connection, and the page stays blank.
+   Send it over by AirDrop or mail, as a `.cer`:
+
+   ```sh
+   openssl x509 -in config/hobo-ca.pem -outform der -out hobo-ca.cer
+   ```
+
+   Or open `https://<hobo's machine>.local:8767/hobo-ca.crt` in Safari and go
+   past its warning. The login card links to it too, once you see it.
+   - **iPhone:** Settings, *Profile Downloaded*, Install. Then Settings,
+     General, About, Certificate Trust Settings: turn on Hobo's.
+   - **Android:** Settings, Security, Encryption & credentials, Install a
+     certificate, CA certificate, and pick the file.
+   - **A Mac** (Hobo's own included, at `https://localhost:8767`): open
+     `config/hobo-ca.pem` in Keychain Access and set it to *Always Trust*.
+3. Open `https://<hobo's machine>.local:8767` (or its address), and give the
+   token once. The browser keeps a cookie made from it, for 400 days or until
+   the token changes.
+
+The fingerprint the phone shows among the certificate's details should be the
+one in Hobo's log. A browser on Hobo's own machine, at `localhost`, needs no
+token. The certificate holds the addresses the machine had when Hobo started:
+if its address changes, restart Hobo, or use the `.local` name.
+
+A certificate authority a device trusts could vouch for any site to it.
+Hobo's key for that is thrown away once it has signed `hobo-signer.pem`, which
+can vouch only for home names (`.local`, `.lan`, `.home.arpa`) and private
+addresses: a stolen one could not pass for your bank. Delete both files to
+start over, and give every device the new `hobo-ca.pem`.
 
 ### Plejd
 
@@ -225,6 +278,8 @@ uv run hobo-eval --rude                 # the same in rude mode
 | `config/memory.json` | What you asked it to remember | No |
 | `config/timers.json` | Timers | No |
 | `config/turns.jsonl` | The dashboard's last turns | No |
+| `config/hobo-ca.pem` | The certificate devices trust Hobo by | No |
+| `config/hobo-signer.pem` | Signs Hobo's certificate at each start | No |
 | `models/` | The voice model | No |
 
 `HOBO_CONFIG_DIR` moves the config folder, `HOBO_MODELS_DIR` the models.

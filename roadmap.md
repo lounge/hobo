@@ -28,6 +28,7 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] A British voice, `bf_emma`, which says its words the British way, not "tomayto" and "skedule" (as do the other `b` voices)
 - [x] A bindle knows its room (`room`): lights, scenes and music with no room named are for there
 - [x] A bindle goes by its machine's name; a wrong token stops it with a message
+- [x] Encrypted beyond its own machine: bindles over `wss://`, the dashboard over HTTPS, trusted by Hobo's own certificate authority, which can vouch for home names only
 
 ### Home
 
@@ -71,6 +72,7 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] A web page on Hobo's machine: bindles, turns with timings and tool calls, a chart of time to first word, timers, rooms, what plays, the log, each bindle's conversation, the wake word model
 - [x] Live over server-sent events; React and shadcn/ui, with the built page in git
 - [x] The last 50 turns kept in `config/turns.jsonl`
+- [x] On a phone, over HTTPS (`dashboard_host`): the token given once, for a cookie made from it
 
 ### LM Studio
 
@@ -138,7 +140,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Bindles
 
-- [ ] ESP32-S3 bindle (Waveshare ESP32-S3-Audio-Board, ~$17): firmware in C as a second client of the same protocol, with microWakeWord and ESP-SR's echo cancelling. The Python bindle stays the reference
+- [ ] ESP32-S3 bindle (Waveshare ESP32-S3-Audio-Board, ~$17): firmware in C as a second client of the same protocol, with microWakeWord and ESP-SR's echo cancelling. The Python bindle stays the reference. It reaches Hobo over `wss://`, with `hobo-ca.pem` built in
 - [ ] ESP32-S3 camera: a picture on motion, from a PIR sensor
 - [ ] Raspberry Pi bindle
 - [ ] A Pi wakes whatever runs Hobo from sleep
