@@ -190,6 +190,27 @@ A bindle on Hobo's own machine then uses `wss://localhost:8765`, and finds
 `hobo-ca.pem` itself. A bindle with the wrong token stops and says so; one
 given a `ws://` address of another machine refuses to send the token.
 
+**A bindle on an ESP32-S3 board**
+
+Its firmware is not written yet (see `roadmap.md`), but what it will read is
+settled. Once the firmware is on the board, with `host = "0.0.0.0"` as above
+and the board on USB:
+
+```sh
+uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network"
+```
+
+It asks for the Wi-Fi password, and writes it into the board with the
+bindle's name and room, and Hobo's address (`wss://<this machine>.local:8765`,
+or `--hobo-url`), token and `hobo-ca.pem`, and the chime it listens with: the
+Mac bindle's two notes, a 16-bit WAV of your own (`--chime bell.wav`, five
+seconds at most) or `--chime none`. Timers, alarms and reminders sound as Hobo
+sends them, as on any bindle. Run it again to change any of them, or after a
+new `hobo-ca.pem`. `--port` names the board's port should esptool
+not find it; if it cannot reach the board, hold BOOT while plugging it in.
+The board keeps them unencrypted: whoever has it and a cable can read the
+Wi-Fi password and the token.
+
 **The dashboard on your phone**
 
 1. On Hobo's machine, under `[server]`: `dashboard_host = "0.0.0.0"`.

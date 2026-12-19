@@ -90,6 +90,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `hobo-signer.pem`, limited to home names. The authority's own key is never kept. No
     extension is marked critical that Mbed TLS, on an ESP32 bindle, cannot read.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
+  - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
+    `id`, `room`, Hobo's address, token and `hobo-ca.pem`) and its listening chime (from
+    `protocol.sounds`) into its flash over USB. Its docstring is the layout the firmware
+    reads; keep the two in step.
 
 ## Things that span files
 
