@@ -116,7 +116,14 @@ export type State = {
   now: number
   started: number
   pretend: boolean
-  llm: { model: string; url: string; context: number; vision: string }
+  llm: {
+    model: string
+    url: string
+    context: number
+    vision: string
+    /** It thinks before it answers, though told not to: `Thinking` in `llm.py`. */
+    thinks: boolean
+  }
   bindles: Bindle[]
   turns: Turn[]
   timers: Timer[]

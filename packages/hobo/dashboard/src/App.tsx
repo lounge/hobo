@@ -56,6 +56,12 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
             pretend home
           </Badge>
         )}
+        {state?.llm.thinks && (
+          // Each reply waits for its thoughts, which are never said: only slower.
+          <Badge variant="outline" className="border-warn/50 text-warn">
+            the model thinks before it answers
+          </Badge>
+        )}
       </div>
       {state && (
         <dl className="ml-auto flex flex-wrap gap-y-2 divide-x text-xs">
