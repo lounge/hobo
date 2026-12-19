@@ -178,6 +178,27 @@ def with_the_hour(text: str, now: datetime) -> str:
 
 # A reply whose last sentence is a question, whatever quote or emoji trails it.
 ASKS = re.compile(r"\?[^\w.!?]*$")
+# A last question that asks for a new command, not about the one it answers ("Which
+# room?"): what is said next is a command of its own, not the answer. In bare words.
+# Rude mode ends nearly every reply with "What do you want now?", and each command was
+# heard with all those since the last one that asked nothing: the camera was asked "What
+# are you doing? Okay. What do you see?".
+OFFERS = re.compile(
+    r"((so|now|well|okay|ok|alright|right) )?("
+    r".*\b(anything|something) else\b.*"
+    r"|(what|how) else\b.*"
+    r"|what (now|next)|whats next"
+    r"|what (do|would) you (want|need|like)( me)?( to do)?( now| next| today)?"
+    r"|(what|how) can i (do|help)( you)?( with( .*)?| for you)?( now| next| today)?)")
+
+
+def awaits_answer(reply: str) -> bool:
+    """Whether what is said after `reply` answers the question it ends with, and goes
+    with the command that question was about ("Play music." "Which room?" "Kitchen.")."""
+    if not ASKS.search(reply):
+        return False
+    questions = re.findall(r"[^.!?]*\w[^.!?]*\?", reply)
+    return not (questions and OFFERS.fullmatch(_words(questions[-1])))
 
 
 def speakable(text: str) -> str:
@@ -497,7 +518,7 @@ class Assistant:
         # An answer to a question belongs with what was asked for: "Bedroom." alone
         # no longer says that a playlist was meant.
         last = self.history[-1] if self.history else {}
-        answering = last.get("role") == "assistant" and ASKS.search(last.get("content") or "")
+        answering = last.get("role") == "assistant" and awaits_answer(last.get("content") or "")
         self._said = f"{self._said} {text}" if answering else text
         utterance.set(self._said)
         here.set(self.room)
@@ -555,7 +576,7 @@ class Assistant:
             if message["role"] != "user":
                 continue
             last = self.history[i - 1] if i else {}
-            if commands and last.get("role") == "assistant" and ASKS.search(
+            if commands and last.get("role") == "assistant" and awaits_answer(
                     last.get("content") or ""):
                 continue  # an answer
             if commands:

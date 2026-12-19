@@ -108,8 +108,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   named, or all), and a command said again, whose earlier exchange is left out of the
   conversation so the model does not answer from it (`_forget_asked_before`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
-  tools that must not trust the model's paraphrase), `asker` (which bindle), `here` (its
-  room) and `say`.
+  tools that must not trust the model's paraphrase; an answer comes with the command whose
+  question it answers, but not after an offer of more, `awaits_answer`), `asker` (which
+  bindle), `here` (its room) and `say`.
 - **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`, and messages
   from another room, through `Engine._tell`) waits until the bindle is free and its
   speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and the wake word cut it

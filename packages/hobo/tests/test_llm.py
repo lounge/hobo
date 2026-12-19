@@ -17,6 +17,7 @@ from hobo.llm import (
     Assistant,
     Thinking,
     asks_to_look,
+    awaits_answer,
     leaves_rude,
     new_client,
     part_of_day,
@@ -555,6 +556,52 @@ async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
     await assistant.ask("Bedroom.")
     await assistant.ask("pause")
     assert heard == ["start my playlist music", "start my playlist music Bedroom.", "pause"]
+
+
+@pytest.mark.parametrize("reply", [
+    "Which room?",
+    "Done. Would you like to know more about a specific aspect of Africa?",
+    "What would you like to listen to?",
+    "For how long? \U0001f3b8",
+    "Do you want me to turn them off?",
+])
+def test_a_question_about_the_command_awaits_its_answer(reply):
+    assert awaits_answer(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "Done.",
+    "Is it on? It is.",
+    "I'm looking through your camera. What do you want now?",
+    "What do you want?",
+    "Okay, the timer is set. Anything else?",
+    "Is there anything else I can help you with?",
+    "Would you like to adjust the lights, play some music, or check something else?",
+    "How can I help you with your home's lights, music, or other smart features?",
+    "What would you like me to do?",
+    "So, what's next?",
+    "What else can I do for you?",
+])
+def test_a_reply_that_asks_nothing_about_the_command_awaits_no_answer(reply):
+    assert not awaits_answer(reply)
+
+
+async def test_a_command_after_an_offer_of_more_is_heard_alone():
+    heard = []
+
+    async def note(**_) -> str:
+        heard.append(utterance.get())
+        return "OK"
+
+    call = [_chunk(tool_calls=[_tool(0, "note", "{}", "a")])]
+    client = ScriptedClient(call, [_chunk("Done. What do you want now?")],
+                            [_chunk("Nothing. What do you want now?")],
+                            call, [_chunk("Done.")])
+    tool = Tool("note", "", {"type": "object", "properties": {}}, note)
+    assistant = Assistant(LLMConfig(model="m"), [tool], "", client=client)
+    for said in ("Turn off the bedroom light.", "Okay.", "Play music."):
+        await assistant.ask(said)
+    assert heard == ["Turn off the bedroom light.", "Play music."]
 
 
 async def test_a_question_turned_down_is_not_answered_by_the_next_command():
