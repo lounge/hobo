@@ -82,6 +82,9 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("put on bluegrass", plays("Kitchen", "spotify:playlist:Bluegrass")),
     ("play some jazz", plays("Kitchen", "spotify:playlist:Jazz Classics")),
     ("put on some trance in the bedroom", plays("Bedroom", "spotify:playlist:Trance Classics")),
+    # A call for each room, and the second joins the first, to play in step.
+    ("play jazz in the kitchen and the living room",
+     [*plays("Kitchen", "spotify:playlist:Jazz Classics"), ("join", "Living Room", "Kitchen")]),
     ("play blues", plays("Kitchen", "spotify:playlist:Best Blues")),
     ("play sleep token", plays("Kitchen", "spotify:artist:Sleep Token")),
     ("play some sleep token in the bedroom", plays("Bedroom", "spotify:artist:Sleep Token")),
