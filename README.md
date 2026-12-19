@@ -120,7 +120,8 @@ Commands that name no room are then for that room:
 - "Turn on the lights" and "play some jazz" happen there.
 - "Pause", "next" and the volume are for the music there, or wherever it plays.
 - A room you name always wins. Music started there leaves its group, so
-  "Metallica in the kitchen and Pink Floyd in the bedroom" plays both.
+  "Metallica in the kitchen and Pink Floyd in the bedroom" plays both, and "jazz
+  in the kitchen and the living room" plays the same jazz in step in both.
 
 ### Dashboard
 
