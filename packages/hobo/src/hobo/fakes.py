@@ -163,9 +163,19 @@ class FakeSpeaker:
 
     def join(self, other) -> None:
         self.log.append(("join", self.player_name, other.player_name))
+        # As a real one: it leaves the rooms it played with, and plays what the others do.
+        leader = other.group.coordinator
+        if self in leader.group.members:
+            return
+        self._part()
+        leader.group.members = [*leader.group.members, self]
+        self.group, self.state = leader.group, leader.state
 
     def unjoin(self) -> None:
         self.log.append(("unjoin", self.player_name))
+        self._part()
+
+    def _part(self) -> None:
         # As a real one: it is quiet on its own, and the rooms it played with play on,
         # led by another of theirs if it led them.
         rest = [m for m in self.group.members if m is not self]

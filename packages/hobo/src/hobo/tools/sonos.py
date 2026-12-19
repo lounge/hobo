@@ -57,6 +57,8 @@ GENRES = {
 # Words around a genre that say nothing about which: "some jazz music", "a bit of blues".
 GENRE_FILLERS = {"some", "a", "bit", "little", "of", "the", "any", "good", "music", "musik",
                  "songs", "tunes"}
+# What `_together` keys a move by, beside what was said: no music's name.
+MOVED = "\x00moved"
 GENRE_RESULTS = 10  # playlists asked for: among five, none may be one of Spotify's own
 # Said for a room, these mean every room.
 EVERYWHERE = {"all", "all rooms", "all the rooms", "every room", "everywhere", "everyone",
@@ -1102,6 +1104,74 @@ class Sonos:
 
         return await self._call(run)
 
+    async def sonos_move_music(self, to_room: str = "", from_room: str | None = None) -> str:
+        """Move the music that is on to `to_room`: it plays on there, in the same place in
+        the same queue, and stops where it played. From `from_room` alone if the user named
+        it, as one of several rooms the music plays in; else from all of them.
+
+        The room it moves to joins the rooms that play first, and those it moves from leave
+        after, so that it is never silent. The room that leads them leaves last, as Sonos
+        then hands the music to another, which takes it 1 to 10 s: the answer waits for
+        that, so that it says how it went."""
+        # A room the model gave that the user did not say is its guess at where the music
+        # is, which would leave the music playing in the others.
+        if not _said(from_room):
+            from_room = None
+        # "To the kitchen and the bedroom" is a call for each room: the later ones join the
+        # first, which the music has moved to by then (`_together`).
+        earlier, mine = self._together(MOVED, to_room)
+        first = await asyncio.shield(earlier) if earlier else None
+        moved: list = []  # the room it moved to: for `mine`
+
+        def run() -> str:
+            target = self._destination(to_room)
+            if first:
+                if self._group_of(target) != self._group_of(first):
+                    self._join(target, first.group.coordinator)
+                return f"OK: the music plays in {_where(target.group)}"
+            if from_room:
+                source = self._speaker(from_room)
+                sources = [source]
+            else:
+                source = self._speaker(None)  # the music on, in their room first
+                sources = _rooms(source.group)
+            leader = source.group.coordinator
+            state = self._state(leader)
+            if state not in ("PLAYING", "PAUSED_PLAYBACK"):
+                raise ToolError(f"NOT done: no music is on in {_where(source.group)} to move.",
+                                final=True)
+            if self._group_of(target) != leader.uid:
+                self._join(target, leader)
+            # The rooms that follow first: each that leaves the leader is a handover.
+            leaving = sorted((s for s in sources if s.uid != target.uid),
+                             key=lambda s: s.uid == leader.uid)
+            for speaker in leaving:
+                self._left.pop(speaker.uid, None)  # where it plays is said here and now
+                speaker.unjoin()
+                if self._state(speaker) == "PLAYING":
+                    self._pause(speaker)  # on its own now: this cannot reach the others
+            self._left.pop(target.uid, None)
+            moved.append(target)
+            paused = " (paused, as it was)" if state == "PAUSED_PLAYBACK" else ""
+            if not leaving:
+                return f"OK: the music already plays in {_where(target.group)}{paused}"
+            return (f"OK: the music moved from {' and '.join(s.player_name for s in leaving)}; "
+                    f"it plays in {_where(target.group)}{paused}")
+
+        try:
+            return await self._call(run)
+        finally:
+            if mine and not mine.done():
+                mine.set_result(moved[0] if moved else None)
+
+    def _destination(self, room: str):
+        """The room music is moved to: the one named, or with none the user's own."""
+        if room and room.lower().strip() not in ("here", "this room"):
+            return self._speaker(room)
+        if home := self._home():
+            return home
+        raise ToolError(f"Which room should the music move to? Sonos rooms: {self._names()}")
+
     async def sonos_status(self, room: str | None = None) -> str:
         def run() -> str:
             speakers = [self._speaker(room)] if room else self.speakers
@@ -1238,6 +1308,18 @@ class Sonos:
                     "required": ["room"],
                 },
                 self.sonos_group,
+            ),
+            Tool(
+                "sonos_move_music",
+                "Move the music that is on to another room: it plays on there and stops "
+                "where it played. Give from_room only if the user names the room it leaves.",
+                {
+                    "type": "object",
+                    "properties": {"to_room": {"type": "string"},
+                                   "from_room": {"type": "string"}},
+                    "required": ["to_room"],
+                },
+                self.sonos_move_music,
             ),
             Tool(
                 "sonos_status",

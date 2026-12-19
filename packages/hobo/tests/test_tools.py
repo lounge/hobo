@@ -857,12 +857,15 @@ async def test_a_silent_room_joins_the_one_with_music_whichever_is_named_first(s
     # "Connect the kitchen to the bedroom", with music in the kitchen only.
     assert await sonos.sonos_group("kitchen", with_room="bedroom") == "OK: Bedroom joined Kitchen"
     assert sonos.log == [("join", "Bedroom", "Kitchen")]
-    # With music in both, or in neither, it is as asked.
-    del sonos.log[:]
+    # With music in both, or in neither, it is as asked. In a home as it was before.
+    log: list = []
+    sonos = fake_sonos(log, FAVORITES)
     await sonos.sonos_group("bedroom", with_room="living room")
+    assert log == [("join", "Bedroom", "Living Room")]
+    sonos = fake_sonos(log, FAVORITES)
     sonos.speakers[0].state = "PLAYING"
     await sonos.sonos_group("kitchen", with_room="bedroom")
-    assert sonos.log == [("join", "Bedroom", "Living Room"), ("join", "Kitchen", "Bedroom")]
+    assert log == [("join", "Bedroom", "Living Room"), ("join", "Kitchen", "Bedroom")]
 
 
 async def test_rooms_that_already_play_together_are_not_joined_again(sonos):
@@ -1165,6 +1168,104 @@ def _all_together(s):
     bedroom.group = kitchen.group = living.group = SimpleNamespace(
         coordinator=kitchen, members=[bedroom, kitchen, living])
     return bedroom, kitchen, living
+
+
+def _kitchen_and_bedroom(s):
+    """The kitchen's music in the bedroom too, the kitchen leading; the living room quiet."""
+    bedroom, kitchen, living = s.speakers
+    bedroom.group = kitchen.group = SimpleNamespace(coordinator=kitchen,
+                                                    members=[bedroom, kitchen])
+    bedroom.state = "PLAYING"
+    return bedroom, kitchen, living
+
+
+def _playing(s) -> dict[str, list[str]]:
+    """The rooms that play, by the room that leads them."""
+    return {c.player_name: sorted(m.player_name for m in c.group.members)
+            for c in s.speakers if c.group.coordinator is c and c.state == "PLAYING"}
+
+
+async def test_music_moved_from_one_of_two_rooms_leaves_the_other_playing(sonos):
+    _kitchen_and_bedroom(sonos)
+    room("Bedroom", "Move the music from the bedroom to the living room.")
+    answer = await sonos.sonos_move_music("living room", from_room="bedroom")
+    # Joined first, then left: never silent.
+    assert sonos.log == [("join", "Living Room", "Kitchen"), ("unjoin", "Bedroom")]
+    assert _playing(sonos) == {"Kitchen": ["Kitchen", "Living Room"]}
+    assert answer == "OK: the music moved from Bedroom; it plays in Kitchen and Living Room"
+
+
+async def test_music_moved_with_no_room_named_leaves_every_room_it_played_in(sonos):
+    _kitchen_and_bedroom(sonos)
+    room("Bedroom", "Move the music to the living room.")
+    # The room the model makes up to move it from is not one the user said.
+    answer = await sonos.sonos_move_music("Living Room", from_room="Bedroom")
+    # The room that led them last: a handover each time it is left.
+    assert sonos.log == [("join", "Living Room", "Kitchen"), ("unjoin", "Bedroom"),
+                         ("unjoin", "Kitchen")]
+    assert _playing(sonos) == {"Living Room": ["Living Room"]}
+    assert answer == "OK: the music moved from Bedroom and Kitchen; it plays in Living Room"
+
+
+async def test_music_moved_from_the_room_that_leads_plays_on_in_the_others(sonos):
+    _kitchen_and_bedroom(sonos)
+    room("", "Move the music from the kitchen to the living room.")
+    await sonos.sonos_move_music("living room", from_room="kitchen")
+    assert sonos.log == [("join", "Living Room", "Kitchen"), ("unjoin", "Kitchen")]
+    assert _playing(sonos) == {"Bedroom": ["Bedroom", "Living Room"]}
+
+
+async def test_music_moved_from_a_room_playing_alone_plays_in_the_other_alone(sonos):
+    # "Move the music to the bedroom" took the bedroom out of its rooms, where nothing
+    # played, and the reply said it played there.
+    room("", "Move the music to the bedroom.")
+    assert await sonos.sonos_move_music("bedroom") == (
+        "OK: the music moved from Kitchen; it plays in Bedroom")
+    assert sonos.log == [("join", "Bedroom", "Kitchen"), ("unjoin", "Kitchen")]
+    assert _playing(sonos) == {"Bedroom": ["Bedroom"]}
+
+
+async def test_music_moved_to_a_room_it_plays_in_already_leaves_the_others(sonos):
+    _kitchen_and_bedroom(sonos)
+    room("", "Move the music to the kitchen.")
+    await sonos.sonos_move_music("kitchen")
+    assert sonos.log == [("unjoin", "Bedroom")]
+    assert _playing(sonos) == {"Kitchen": ["Kitchen"]}
+
+
+async def test_music_moved_here_goes_to_the_room_of_the_bindle(sonos):
+    room("Living Room", "Move the music here.")
+    await sonos.sonos_move_music("here")
+    assert _playing(sonos) == {"Living Room": ["Living Room"]}
+
+
+async def test_paused_music_moved_stays_paused_and_is_said_to(sonos):
+    sonos.speakers[1].state = "PAUSED_PLAYBACK"
+    room("", "Move the music to the bedroom.")
+    answer = await sonos.sonos_move_music("bedroom")
+    assert answer.endswith("it plays in Bedroom (paused, as it was)")
+    assert sonos.speakers[0].state == "PAUSED_PLAYBACK"
+
+
+async def test_no_music_to_move_is_said_so_and_nothing_is_done(sonos):
+    sonos.speakers[1].state = "STOPPED"
+    room("Bedroom", "Move the music from the kitchen to the living room.")
+    with pytest.raises(ToolError, match="no music is on in Kitchen") as e:
+        await sonos.sonos_move_music("living room", from_room="kitchen")
+    assert e.value.final and sonos.log == []
+
+
+async def test_music_moved_to_two_rooms_in_one_breath_plays_in_both(sonos):
+    # A call for each room, side by side. The second joins the first, which the music has
+    # moved to by then: not where it played before, which has left it.
+    token = utterance.set("Move the music to the bedroom and the living room.")
+    try:
+        answers = await asyncio.gather(sonos.sonos_move_music("bedroom"),
+                                       sonos.sonos_move_music("living room"))
+    finally:
+        utterance.reset(token)
+    assert answers[0] == "OK: the music moved from Kitchen; it plays in Bedroom"
+    assert _playing(sonos) == {"Bedroom": ["Bedroom", "Living Room"]}
 
 
 @pytest.mark.parametrize("named, plays_on", [
