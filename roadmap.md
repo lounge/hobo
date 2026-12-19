@@ -148,6 +148,10 @@ Most prompt rewordings that fixed one case broke another.
 
 - [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), microWakeWord, ESP-SR's echo cancelling, the LEDs. With certificate dates checked, the clock must be set by SNTP before it connects
 - [ ] ESP32-S3 bindle updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo already serves HTTPS, so it could offer the firmware to the boards itself. The cable only for the first flash
+- [ ] ESP32-S3 camera for "what do you see?", bought once the microphone and speaker work on the board. It takes an ESP32 camera on a 24-pin DVP ribbon, through the slot in the case's top. The firmware says `camera` in `hello` and answers `look` with a JPEG under 1000 pixels, so the sensor's quality counts, not its size. The choices:
+  - OV2640: 2 MP (1600 × 1200), fixed focus, the cheapest; dull colours, weak in dim light
+  - OV5640: 5 MP (2592 × 1944), a back-lit sensor with better colour, exposure and sharpness; runs warmer. Fixed focus or autofocus, which needs code of its own (`0015/ESP32-OV5640-AF`)
+  - Likely a fixed-focus OV5640. The standard lens (about 66°) reads a shopping list; a wide one (120–160°) sees the room
 - [ ] ESP32-S3 camera: a picture on motion, from a PIR sensor
 - [ ] Raspberry Pi bindle
 - [ ] A Pi wakes whatever runs Hobo from sleep
