@@ -13,7 +13,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .config import Config, config_dir, load_config
 from .devices import connect_home, fake_home
-from .llm import Assistant, new_client
+from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
 from .pipeline import Engine, Session
@@ -122,6 +122,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         # One client and one memory for all bindles. A pretend home remembers nothing.
         llm = new_client(cfg.llm)
         memory = Memory(None if dry_run else config_dir() / MEMORY_FILE)
+        thinking = Thinking()  # and one model, which thinks first or does not
         # A pretend home comes with its own, which keep nothing. Only Hobo has timers:
         # `hobo-cli` is gone before one could run out.
         timers = home.timers
@@ -143,7 +144,9 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         cfg=cfg, stt=stt, tts=tts,
         new_endpointer=lambda: silero_endpointer(cfg.vad),
         new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
-                                        conversation=cfg.conversation, memory=memory),
+                                        conversation=cfg.conversation, memory=memory,
+                                        thinking=thinking),
+        thinking=thinking,
         timers=timers,
         vision=vision,
     )
@@ -177,7 +180,9 @@ async def _models(engine: Engine, keeper: Keeper) -> None:
 async def _warm_up(engine: Engine) -> None:
     llm = engine.cfg.llm
     try:
-        prompt = await engine.new_assistant().warm_up()
+        # Whether the model thinks first is said now, not at the first command: whoever
+        # changed the model or its chat template is looking at the log now.
+        prompt = await engine.new_assistant().warm_up(see_thinking=True)
     except Exception as e:  # noqa: BLE001 - report and keep serving
         log.warning("LLM at %s did not answer (not running, or still loading?): %s",
                     llm.base_url, e)

@@ -13,7 +13,9 @@ from hobo.llm import (
     MAX_ROUNDS,
     NAMES,
     RUDE,
+    THINKING_SHOWS,
     Assistant,
+    Thinking,
     asks_to_look,
     leaves_rude,
     new_client,
@@ -816,6 +818,63 @@ async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(cap
     assert client.requests[2]["stream_options"] == {"include_usage": True}
     await assistant.ask("fourth")  # 400: room enough, nothing more is dropped
     assert _said(client.requests[3]) == ["second", "third", "fourth"]
+
+
+def _thinks(text, field="reasoning_content"):
+    """A piece of the model's thoughts, which the server sends apart from the reply."""
+    return NS(choices=[NS(delta=NS(content=None, tool_calls=None, **{field: text}))])
+
+
+async def test_a_model_that_thinks_first_is_said_to_once_and_until_it_stops(caplog):
+    client = ScriptedClient(
+        [_thinks("\n"), _thinks("Okay, the user"), _thinks(" wants it off."), _chunk("Done.")],
+        [_thinks("Hmm.", field="reasoning"), _chunk("Done.")],  # as Ollama sends them
+        [_thinks("\n"), _chunk("Done.")],  # all a model told not to think writes there
+    )
+    thinking = Thinking()
+    assistant, _ = _assistant(client, thinking=thinking)
+    with caplog.at_level("INFO"):
+        turn = await assistant.ask("lights off")
+        assert thinking.thinks and turn.reply == "Done."  # its thoughts are not said
+        await assistant.ask("lights on")
+        assert thinking.thinks
+        await assistant.ask("lights off")
+    assert not thinking.thinks
+    # Said as it starts, and not at every turn after.
+    assert caplog.text.count("m thinks before it answers") == 1
+    assert "m no longer thinks" in caplog.text
+
+
+class Warming:
+    """Answers the warm-up as the server does, all at once: with `message`."""
+
+    def __init__(self, **message):
+        self.message = {"content": "", "tool_calls": None, **message}
+        self.requests = []
+        self.chat = NS(completions=NS(create=self._create))
+
+    async def _create(self, **kwargs):
+        self.requests.append(kwargs)
+        return NS(choices=[NS(message=NS(**self.message))], usage=NS(prompt_tokens=2600))
+
+
+async def test_the_warm_up_at_the_start_sees_whether_the_model_thinks():
+    client = Warming(reasoning_content="\nOkay, the user said hello.")
+    thinking = Thinking()
+    assistant, _ = _assistant(client, thinking=thinking)
+    # The one at the wake word asks for no more than it needs.
+    assert await assistant.warm_up() == 2600 and not thinking.thinks
+    assert client.requests[-1]["max_tokens"] == 1
+    assert await assistant.warm_up(see_thinking=True) == 2600 and thinking.thinks
+    assert client.requests[-1]["max_tokens"] == THINKING_SHOWS
+    client.message.update(reasoning_content="\n", content="Hello! How can I")
+    await assistant.warm_up(see_thinking=True)
+    assert not thinking.thinks
+    # Cut off before it showed either way: as it was, until a turn tells.
+    client.message.update(content="")
+    thinking.thinks = True
+    await assistant.warm_up(see_thinking=True)
+    assert thinking.thinks
 
 
 async def test_the_conversation_as_the_model_is_given_it_for_the_dashboard():

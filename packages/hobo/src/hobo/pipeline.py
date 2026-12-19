@@ -16,7 +16,7 @@ from protocol import MIC_RATE, Msg, encode
 from protocol.sounds import chime, ring
 
 from .config import Config
-from .llm import ASKS, Assistant
+from .llm import ASKS, Assistant, Thinking
 from .timers import doing
 from .tools.base import asker
 from .tts import Sentences
@@ -246,6 +246,9 @@ class Engine:
     # for the dashboard. In memory, unless given as `KeptTurns`, which also keeps
     # them in a file.
     turns: deque[dict] = field(default_factory=lambda: deque(maxlen=KEPT_TURNS))
+    # Whether the model thinks before it answers, as the assistants find: the one they
+    # are given (`new_assistant`).
+    thinking: Thinking = field(default_factory=Thinking)
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply
