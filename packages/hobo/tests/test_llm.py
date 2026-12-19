@@ -216,11 +216,12 @@ async def test_rude_mode_is_switched_on_by_the_model_and_off_without_it():
     await assistant.ask("thanks", on_text=spoken.append)
     assert spoken == ["Okay, back to normal.", "You are welcome."] and actions == []
     # The prompt is the same in both modes, and the conversation never held an insult:
-    # the model chooses its tools as ever, and has no roasting to carry on with.
+    # the model chooses its tools as ever, and has no roasting to carry on with. Nor,
+    # once it is over, the curt replies of rude mode: it starts afresh from the way out.
     assert len({r["messages"][0]["content"] for r in client.requests if "tools" in r}) == 1
-    assert _said(client.requests[3]) == ["activate rude mode", "normal mode", "thanks"]
+    assert _said(client.requests[3]) == ["normal mode", "thanks"]
     assert [m["content"] for m in client.requests[3]["messages"] if m["role"] == "assistant"
-            and m["content"]] == ["Rude mode is on.", "Okay, back to normal."]
+            and m["content"]] == ["Okay, back to normal."]
     # What it did is in the conversation as the model would have put it there itself: a
     # tool call with its result, which the model server insists on having together.
     call, result = client.requests[3]["messages"][-4:-2]
@@ -281,6 +282,22 @@ async def test_rude_mode_ended_in_the_same_breath_as_a_command_leaves_that_to_th
     # Said as it is: no groan, and no request for a rude wording of it.
     assert spoken == ["The kitchen lights are on."] and len(client.requests) == 2
     assert turn.reply == "The kitchen lights are on."
+
+
+async def test_rude_mode_ended_by_the_model_leaves_the_conversation_before_it_out():
+    client = ScriptedClient(
+        [_chunk("Done. What do you want now?")], [],  # no rude wording comes
+        [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "a")])],
+        [_chunk("I will be polite.")],
+    )
+    assistant, _ = _assistant(client)
+    assistant.rude = True
+    await assistant.ask("lights on")
+    turn = await assistant.ask("could you speak nicely")  # not words `leaves_rude` knows
+    assert not assistant.rude and turn.reply == "I will be polite."
+    # The turn that ended it is kept whole, its call with its result.
+    assert [m["role"] for m in assistant.history] == ["user", "assistant", "tool", "assistant"]
+    assert assistant.history[0]["content"] == "could you speak nicely"
 
 
 async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():

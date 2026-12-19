@@ -65,7 +65,7 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 ### Rude mode
 
 - [x] Same commands, with the reply reworded in a request of its own: a groan, swearing, an insult. 78 of 80 in `hobo-eval --rude`, as in normal mode. What the camera saw too
-- [x] "Normal mode" ends it without the model, which heard "rude mode" as "Brood Mode"
+- [x] "Normal mode" ends it without the model, which heard "rude mode" as "Brood Mode". The conversation starts afresh from there: the replies it kept were the plain ones, yet curt enough ("What else do you want?") for the model to carry on so in normal mode
 - [x] A command after "What do you want now?", which ends nearly every reply in rude mode, is heard alone. It was heard with all those since the last reply that asked nothing, as an answer goes with its command ("Which room?"): the camera was asked "What are you doing? Okay. What do you see?", and music would go to a room named turns before. Offers of more are told from questions about the command (`awaits_answer`)
 
 ### Dashboard

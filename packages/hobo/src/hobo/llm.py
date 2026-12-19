@@ -525,6 +525,7 @@ class Assistant:
         if not answering:
             self._forget_asked_before(text)
         before = len(self.history)
+        was_rude = self.rude
         self._before, self._used = self._used, 0
         heard = with_the_hour(text, self.now())
         self.history.append({"role": "user", "content": heard})
@@ -561,6 +562,12 @@ class Assistant:
             del self.history[before:]
             raise
         finally:
+            if was_rude and not self.rude:
+                # The conversation starts afresh from the turn that ended rude mode. The
+                # replies it keeps are the plain ones, yet still curt ("What else do you
+                # want?"), and the model went on talking like that in normal mode.
+                log.info("rude mode is over: the conversation before it is left out")
+                del self.history[:before]
             self._last_turn = time.monotonic()
 
     def _forget_asked_before(self, text: str) -> None:

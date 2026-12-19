@@ -134,8 +134,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   server's prompt cache; the time is a tool, not a prompt line.
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan
   (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
-  conversation keeps the reply as first given (`Turn.kept`). Insults in the system prompt
-  cost commands: the roadmap has the numbers.
+  conversation keeps the reply as first given (`Turn.kept`), and starts afresh from the
+  turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
+  numbers.
 - **The dashboard's page.** `src/lib/state.ts` mirrors `Dashboard.state` (add a new field
   there too) and listens to `/events`. Each panel in `src/panels/` sits in a `Guard`.
   `src/components/ui/` is shadcn's: add with `npx shadcn@latest add <name>`, never edit by
