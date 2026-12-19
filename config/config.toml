@@ -104,6 +104,8 @@ alarm_minutes = 5       # an alarm, and a timer with no ring_times, rings until 
                         # stopped, for at most this long
 chime = true            # the sound before a reminder is said: two soft notes. false: just
                         # the words; or the path of a WAV file (16-bit) to play in its place
+clock = 24              # "at 7" is 07:00 and "at 19" 19:00. 12: "at 7" is whichever seven
+                        # comes first. "7 pm" and "in the evening" are understood either way
 
 [weather]
 # Where home is, for the forecast. Either here or, to keep it out of git, under

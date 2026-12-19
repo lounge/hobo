@@ -21,6 +21,7 @@ run; the last full run was 119 of 121 with `qwen3-8b`.
 - [x] Echo cancellation on the bindle (44 dB, its reference resampled as one stream)
 - [x] Turn numbers in the protocol, so leftovers of an interrupted turn are dropped
 - [x] Conversation: the last 40 messages, fresh after 3 minutes of quiet, oldest half dropped near the context limit
+- [x] A command said again is done again: what was done for it before is left out of the conversation, or the model gave its first reply ("it has been deleted") and did nothing
 - [x] Long-term memory: "remember that ..." / "forget ..."
 - [x] Greeting by time of day
 - [x] A bindle knows its room (`room`): lights, scenes and music with no room named are for there
@@ -40,6 +41,7 @@ run; the last full run was 119 of 121 with `qwen3-8b`.
 - [x] Said on the bindle they were set from, once it is free, side by side with other bindles' timers
 - [x] Right across clock changes and a sleeping Mac
 - [x] The model's odd ways of passing a time (`at: Sunday`, 19 hours for "at seven") are taken as meant; commands it made up are dropped and it is told
+- [x] A 24-hour clock (`[timers] clock`): "at 7" is 07:00 and "at 19" 19:00, whichever the model made of it, so "wake me at 7" said at noon is the morning
 
 ### Information
 
@@ -95,7 +97,6 @@ Most prompt rewordings that fixed one case broke another.
 ## Timers
 
 - [ ] Skip one day of a recurring alarm ("no alarm tomorrow")
-- [ ] "Wake me at 7" said at noon is 7 pm, the next seven; only a recurring alarm is taken for the morning
 - [ ] Reminders beyond the coming week ("on the 3rd")
 - [ ] "In ten seconds, turn on the lights" is done at once. Rewording the tool made "wake me at 7" a command
 - [ ] A named timer mid-conversation is sometimes given a command nobody asked for, and then does that instead of ringing

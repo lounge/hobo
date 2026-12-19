@@ -90,8 +90,11 @@ with 16384 and set `[llm] context` to match. Hobo warns at startup if it is shor
   "stop" (at most `alarm_minutes`; `ring_times` gives a timer that many rings
   instead); reminders chime, then speak.
 - "Every day", "weekdays", "weekends" or named days make one recurring, but
-  only if you say so. Recurring alarms are in the morning unless you say "pm".
-- "At seven" is the next seven o'clock. Say "7 pm" or "in the morning" to pick.
+  only if you say so.
+- Times are on a 24-hour clock: "at seven" is 07:00, "at nineteen" 19:00. "7 pm"
+  and "seven in the evening" work too. With `clock = 12` under `[timers]`, "at
+  seven" is the next seven o'clock, and a recurring alarm is in the morning unless
+  you say "pm".
 - An alarm at the same time on the same days replaces the old one.
 - They survive a restart and a sleeping Mac. A missed one-off rings late; a
   recurring one missed by over an hour waits for its next day.
