@@ -188,6 +188,13 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),
     ("turn off the bedroom lights and what's in the news",
      [("set_state", "Bedroom", {"on": False}), asks("get_news", {})]),
+    # Said in another room, through the bindle there. Not put off for later, and not a
+    # reminder: "in five minutes" is part of what is said.
+    ("tell the kitchen dinner is ready", [("announce", "Kitchen", None)]),
+    ("announce in the bedroom that the movie is starting", [("announce", "Bedroom", None)]),
+    ("let everyone know we are leaving in five minutes",
+     [("announce", "Kitchen", None), ("announce", "Bedroom", None),
+      ("announce", "Living Room", None)]),
 ]
 
 # Said to a bindle that has told Hobo which room it is in (`[bindle] room`), as (the
@@ -211,6 +218,7 @@ IN_A_ROOM: list[tuple[str, str | tuple[str, ...], list[tuple]]] = [
     ("Living Room", "pause the music", [("pause", "Kitchen")]),
     ("Kitchen", "skip this song", [("next", "Kitchen")]),
     ("Bedroom", "turn it up a bit", [("volume", "Kitchen", None)]),
+    ("Living Room", "tell the bedroom to come down for dinner", [("announce", "Bedroom", None)]),
 ]
 
 
