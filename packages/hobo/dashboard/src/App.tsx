@@ -60,16 +60,16 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
       {state && (
         <dl className="ml-auto flex flex-wrap gap-y-2 divide-x text-xs">
           <Fact label="Model">{state.llm.model}</Fact>
-          {state.llm.context > 0 && (
-            <Fact label="Context">
-              {state.llm.context.toLocaleString()} tokens
-            </Fact>
-          )}
           {state.llm.vision && (
             <Fact label="Sees with">{state.llm.vision}</Fact>
           )}
           {wakeWords.length > 0 && (
             <Fact label="Wakes with">{wakeWords.join(", ")}</Fact>
+          )}
+          {state.llm.context > 0 && (
+            <Fact label="Context">
+              {state.llm.context.toLocaleString()} tokens
+            </Fact>
           )}
           <Fact label="Up">{span(state.now - state.started)}</Fact>
         </dl>
