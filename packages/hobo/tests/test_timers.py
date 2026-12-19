@@ -829,6 +829,18 @@ async def test_what_to_be_reminded_of_is_not_done():
     utterance.set("")
 
 
+async def test_what_to_be_reminded_of_is_not_its_name():
+    timers, _ = _timers()  # Thursday
+    utterance.set("remind me every Sunday at 8 to take out the trash")
+    assert await timers.set_timer(at="8:00", name="take out the trash", repeat="Sunday") == (
+        "OK: reminder: take out the trash set for 08:00 on Sundays, first on Sunday")
+    utterance.set("set a timer for 10 minutes for the pasta")  # no "remind": a name
+    await timers.set_timer(minutes=10, name="pasta")
+    assert [(t.kind, t.name, t.reminder) for t in timers.timers] == [
+        ("reminder", "", "take out the trash"), ("timer", "pasta", "")]
+    utterance.set("")
+
+
 async def test_an_alarm_with_something_to_do_does_it_and_rings():
     # As it came: an alarm, a command and a name, of which the model passed on only the
     # command; it was set as the command alone, named by it, and would not have rung.
@@ -933,6 +945,23 @@ async def test_one_of_several_alarms_is_cancelled_by_its_time_its_days_or_its_na
     assert timers.timers == []
 
 
+async def test_which_alarm_is_told_by_what_was_said_when_the_model_leaves_it_out():
+    timers, _ = _timers()  # at noon
+    for at in ("8 am", "9 am"):
+        utterance.set(f"set an alarm for {at}")
+        await timers.set_timer(at=at)
+    utterance.set("cancel the 8 o'clock alarm")  # came as "alarm", which both are
+    assert await timers.cancel_timer("alarm") == "OK: cancelled alarm"
+    assert await timers.list_timers() == "alarm, at 09:00"
+    # What was said tells none apart: the user is asked, as before.
+    utterance.set("set an alarm for 10 am")
+    await timers.set_timer(at="10 am")
+    utterance.set("cancel the alarm")
+    with pytest.raises(ToolError, match="which one"):
+        await timers.cancel_timer("alarm")
+    utterance.set("")
+
+
 async def test_all_of_one_kind_are_cancelled_and_the_rest_kept():
     timers, _ = _timers()
     utterance.set("set an alarm for 7 and one for 8")
@@ -975,6 +1004,20 @@ async def test_a_named_alarm_is_cancelled_by_its_name(said):
     utterance.set("")
     assert await timers.cancel_timer(said) == "OK: cancelled wake up alarm on weekdays"
     assert [t.title() for t in timers.timers] == ["gym alarm"]
+
+
+@pytest.mark.parametrize("heard, name, label", [
+    # As it came, and "cancel the alarm alarm" then asked which.
+    ("set an alarm at 8 every weekend", "weekend alarm", "alarm on weekends"),
+    ("an alarm at 8 on mondays", "Monday", "alarm on Mondays"),
+    ("set an alarm at 8 every weekend and call it weekend", "", "weekend alarm on weekends"),
+])
+async def test_the_days_are_no_name_unless_the_user_gave_it(heard, name, label):
+    timers, _ = _timers()
+    utterance.set(heard)
+    await timers.set_timer(at="8", name=name, repeat="mondays" if "mon" in heard else "weekends")
+    assert timers.timers[0].label() == label
+    utterance.set("")
 
 
 async def test_an_alarm_with_no_name_among_named_ones_is_the_alarm():

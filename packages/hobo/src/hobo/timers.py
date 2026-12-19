@@ -70,6 +70,13 @@ _WEEKLY = re.compile(r"weekly|(every|each|once a) week", re.IGNORECASE)
 _ALARM = re.compile(r"\balarm\b|\bwake (me|us|him|her|them)\b|\bwake ?up\b", re.IGNORECASE)
 _TIMER = re.compile(r"\b(timer|countdown)\b", re.IGNORECASE)
 _ALARMS = re.compile(r"\balarms?\b", re.IGNORECASE)  # taken out of its name: "wake up" is kept
+# Days, as a model makes an alarm's name of them: "set an alarm at 8 every weekend" came
+# named "weekend alarm", and "cancel the alarm alarm" then found two. Not `_AGAIN`, which
+# says whether it comes back: "an alarm on Monday" does not.
+_DAY_WORDS = re.compile(r"\b(week ?ends?|week ?days?|work ?days?"
+                        r"|(mon|tues|wednes|thurs|fri|satur|sun)days?)\b", re.IGNORECASE)
+# What is said to cancel one, around what says which: "cancel the 8 o'clock alarm".
+_CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|please)\b", re.IGNORECASE)
 # The name the user gives it: "call it the wake up alarm", "a timer named pasta". Not
 # "remind me to call mom".
 _CALLED = re.compile(r"\b(?:call(?:ed)? it|name(?:d)? it|called|named)\s+(?:a |an |the |my )?"
@@ -580,6 +587,10 @@ class Timers:
             # To be reminded of, not to be done: "remind me at 6 to call mom" came as a
             # command, or as both.
             reminder, command = reminder or command, ""
+        elif name and not reminder and not command and _reminded_of(name, heard):
+            # Or as its name: "remind me every Sunday at 8 to take out the trash" came as a
+            # timer called "take out the trash", which rang and said nothing of it.
+            reminder, name = name, ""
         # What the user calls it, as well as what the model made of it: "set an alarm for
         # 8" came with the name "alarm", and was a timer called that. An alarm with
         # something to do ("and turn on the bedroom lights") is still an alarm: it rings.
@@ -598,7 +609,9 @@ class Timers:
             name = called[1]
         if kind == "alarm":
             # "daily alarm", "recurring alarm": what it is and when it comes back, again.
-            name = " ".join(_AGAIN.sub(" ", _ALARMS.sub(" ", name)).split())
+            # And its days, unless the user named it so.
+            name = _ALARMS.sub(" ", name)
+            name = " ".join(_AGAIN.sub(" ", name if called else _DAY_WORDS.sub(" ", name)).split())
         if at:
             due = clock_time(at, now, heard, days or on,
                              morning=bool(days or weekly) and kind == "alarm", clock=self.clock)
@@ -687,6 +700,13 @@ class Timers:
             # Not "which one": there is none to choose, as one cancelled already was not.
             known = "; ".join(self._describe(t) for t in self.timers)
             raise ToolError(f"None that is set is that one; tell the user. Set: {known}")
+        if len(found) > 1 and not every and (heard := utterance.get()):
+            # The model passes on less than was said: "cancel the 8 o'clock alarm" came as
+            # "alarm", which both alarms were, and the user was asked which.
+            said = [t for t in self._which(_CANCELLING.sub(" ", heard).strip())
+                    if any(t is f for f in found)]
+            if len(said) == 1:
+                found = said
         if len(found) != 1 and not every:
             known = "; ".join(self._describe(t) for t in found)
             raise ToolError(f"Ask the user which one to cancel. Set: {known}")
