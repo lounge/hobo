@@ -13,7 +13,8 @@ import random
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import requests
 
@@ -574,6 +575,10 @@ class Sonos:
                     f"The user's playlists and stations: {known}.",
                     final=True,
                 )
+            # Spotify's first tracks are fetched while the rooms are grouped for them. A room
+            # that leaves rooms it leads, which play on, waits for Sonos to hand them its
+            # music: one to ten seconds, measured. The fetch takes about one.
+            tracks = self._first_tracks(found) if isinstance(found, Item) else None
             alone = ""
             if self._everywhere(room):
                 # Everywhere is one set of rooms: the others join the first.
@@ -598,8 +603,8 @@ class Sonos:
             where = alone or _where(speaker.group)
             started.append((speaker, found.label if isinstance(found, Item)
                             else found if isinstance(found, str) else found.title))
-            if isinstance(found, Item):
-                return self._play_item(speaker, found, where)
+            if tracks:
+                return self._play_item(speaker, found, where, tracks)
             if isinstance(found, str):
                 return self._play_link(speaker, found, where)
             ref = found.reference
@@ -828,19 +833,32 @@ class Sonos:
                     return mine
         return None
 
-    def _play_item(self, speaker, item: Item, where: str) -> str:
+    def _first_tracks(self, item: Item) -> Future:
+        """Start fetching the tracks of `item` to queue, in a thread of its own. Gives
+        them in parts (`SpotifyLibrary.tracks`), the first of them, and how long it took."""
+        def fetch() -> tuple[Iterator[list[str]], list[str], float]:
+            began = time.monotonic()
+            parts = self.spotify.tracks(item, shuffle=item.kind == "playlist")
+            return parts, next(parts, []), time.monotonic() - began
+
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(fetch)
+        finally:
+            pool.shutdown(wait=False)  # its thread ends with the fetch
+
+    def _play_item(self, speaker, item: Item, where: str, tracks: Future) -> str:
         """Start a Spotify item at once and fill the rest of the queue afterwards.
 
         Queueing a whole long playlist takes a speaker from twenty seconds to
         minutes, so one track is queued first. Only a part of a long playlist is
-        even read before that: the rest is, and is queued, while the music plays.
+        even read before that (`tracks`, from `_first_tracks`): the rest is, and is
+        queued, while the music plays.
         """
         began = time.monotonic()
-        parts = self.spotify.tracks(item, shuffle=item.kind == "playlist")
-        ids = next(parts, [])
+        parts, ids, lookup = tracks.result()
         if not ids:
             raise ToolError(f"{item.title} has nothing that can be played.", final=True)
-        looked_up = time.monotonic()
         lock, ticket = self._take_over(speaker)
 
         def start() -> tuple[str, Callable[[], None]]:  # holding the lock
@@ -872,8 +890,10 @@ class Sonos:
                 speaker.play_mode = "NORMAL"
             except Exception:  # noqa: BLE001 - cosmetic; some sources refuse a play mode
                 log.debug("could not reset play mode")
+            # The time from when the rooms were ready: the lookup began while they were
+            # grouped, and only what was left of it is in the time.
             log.info("%s: playing in %s after %.1fs (lookup %.1fs, %d refused)", item.title,
-                     where, time.monotonic() - began, looked_up - began, len(refused))
+                     where, time.monotonic() - began, lookup, len(refused))
             rest = [t for t in ids if t != first and t not in refused]
             return (f"OK: playing {item.label} in {where}",
                     lambda: self._top_up(speaker, lock, ticket,
