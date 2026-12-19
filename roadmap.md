@@ -15,7 +15,7 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 - [x] Reply spoken sentence by sentence while it is still being written; the action fires before the reply
 - [x] A chime as the bindle starts listening; the command is sent under it, which neither Silero nor Whisper minds
 - [x] Follow-up questions answered without the wake word; "no", "not now" or "nothing else" ends them without the model
-- [x] `keep_listening` (off by default): the next command after any reply needs no wake word, up to `keep_listening_limit` in a row
+- [x] `keep_listening` (off by default): the next command after any reply needs no wake word, up to `keep_listening_limit` in a row. A lone "yes", which music and talk are heard as, is no command; to a question it is the answer
 - [x] Interrupt with "stop" or the wake word, over a reply or while working. "Stop the music" over a reply is that whole command
 - [x] Hold a reply when someone says "no", "wait" or "hobo" over it (`pause_on_speech`), and play on if it was not for Hobo. A command said over it is done without repeating it
 - [x] Echo cancellation on the bindle (44 dB, its reference resampled as one stream)
@@ -88,7 +88,6 @@ Most prompt rewordings that fixed one case broke another.
 
 - [ ] A British female voice
 - [ ] In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
-- [ ] With `keep_listening`, music or talk heard as "Yes." is taken as a command: "yes" is not a filler
 - [ ] Remember things without being asked
 - [ ] Do and answer in one breath: "turn on the kitchen lights and tell me the weather" only promises the weather. Two prompt rewordings each cost a music command
 - [ ] Unknown rooms: "lights in the garage" is answered "already on" without a tool call. A prompt line fixes it but costs two music commands; try a larger model
