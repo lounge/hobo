@@ -78,16 +78,26 @@ def _pcm(samples: np.ndarray) -> bytes:
 def _own(path: str, rate: int) -> bytes | None:
     """A WAV file of one's own, made to fit `rate`; None if it cannot be played."""
     try:
+        return own(path, rate)
+    except ValueError as e:
+        # A timer still has to be noticed, and a bindle heard to listen: the usual
+        # sound, then.
+        log.warning("cannot play %s (%s); using the usual sound", path, e)
+        return None
+
+
+def own(path: str, rate: int) -> bytes:
+    """A WAV file of one's own as 16-bit mono PCM at `rate`, its first `OWN_SECONDS`.
+    Raises ValueError, saying why, if it cannot be played: where there is someone to put
+    it right, as there is setting up a board."""
+    try:
         with wave.open(path, "rb") as w:
             if w.getsampwidth() != 2:
                 raise ValueError("it is not 16-bit")
             channels, own_rate = w.getnchannels(), w.getframerate()
             samples = np.frombuffer(w.readframes(int(own_rate * OWN_SECONDS)), dtype=np.int16)
-    except (OSError, EOFError, ValueError, wave.Error) as e:
-        # A timer still has to be noticed, and a bindle heard to listen: the usual
-        # sound, then.
-        log.warning("cannot play %s (%s); using the usual sound", path, e)
-        return None
+    except (OSError, EOFError, wave.Error) as e:
+        raise ValueError(str(e) or type(e).__name__) from None
     samples = samples.reshape(-1, channels).mean(axis=1)  # both ears as one
     if own_rate != rate and len(samples):
         at = np.linspace(0, len(samples) - 1, max(1, round(len(samples) * rate / own_rate)))
