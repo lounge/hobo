@@ -188,6 +188,14 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [("set_state", "Kitchen", {"on": True}), asks("get_weather")]),
     ("turn off the bedroom lights and what's in the news",
      [("set_state", "Bedroom", {"on": False}), asks("get_news", {})]),
+    # Music moved: it plays in the room it is moved to, and no longer where it played. The
+    # room it moves to joins it first, and the room it played in leaves.
+    ("move the music from the kitchen to the living room",
+     [("join", "Living Room", "Kitchen"), ("unjoin", "Kitchen")]),
+    ("play the music in the bedroom instead",
+     [("join", "Bedroom", "Kitchen"), ("unjoin", "Kitchen")]),
+    ("move the music to the bedroom and the living room",
+     [("join", "Bedroom", None), ("join", "Living Room", None), ("unjoin", "Kitchen")]),
     # Said in another room, through the bindle there. Not put off for later, and not a
     # reminder: "in five minutes" is part of what is said.
     ("tell the kitchen dinner is ready", [("announce", "Kitchen", None)]),
@@ -219,6 +227,7 @@ IN_A_ROOM: list[tuple[str, str | tuple[str, ...], list[tuple]]] = [
     ("Kitchen", "skip this song", [("next", "Kitchen")]),
     ("Bedroom", "turn it up a bit", [("volume", "Kitchen", None)]),
     ("Living Room", "tell the bedroom to come down for dinner", [("announce", "Bedroom", None)]),
+    ("Bedroom", "move the music here", [("join", "Bedroom", "Kitchen"), ("unjoin", "Kitchen")]),
 ]
 
 
