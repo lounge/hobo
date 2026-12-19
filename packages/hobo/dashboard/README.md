@@ -12,6 +12,7 @@ npm install
 npm run dev      # the page with live reload, showing what a running Hobo sends
 npm run build    # into ../src/hobo/dashboard_dist/; commit what it writes with the change
 npm run lint
+npm run typecheck
 ```
 
 `npm run dev` asks Hobo's dashboard at `http://127.0.0.1:8767`, so start Hobo first
