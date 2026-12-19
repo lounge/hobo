@@ -1075,6 +1075,61 @@ async def test_two_rooms_named_in_one_breath_play_what_each_was_given():
         utterance.reset(token)
 
 
+async def _in_one_breath(s, said: str, *calls) -> list:
+    """The answers to `calls` of `sonos_play_music`, made for `said` as the model makes
+    them for a command: each started as soon as it is complete, and run side by side."""
+    token = utterance.set(said)
+    try:
+        return await asyncio.gather(*(s.sonos_play_music(*call) for call in calls),
+                                    return_exceptions=True)
+    finally:
+        utterance.reset(token)
+
+
+async def test_music_asked_for_in_several_rooms_in_one_breath_plays_in_step():
+    # A call for each room. Started in each, the playlist played out of step, and in
+    # another order: the rooms after the first join it instead.
+    s, log = _spotify_sonos()
+    _all_together(s)
+    answers = await _in_one_breath(
+        s, "Play jazz in the kitchen, the living room and the bedroom.",
+        ("jazz", "genre", "Kitchen"), ("jazz", None, "Living Room"), ("some jazz", "genre",
+                                                                       "Bedroom"))
+    assert answers == [
+        "OK: playing the playlist Jazz Classics in Kitchen",
+        "OK: playing the playlist Jazz Classics in Living Room too, in step with Kitchen",
+        "OK: playing the playlist Jazz Classics in Bedroom too, in step with Kitchen"]
+    assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen"]
+    assert sorted(e for e in log if e[0] == "join") == [
+        ("join", "Bedroom", "Kitchen"), ("join", "Living Room", "Kitchen")]
+
+
+async def test_the_same_music_asked_for_again_later_starts_anew():
+    s, log = _spotify_sonos()
+    await _in_one_breath(s, "Play jazz in the kitchen.", ("jazz", None, "kitchen"))
+    await _in_one_breath(s, "Play jazz in the living room.", ("jazz", None, "living room"))
+    assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen", "Living Room"]
+    assert not [e for e in log if e[0] == "join"]
+
+
+async def test_a_room_asked_for_with_one_where_the_music_did_not_start_starts_its_own():
+    s, log = _spotify_sonos()
+    garage, living = await _in_one_breath(
+        s, "Play jazz in the garage and the living room.",
+        ("jazz", None, "garage"), ("jazz", None, "living room"))
+    assert isinstance(garage, ToolError)
+    assert living == "OK: playing the playlist Jazz Classics in Living Room"
+    assert not [e for e in log if e[0] == "join"]
+
+
+async def test_the_same_room_twice_in_one_breath_starts_it_once():
+    s, log = _spotify_sonos()
+    answers = await _in_one_breath(s, "Play jazz in the kitchen.",
+                                   ("jazz", None, "kitchen"), ("jazz", None, "Kitchen"))
+    assert answers == ["OK: playing the playlist Jazz Classics in Kitchen"] * 2
+    assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen"]
+
+
 def _all_together(s):
     """Every room playing the kitchen's music, as after "play it everywhere"."""
     bedroom, kitchen, living = s.speakers
