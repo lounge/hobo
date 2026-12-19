@@ -9,14 +9,15 @@
 [llm]
 # Any OpenAI-compatible server: LM Studio (1234), Ollama (11434/v1), llama.cpp.
 base_url = "http://localhost:1234/v1"
-model = "mlx-community/qwen3.5-35b-a3b"
-# The MLX build, for a Mac: it reuses its cache of the prompt, and is as quick as qwen3-8b.
-# It does not heed `reasoning_effort`, and thinks before answering, unless its
-# chat_template.jinja (in LM Studio's models folder) starts with
+model = "qwen3.5-35b-a3b"
+# The MLX build (mlx-community/Qwen3.5-35B-A3B-4bit), for a Mac: it reuses its cache of
+# the prompt, and is as quick as qwen3-8b. It does not heed `reasoning_effort`, and thinks
+# before answering, unless its chat_template.jinja (in LM Studio's models folder) starts
 #   {%- if enable_thinking is not defined %}{%- set enable_thinking = false %}{%- endif %}
-# Elsewhere "qwen/qwen3.5-35b-a3b" (GGUF), about 300 ms slower to each tool, as llama.cpp
-# reuses less of its cache. For a 16 GB graphics card, the feature/hobo-pc-qwen-8b branch:
-# qwen3-8b, with tool descriptions worded for it.
+# Elsewhere the GGUF, about 300 ms slower to each tool, as llama.cpp reuses less of its
+# cache. With both downloaded, LM Studio names them "mlx-community/qwen3.5-35b-a3b" and
+# "qwen/qwen3.5-35b-a3b", and this name is no longer either. For a 16 GB graphics card,
+# the feature/hobo-pc-qwen-8b branch: qwen3-8b, with tool descriptions worded for it.
 temperature = 0.0
 extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
 timeout_s = 30          # longest wait for the server to start or go on answering
@@ -96,12 +97,11 @@ camera = 1              # the camera "what do you see?" looks through: its numbe
                         # for no camera
 
 [vision]
-model = "mlx-community/qwen3.5-35b-a3b"  # the model that looks at the picture, on the same
-                                        # server as the one that talks: here that one, which
-                                        # sees better than qwen3.5-9b did, three times as
-                                        # fast. Without it the assistant cannot see. Hobo
-                                        # keeps a second model loaded in LM Studio; have
-                                        # another server do so: swapping takes seconds
+model = "qwen3.5-35b-a3b"   # the model that looks at the picture, on the same server as
+                            # the one that talks: here that one, which sees better than
+                            # qwen3.5-9b did, three times as fast. Without it the
+                            # assistant cannot see. Hobo keeps a second model loaded in
+                            # LM Studio; have another server do so: swapping takes seconds
 
 [timers]
 ring = true             # the sound a timer or an alarm rings with before it is said: two
