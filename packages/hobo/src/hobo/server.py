@@ -47,10 +47,9 @@ async def handle(ws, engine: Engine) -> None:
     name = str(hello.get("id", "bindle"))
     room = hello.get("room")
     room = room.strip() if isinstance(room, str) else ""
-    voice = await _voice(engine, room, name) if hello.get("speak_in_room") else None
     wake_word = hello.get("wake_word")
-    session = Session(engine, ws.send, name, voice, camera=bool(hello.get("camera")),
-                      room=room, wake_word=wake_word if isinstance(wake_word, str) else "")
+    session = Session(engine, ws.send, name, camera=bool(hello.get("camera")), room=room,
+                      wake_word=wake_word if isinstance(wake_word, str) else "")
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected%s", name, f", in {room}" if room else "")
     if name in engine.sessions:
@@ -98,23 +97,7 @@ async def handle(ws, engine: Engine) -> None:
         log.info("[%s] disconnected", name)
 
 
-async def _voice(engine: Engine, room: str, name: str):
-    """The Sonos speaker in a bindle's room, for one that wants its replies spoken there,
-    if they can be. If not, the bindle is still served: it speaks them itself."""
-    if not room:
-        log.warning("[%s] wants its replies in its room, but has not said which that is", name)
-        return None
-    if engine.voice is None:
-        log.warning("[%s] wants its replies in %r, but there are no Sonos speakers", name, room)
-        return None
-    voice = await engine.voice.room(room)
-    if voice:
-        log.info("[%s] replies are spoken in %s", name, voice.name)
-    return voice
-
-
 async def build_engine(cfg: Config, dry_run: bool = False):
-    from .clips import SonosVoice
     from .stt import WhisperSTT
     from .timers import TIMERS_FILE, Timers
     from .tts import KokoroTTS
@@ -159,7 +142,6 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         new_endpointer=lambda: silero_endpointer(cfg.vad),
         new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
                                         conversation=cfg.conversation, memory=memory),
-        voice=SonosVoice(home.sonos.speakers, cfg.server.audio_port) if home.sonos else None,
         timers=timers,
         vision=vision,
     )
@@ -260,8 +242,6 @@ async def serve(cfg: Config, dry_run: bool) -> None:
     finally:
         if dashboard:
             await dashboard.close()
-        if engine.voice:
-            await engine.voice.close()
         await home.close()
 
 

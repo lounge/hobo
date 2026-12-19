@@ -5,11 +5,9 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace as NS
 
-import aiohttp
 import pytest
 from bindle.client import State
 from bindle_rig import Rig, until
-from hobo import clips
 from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine
@@ -78,9 +76,9 @@ def _kinds(messages):
     return ["audio" if isinstance(m, bytes) else decode(m) for m in messages]
 
 
-def _rig(heard, keep_listening=False, voice=None, timers=None, pause=False, **audio):
+def _rig(heard, keep_listening=False, timers=None, pause=False, **audio):
     """A bindle and a hobo joined in memory. Hobo hears `heard`, one text for
-    each command in turn. `voice` is the Sonos rooms it can speak in."""
+    each command in turn."""
     cfg = Config()
     cfg.conversation.keep_listening = keep_listening
     cfg.conversation.pause_on_speech = pause
@@ -94,7 +92,6 @@ def _rig(heard, keep_listening=False, voice=None, timers=None, pause=False, **au
         new_endpointer=lambda: Endpointer(cfg.vad, lambda chunk: float(any(chunk)),
                                           len(SILENCE)),
         new_assistant=lambda: assistant,
-        voice=voice,
         timers=timers,
     )
     ends = []
@@ -197,66 +194,6 @@ async def test_after_a_stop_the_next_command_needs_the_wake_word_with_keep_liste
     await until(lambda: len(assistant.asked) >= 2)
     assert assistant.asked == ["what is stockholm", "lights off"]
     await rig.stop()
-
-
-class Speaker:
-    """Takes a clip as a Sonos speaker does: by fetching it."""
-
-    def __init__(self):
-        self.fetched = []
-
-    async def get_player_id(self):
-        return "RINCON_1"
-
-    async def play_clip(self, uri):
-        self.fetched.append(asyncio.create_task(self._fetch(uri)))
-        return [{"success": True}, {"id": "clip-1"}]
-
-    async def _fetch(self, uri):
-        async with aiohttp.ClientSession() as http, http.get(uri) as response:
-            return await response.read()
-
-    async def close(self):
-        pass
-
-
-def _kitchen(monkeypatch):
-    """A Sonos room for Hobo to speak in, and the speaker in it. All of it real but the
-    speaker: the server it fetches the reply from is Hobo's own."""
-    monkeypatch.setattr(clips, "PLAYED_SPARE_SECONDS", 0.0)
-    speaker = Speaker()
-    voice = clips.SonosVoice([NS(player_name="Kitchen", uid="1", ip_address="127.0.0.1")],
-                             0, server=clips.ClipServer("127.0.0.1", 0),
-                             connect=lambda found: speaker)
-    return voice, speaker
-
-
-async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
-    monkeypatch.setattr("bindle.client.SETTLE_SECONDS", 0.01)
-    voice, speaker = _kitchen(monkeypatch)
-    rig, assistant, ends = _rig(["lights off"], keep_listening=True, voice=voice)
-    rig.bindle.cfg.room, rig.bindle.cfg.speak_in_room = "kitchen", True
-    try:
-        await rig.turn(timeout=5)
-        [(to_bindle, to_hobo)] = ends
-
-        assert assistant.asked == ["lights off"]
-        assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
-                                                      "wake_word": "hey_hobo.onnx",
-                                                      "room": "kitchen",
-                                                      "speak_in_room": True})
-        assert _kinds(to_bindle.got) == [
-            (Msg.READY, {}), (Msg.LISTENING_END, {"turn": 1}),
-            (Msg.TRANSCRIPT, {"text": "lights off", "turn": 1}),
-            (Msg.SPEAK_START, {"rate": 24000, "remote": True, "turn": 1}),  # and no audio
-            (Msg.SPEAK_END, {"listen": True, "turn": 1}),
-            (Msg.IDLE, {"turn": 2}),
-        ]
-        assert (await speaker.fetched[0])[44:] == VOICE  # the room got it, after a WAV header
-        assert rig.audio.played == [] and rig.bindle.trouble is None
-        await rig.stop()
-    finally:
-        await voice.close()
 
 
 CHIME = b"\x02\x00" * 1200
@@ -469,35 +406,6 @@ async def test_a_reply_held_before_it_came_is_not_left_held(cancels_echo):
     assert rig.audio.echoes == 0
     assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
     await rig.stop()
-
-
-async def test_a_reply_a_sonos_room_speaks_is_not_held(monkeypatch):
-    # The room speaks on whatever the bindle is told, and the bindle sends no audio
-    # over it: a hold begun while Hobo was working would never end.
-    voice, speaker = _kitchen(monkeypatch)
-    rig, assistant, ends = _rig([], pause=True, voice=voice)
-    rig.bindle.cfg.room, rig.bindle.cfg.speak_in_room = "kitchen", True
-    _hears(rig, "what is stockholm", "No, wait.")
-    _slow(assistant)
-    try:
-        rig.start()
-        await _state(rig, State.WAITING)
-        rig.audio.say(*[SPEECH] * 400)  # still being said when the reply comes
-        await until(lambda: rig.audio.pauses)
-        await rig.turn(timeout=5)
-        [(to_bindle, _)] = ends
-
-        told = [m for m in _kinds(to_bindle.got) if m != "audio"]
-        assert told[3:] == [
-            (Msg.PAUSE, {"turn": 1}), (Msg.RESUME, {"turn": 1}),
-            (Msg.SPEAK_START, {"rate": 24000, "remote": True, "turn": 1}),
-            (Msg.SPEAK_END, {"listen": False, "turn": 1}),
-        ]
-        assert (await speaker.fetched[0])[44:] == VOICE
-        assert rig.bindle.state is State.IDLE and rig.bindle.trouble is None
-        await rig.stop()
-    finally:
-        await voice.close()
 
 
 async def test_hobo_looks_through_the_bindles_camera_to_answer():

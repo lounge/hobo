@@ -34,13 +34,6 @@ A bindle that knows which room it is in names it as `room` in `hello`. What is t
 asked for with no room named ("turn on the lights", "play some jazz") is meant for that
 room. It changes nothing in what the two send each other.
 
-Such a bindle can leave the speaking to the Sonos speaker in its room, with
-`speak_in_room` set in `hello`.
-If Hobo can speak there, `speak_start` has `remote` set and no audio follows it:
-`speak_end` comes when the room has heard the reply, not when it has been made. The
-bindle sends no audio while such a reply plays, as it could not take the reply's sound
-out of it, so only the wake word interrupts one. Without `remote` the bindle speaks.
-
 Hobo can have the bindle hold a reply while someone talks over it (`pause_on_speech`
 in Hobo's config): `pause` when what they begin to say may be for it ("no, ...", "Hobo, ..."), at
 which the bindle stops playing
@@ -54,8 +47,7 @@ once the bindle has played the reply out is let pass.
 While it holds a reply the bindle sends audio whether or not it can take the speaker's
 sound out of it: there is none, and without the audio Hobo would not hear the person
 finish. So Hobo takes a bindle that has sent no audio for two seconds as holding
-nothing. A reply that a Sonos room speaks is not held, as the room would speak on: a
-`pause` sent before such a reply began is taken back with `resume` as it starts.
+nothing.
 
 A bindle with a camera says so with `camera` in `hello`. Hobo then asks it for a
 picture with `look`, when a command needs one ("what do you see?"), and the bindle
@@ -92,8 +84,8 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 class Msg(StrEnum):
     # bindle -> Hobo
-    # id, token, room, speak_in_room, camera; wake_word, the file name of the model it wakes
-    # with, which Hobo only shows
+    # id, token, room, camera; wake_word, the file name of the model it wakes with, which
+    # Hobo only shows
     HELLO = "hello"
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
@@ -105,7 +97,7 @@ class Msg(StrEnum):
     # These carry the `turn` of the wake they belong to, up to `idle`.
     LISTENING_END = "listening_end"  # the command is complete
     TRANSCRIPT = "transcript"  # text
-    SPEAK_START = "speak_start"  # rate, remote; without `turn` if nobody asked (a timer)
+    SPEAK_START = "speak_start"  # rate; without `turn` if nobody asked (a timer)
     SPEAK_END = "speak_end"  # listen
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
     LOOK = "look"  # take a picture and send it as `image`

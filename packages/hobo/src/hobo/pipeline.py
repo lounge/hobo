@@ -25,7 +25,6 @@ from .vad import Endpointer
 from .vision import LookError
 
 if TYPE_CHECKING:
-    from .clips import RoomVoice, Saying, SonosVoice
     from .timers import Timer, Timers
     from .vision import Vision
 
@@ -239,7 +238,6 @@ class Engine:
     tts: TextToSpeech
     new_endpointer: Callable[[], Endpointer]
     new_assistant: Callable[[], Assistant]
-    voice: SonosVoice | None = None  # the Sonos rooms a bindle can have its replies in
     timers: Timers | None = None
     vision: Vision | None = None
     # What was last heard and answered, by any bindle, with how long each step took:
@@ -318,14 +316,13 @@ class Engine:
 
 class Session:
     def __init__(self, engine: Engine, send: Callable[[str | bytes], Awaitable[None]],
-                 name: str = "bindle", voice: RoomVoice | None = None,
-                 camera: bool = False, room: str = "", wake_word: str = "") -> None:
+                 name: str = "bindle", camera: bool = False, room: str = "",
+                 wake_word: str = "") -> None:
         self.engine = engine
         self.send = send
         self.name = name
         self.room = room  # the room the bindle is in, if it has said
         self.wake_word = wake_word  # the model it wakes with, if it has said: for the dashboard
-        self.voice = voice  # the Sonos speaker there, if it speaks the replies, not the bindle
         self.camera = camera  # the bindle has one, and sends a picture when asked
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
         self.assistant = engine.new_assistant()
@@ -358,8 +355,6 @@ class Session:
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
         self._heard_at = 0.0  # when the bindle last sent audio
-        # The reply being given is spoken by a Sonos room, which cannot be held.
-        self._in_a_room = False
         # A command heard whole over a held reply. The bindle is told to stop and
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
@@ -380,7 +375,6 @@ class Session:
             doing = "idle"
         return {"name": self.name, "doing": doing, "camera": self.camera,
                 "room": self.room, "wake_word": self.wake_word,
-                "speaks_in": self.voice.name if self.voice else "",
                 "saying": self._saying if doing in ("speaking", "held") else "",
                 "talk": self.assistant.status()}
 
@@ -544,7 +538,7 @@ class Session:
 
         Not at the first sound of a voice: music and talk in the room are that all the
         time, and held a reply at every other word."""
-        if self._held or self._in_a_room:
+        if self._held:
             return
         self._held = True
         self._hear_out()
@@ -591,18 +585,6 @@ class Session:
         talk = self.engine.cfg.conversation
         limit = talk.keep_listening_limit
         return talk.keep_listening and not (limit and self._in_a_row >= limit)
-
-    async def _say_on_sonos(self, rate: int) -> Saying | None:
-        """Start the reply in the bindle's Sonos room, if it has one. None: the bindle
-        speaks it, also when the room will not, so that no reply is lost to a speaker."""
-        if self.voice is None:
-            return None
-        try:
-            return await self.voice.begin(rate)
-        except Exception as err:  # noqa: BLE001 - whatever is wrong with the speaker
-            log.warning("[%s] %s cannot speak the reply (%s); the bindle does", self.name,
-                        self.voice.name, str(err) or type(err).__name__)
-            return None
 
     async def _tell(self, kind: Msg, turn: int | None, **fields) -> None:
         """Send a message about the command the bindle numbered `turn`."""
@@ -729,31 +711,18 @@ class Session:
         pcm = await exclusive(e.tts_lock, e.tts.synthesize, text)
         rate = e.tts.sample_rate
         pcm = self._sound(sound, rate) + pcm
-        saying = await self._say_on_sonos(rate)
         self._answering_now, self._overhear = True, None  # listen for "stop" over it
         log.info("[%s] unasked: %r", self.name, text)
-        heard_out = False
-        try:
-            await self._tell(Msg.SPEAK_START, None, rate=rate,
-                             **({"remote": True} if saying else {}))
-            if saying:
-                saying.write(pcm)
-                await saying.finish()
-            else:
-                step = rate * 2 * SPEAK_CHUNK_MS // 1000
-                for i in range(0, len(pcm), step):
-                    await self._keep_ahead()
-                    await self._play(pcm[i:i + step], rate)
-            self._quiet_at = max(self._quiet_at, time.monotonic())
-            await self._tell(Msg.SPEAK_END, None, listen=False)
-            # Sent in a moment, but it takes its length to play, and longer if it is
-            # held for someone who talks over it.
-            while (left := self._quiet_at - time.monotonic()) > 0:
-                await asyncio.sleep(min(left, 0.1))
-            heard_out = True
-        finally:
-            if saying and not heard_out:
-                saying.cut()
+        await self._tell(Msg.SPEAK_START, None, rate=rate)
+        step = rate * 2 * SPEAK_CHUNK_MS // 1000
+        for i in range(0, len(pcm), step):
+            await self._keep_ahead()
+            await self._play(pcm[i:i + step], rate)
+        await self._tell(Msg.SPEAK_END, None, listen=False)
+        # Sent in a moment, but it takes its length to play, and longer if it is held
+        # for someone who talks over it.
+        while (left := self._quiet_at - time.monotonic()) > 0:
+            await asyncio.sleep(min(left, 0.1))
 
     def _sound(self, sound: str, rate: int) -> bytes:
         """What goes before what is said unasked (see `announce`)."""
@@ -800,7 +769,6 @@ class Session:
         self._reply += 1
         reply = self._reply
         self._saying = ""
-        self._in_a_room = False
         await self._tell(Msg.LISTENING_END, no)
 
         if text is None:
@@ -838,11 +806,9 @@ class Session:
         # Speech is synthesized sentence by sentence while the LLM is still writing.
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
         first_audio_ms: float | None = None
-        saying: Saying | None = None  # the reply, if a Sonos room speaks it
-        heard_out = False
 
         async def speak() -> None:
-            nonlocal first_audio_ms, saying
+            nonlocal first_audio_ms
             while (sentence := await sentences.get()) is not None:
                 try:
                     pcm = await exclusive(e.tts_lock, e.tts.synthesize, sentence)
@@ -855,20 +821,7 @@ class Session:
                     return  # cut off by a "stop" while this sentence was being made
                 if first_audio_ms is None:
                     first_audio_ms = since()
-                    saying = await self._say_on_sonos(e.tts.sample_rate)
-                    if saying:
-                        # A hold begun while Hobo was working ends here. The room
-                        # speaks on whatever the bindle is told, and the bindle sends
-                        # no audio over it: nobody would be heard to finish, and the
-                        # bindle would wait for ever to be told to play on.
-                        self._in_a_room = True
-                        await self._play_on()
-                    # `remote`: no audio follows, and the reply ends when `speak_end` comes.
-                    await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate,
-                                     **({"remote": True} if saying else {}))
-                if saying:
-                    saying.write(pcm)
-                    continue
+                    await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
                 step = e.tts.sample_rate * 2 * SPEAK_CHUNK_MS // 1000
                 for i in range(0, len(pcm), step):
                     if reply != self._reply:
@@ -889,17 +842,10 @@ class Session:
                 sentences.put_nowait(sentence)
             sentences.put_nowait(None)
             await speaker
-            if saying:
-                # The bindle is told the reply is over when the room has heard it, not
-                # when it has been made: it listens again from then.
-                await saying.finish()
-            heard_out = True
         finally:
             # If the turn failed or was cancelled (interrupted, or the bindle went
             # away), stop talking instead of synthesizing the rest for nobody.
             speaker.cancel()
-            if saying and not heard_out:
-                saying.cut()
         if first_audio_ms is None:
             await self._idle(no)
         else:
@@ -909,8 +855,6 @@ class Session:
             # By the reply itself, not by the insult rude mode ends it with.
             self._asked = e.cfg.conversation.follow_up and bool(
                 ASKS.search(turn.kept or turn.reply))
-            # For a reply spoken by a Sonos room, which has just finished it.
-            self._quiet_at = max(self._quiet_at, time.monotonic())
             await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())
 
         def f(ms: float | None) -> str:

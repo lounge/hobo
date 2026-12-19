@@ -700,83 +700,6 @@ async def test_stop_is_obeyed_while_the_person_is_still_saying_it():
     assert next(heard) == "Stop, stop"  # acted on at the first "stop" heard
 
 
-class FakeVoice:
-    """A Sonos room that takes the replies. `finish` returns when `heard` is set, as
-    the real one does when the room has heard the reply out."""
-
-    name = "Kitchen"
-
-    def __init__(self, refuses=False):
-        self.refuses, self.heard = refuses, asyncio.Event()
-        self.written, self.events = [], []
-
-    async def begin(self, rate):
-        if self.refuses:
-            raise RuntimeError("the speaker refused the clip")
-        self.events.append(("begin", rate))
-        return self
-
-    def write(self, pcm):
-        self.written.append(pcm)
-
-    async def finish(self):
-        self.events.append("finish")
-        await self.heard.wait()
-
-    def cut(self):
-        self.events.append("cut")
-
-
-async def test_a_bindle_with_a_sonos_room_has_its_replies_spoken_there():
-    session, sent, _ = _session("lights off", "Done. Anything else?", ["end"])
-    voice = session.voice = FakeVoice()
-    await session.on_wake(turn=1)
-    await session.on_audio(b"a")
-    await _until(lambda: "finish" in voice.events)
-
-    # The bindle gets no audio, and is not told the reply is over while the room
-    # still hears it: it would listen to the end of it.
-    assert voice.written == [b"Done.", b"Anything else?"]
-    assert sent[-1] == {"type": "speak_start", "rate": 24000, "remote": True, "turn": 1}
-    voice.heard.set()
-    await session._turn
-    assert sent[-1] == {"type": "speak_end", "listen": True, "turn": 1}
-    assert not [m for m in sent if isinstance(m, bytes)] and "cut" not in voice.events
-
-
-async def test_a_reply_the_sonos_room_will_not_take_is_spoken_by_the_bindle(caplog):
-    session, sent, _ = _session("lights off", "Done.", ["end"])
-    session.voice = FakeVoice(refuses=True)
-    await session.on_wake()
-    await session.on_audio(b"a")
-    await session._turn
-    assert sent[-3:] == [{"type": "speak_start", "rate": 24000}, b"Done.",
-                         {"type": "speak_end", "listen": False}]
-    assert "Kitchen cannot speak the reply" in caplog.text
-
-
-@pytest.mark.parametrize("while_", ["writing", "playing"])
-async def test_the_wake_word_silences_a_reply_in_the_sonos_room(while_):
-    session, sent, assistant = _session("tell me a story", "Once. Upon a time.", ["end"])
-    voice = session.voice = FakeVoice()
-
-    async def halfway(text, on_text=None):
-        on_text("Once. ")
-        await asyncio.sleep(3600)
-
-    if while_ == "writing":
-        assistant.ask = halfway
-    await session.on_wake()
-    await session.on_audio(b"a")
-    await _until(lambda: voice.written if while_ == "writing" else "finish" in voice.events)
-    answering = session._turn
-    await session.on_wake(interrupted=True)
-    await asyncio.gather(answering, return_exceptions=True)
-    assert answering.cancelled() and voice.events[-1] == "cut"
-    assert not [m for m in sent if m.get("type") in ("speak_end", "idle")]
-    await session.close()
-
-
 @pytest.fixture
 def unasked(monkeypatch):
     """No chime or ring to wait through, and next to no wait for the speaker to fall quiet."""
@@ -965,18 +888,6 @@ async def test_what_could_not_be_said_before_the_bindle_left_is_reported_unsaid(
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
     await session.close()
     assert await playing is False
-
-
-async def test_what_is_said_unasked_is_spoken_in_the_bindles_sonos_room(unasked):
-    session, sent, _ = _session("unused", "unused", [])
-    voice = session.voice = FakeVoice()
-    saying = asyncio.create_task(session.announce("Time is up."))
-    await _until(lambda: "finish" in voice.events)
-    assert voice.written == [b"ding Time is up."]
-    assert sent == [{"type": "speak_start", "rate": 24000, "remote": True}]
-    voice.heard.set()
-    assert await saying
-    assert sent[-1] == {"type": "speak_end", "listen": False} and "cut" not in voice.events
 
 
 async def test_the_tools_are_told_which_bindle_is_asking():

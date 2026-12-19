@@ -118,9 +118,6 @@ class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8765
     token: str = ""
-    # Where a Sonos speaker fetches a reply it is to speak. Opened on the local network,
-    # and only once a bindle asks for its replies in a Sonos room.
-    audio_port: int = 8766
     # Where the dashboard is served, to this machine only. 0: there is none.
     dashboard_port: int = 0
 

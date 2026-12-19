@@ -23,7 +23,6 @@ class Home:
     tools: list[Tool] = field(default_factory=list)
     description: str = ""
     notes: list[str] = field(default_factory=list)  # what could not be connected
-    sonos: Sonos | None = None  # the real speakers, for replies spoken through them
     timers: Timers | None = None  # the pretend home's; the real one's are Hobo's to add
     # The lights and the speakers, real or pretend, for the dashboard to show the
     # state of: nothing is switched through these.
@@ -88,7 +87,7 @@ async def connect_home(cfg: Config) -> Home:
         if not s.speakers:
             home.notes.append("Sonos: no speakers found.")
             return
-        home.sonos = home.music = s
+        home.music = s
         home.tools += s.tools()
         parts.append(s.describe())
 
