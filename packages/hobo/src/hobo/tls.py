@@ -139,7 +139,8 @@ def _make_authority(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurve
     now = datetime.datetime.now(datetime.UTC)
     machine = socket.gethostname().split(".")[0]
     root_key = ec.generate_private_key(ec.SECP256R1())
-    root_name = _name(f"Hobo on {machine}")
+    # Dated, to tell it from the one it replaces where a device lists those it trusts.
+    root_name = _name(f"Hobo on {machine}, {now:%Y-%m-%d}")
     root = (
         x509.CertificateBuilder()
         .subject_name(root_name)
@@ -165,10 +166,14 @@ def _make_authority(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurve
         .not_valid_after(now + datetime.timedelta(days=AUTHORITY_DAYS))
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
         .add_extension(_usage(signs=True), critical=True)
+        # Not marked critical, as the standard would have it: Mbed TLS, which a bindle
+        # on a microcontroller (ESP-IDF) checks Hobo by, refuses any certificate with a
+        # critical extension it does not know, and it does not know this one. Browsers,
+        # phones and OpenSSL hold the signer to it all the same.
         .add_extension(x509.NameConstraints(
             permitted_subtrees=[x509.DNSName(d) for d in HOME_DOMAINS]
             + [x509.IPAddress(n) for n in HOME_NETWORKS],
-            excluded_subtrees=None), critical=True)
+            excluded_subtrees=None), critical=False)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
                        critical=False)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),

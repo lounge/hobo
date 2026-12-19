@@ -67,6 +67,26 @@ async def test_the_signer_cannot_vouch_for_a_site_beyond_the_home(tmp_path):
             await _handshake(server, tmp_path / tls.CA_FILE, name)
 
 
+# The extensions Mbed TLS reads (`mbedtls_oid_get_x509_ext_type`). It refuses a
+# certificate with any other marked critical: a bindle on a microcontroller could not
+# check Hobo's at all.
+MBED_TLS_READS = {
+    x509.BasicConstraints, x509.KeyUsage, x509.ExtendedKeyUsage, x509.SubjectAlternativeName,
+    x509.CertificatePolicies, x509.SubjectKeyIdentifier, x509.AuthorityKeyIdentifier}
+
+
+def test_a_bindle_on_a_microcontroller_can_read_every_certificate_hobo_sends(tmp_path):
+    tls.server_context(tmp_path, ["localhost"])
+    signer, key = tls._signer(tmp_path)
+    leaf = tls._issue(signer, key, ec.generate_private_key(ec.SECP256R1()), ["localhost"])
+    root = x509.load_pem_x509_certificate((tmp_path / tls.CA_FILE).read_bytes())
+    for certificate in (root, signer, leaf):
+        for extension in certificate.extensions:
+            assert not extension.critical or type(extension.value) in MBED_TLS_READS, (
+                certificate.subject, extension.oid)
+    assert signer.extensions.get_extension_for_class(x509.NameConstraints)  # still there
+
+
 def test_the_authority_is_made_once_and_its_key_is_not_kept(tmp_path):
     tls.server_context(tmp_path, ["localhost"])
     made = (tmp_path / tls.CA_FILE).read_bytes()
