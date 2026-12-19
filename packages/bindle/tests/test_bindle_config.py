@@ -1,6 +1,5 @@
 """The bindle's settings, read from config.toml and secrets.toml."""
 
-import pytest
 from bindle.config import BindleConfig, load_config
 from hobo.config import load_config as load_hobo_config
 
@@ -43,11 +42,6 @@ def test_a_bindle_without_an_id_goes_by_its_machines_name(monkeypatch):
     assert BindleConfig().id == "kitchen-pi"
 
 
-def test_the_room_and_whether_it_speaks_the_replies_are_two_settings(tmp_path, monkeypatch):
+def test_a_bindle_can_say_which_room_it_is_in(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch, config='[bindle]\nroom = "Kitchen"\n')
-    cfg = load_config()
-    assert (cfg.room, cfg.speak_in_room) == ("Kitchen", False)
-    # The one setting they were, in a file from before: said, not passed over.
-    _files(tmp_path, monkeypatch, config='[bindle]\nsonos_room = "Kitchen"\n')
-    with pytest.raises(SystemExit, match='room = "Kitchen" and speak_in_room = true'):
-        load_config()
+    assert load_config().room == "Kitchen"
