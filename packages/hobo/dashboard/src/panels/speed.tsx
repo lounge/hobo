@@ -122,7 +122,9 @@ function Figure({ label, children }: { label: string; children: string }) {
 /** How long the last turns took from the end of what was said to the first spoken
  * word, oldest first, with its two parts under it: hearing the command, and the time
  * from there. The typical turn is drawn across. A turn that said nothing counts whole.
- * A ring marks when the command was carried out, which is before the reply. */
+ * A ring marks when the command was carried out: before the first word as a rule, but
+ * after it when rude mode's groan is said at once to cover a look, and the ring stands
+ * above the line. */
 export function Speed({ turns }: { turns: Turn[] }) {
   // The page is drawn anew every second; the chart only when a turn has been added.
   const latest = turns[0]?.at
