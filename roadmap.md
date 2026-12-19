@@ -4,7 +4,7 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full runs were 120 of 122 with Qwen3.5 35B A3B (MLX), and 120 of 121
+run; the last full runs were 120 of 122 with Qwen3.5 35B A3B (MLX), and 121 of 122
 with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 
 ## Done
