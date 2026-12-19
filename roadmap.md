@@ -24,6 +24,7 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 - [x] A command said again is done again: what was done for it before is left out of the conversation, or the model gave its first reply ("it has been deleted") and did nothing
 - [x] Long-term memory: "remember that ..." / "forget ..."
 - [x] Greeting by time of day
+- [x] A British voice, `bf_emma`, which says its words the British way, not "tomayto" and "skedule" (as do the other `b` voices)
 - [x] A bindle knows its room (`room`): lights, scenes and music with no room named are for there
 - [x] A bindle goes by its machine's name; a wrong token stops it with a message
 
@@ -69,6 +70,7 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 ### LM Studio
 
 - [x] Hobo loads both models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
+- [x] It says so, in the log from the start and on the dashboard, when the model thinks before it answers though told not to: each reply would be a second slower without a word
 
 ### Testing
 
@@ -88,7 +90,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Talking
 
-- [ ] A British female voice
 - [ ] In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
 - [ ] Remember things without being asked
 - [ ] Do and answer in one breath: "turn on the kitchen lights and tell me the weather" only promises the weather. Two prompt rewordings each cost a music command
