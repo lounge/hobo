@@ -10,7 +10,7 @@ A uv workspace on Python 3.12, with one virtual environment at the root.
 
 ```sh
 uv sync
-uv run pytest                                        # ~20 s, no hardware or network
+uv run pytest                                        # ~30 s, no hardware or network
 uv run pytest packages/hobo/tests/test_llm.py -k rude_mode
 uv run ruff check                                    # line length 100
 
@@ -20,6 +20,18 @@ uv run bindle --wav-in command.wav --wav-out reply.wav
 uv run hobo-cli --dry-run -v "turn off the kitchen lights"
 uv run hobo-eval --model A --model B                 # --rude for rude mode
 ```
+
+The ESP32-S3 firmware is C on ESP-IDF 5.5.7, outside the workspace (`firmware/README.md`
+installs it):
+
+```sh
+. ~/esp/esp-idf-v5.5.7/export.sh
+(cd firmware && idf.py build merge-bin)              # for hobo-board-setup --firmware
+uv run firmware/qemu.py qemu-bindle --hobo-url wss://<this machine's address>:8765
+```
+
+`uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
+are installed (it builds the firmware first), and skips it elsewhere.
 
 `hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server at
 `[llm] base_url`; the tests do not.
@@ -92,8 +104,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
     `id`, `room`, Hobo's address, token and `hobo-ca.pem`) and its listening chime (from
-    `protocol.sounds`) into its flash over USB. Its docstring is the layout the firmware
-    reads; keep the two in step.
+    `protocol.sounds`) into its flash over USB, with `--firmware` the firmware too. Its
+    docstring is the layout the firmware reads; keep the two in step.
+- **`firmware/`**: the bindle on an ESP32-S3 board, in C. `settings.c` reads what
+  `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
+  `link.c` speaks the protocol over `wss://`. With no microphone or speaker yet, it sends
+  a recorded command (`command.pcm`) once Hobo is ready. `qemu.py` runs it under QEMU.
 
 ## Things that span files
 
@@ -106,6 +122,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   (`may_cut_in`), then sends `stop` or `resume`. A command heard whole over a held reply is
   answered at the next `wake` (`_carry`). Every way a turn ends lets go of a hold on both
   sides.
+- **Two bindles.** The Python bindle and `firmware/` are two clients of one protocol. A
+  change to the protocol, or to what a bindle does (not how the Mac does it), goes into
+  both: into the firmware where it already does that part, and into the roadmap's ESP32
+  item where it does not yet. A new field in a message is optional, so a board keeps
+  working until it is flashed again. What Hobo can decide, Hobo decides, so that there is
+  less to port. `test_firmware.py` runs the firmware against the real server.
 - **Not the model's to decide.** Code handles what the model got wrong time after time:
   a bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
   do you see" (`asks_to_look`), genres (`_genre`), which room the music is in
@@ -152,7 +174,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
-  `test_bindle_with_hobo.py` runs the real bindle against the real server in memory.
+  `test_bindle_with_hobo.py` runs the real bindle against the real server in memory, and
+  `firmware/tests/test_firmware.py` the firmware under QEMU against it over TLS.
 - **One model, on the Mac.** master runs Qwen3.5 35B A3B (MLX), and Hobo runs on the Mac.
   `feature/hobo-pc-qwen-8b` (`qwen3-8b` and `qwen3.5-9b`, for a 16 GB card) is kept as it
   was on 19 December 2026: changes no longer go to it. Two tool descriptions there are
@@ -178,6 +201,17 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   (`target` and `lib` in the tsconfigs, ES2025 now): use modern built-ins freely, as it
   only runs in a current browser on Hobo's machine. Raise them when TypeScript adds the
   next edition.
+- The firmware is C on ESP-IDF, in ESP-IDF's style: 4 spaces, braces on the same line
+  and always, lines up to 100 characters as in Python. A module's public functions take
+  its file's name (`link_run`, `settings_load`), its file-level variables `s_`, and each
+  file logs with `ESP_LOGx` and a `TAG` of its own, never `printf`.
+- `ESP_ERROR_CHECK` stops and restarts the board: only at startup, for what it cannot run
+  without. What fails later (Wi-Fi, Hobo, a message) is logged and tried again. What a
+  person must put right says what to do, as `hobo-board-setup` does.
+- Memory is set at startup: static buffers, or one allocation, never one per frame or
+  message. A task's stack is sized by hand; one that does TLS needs 8 KB.
+- Build settings go in `sdkconfig.defaults` (`sdkconfig.qemu` for QEMU alone), never in
+  the generated `sdkconfig`. The build has no warnings: `main/` treats them as errors.
 - Comments and docstrings say why, in plain words, and the code relies on them: keep them
   true when behaviour changes. That is where the detail goes.
 - After a feature or fix, update `README.md` (what a user can say or set), `roadmap.md`
