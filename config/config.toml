@@ -35,7 +35,8 @@ device = "mps"          # Mac GPU. On the PC use "cuda"; "cpu" works anywhere bu
 # language = "en"       # the language commands are spoken in
 
 [tts]
-voice = "af_heart"      # any Kokoro voice, e.g. am_michael, bf_emma
+voice = "bf_emma"       # any Kokoro voice, e.g. af_heart, am_michael. One whose name starts
+                        # with b is British, and says its words the British way
 # speed = 1.0           # how fast it talks; above 1 is faster
 
 [vad]
