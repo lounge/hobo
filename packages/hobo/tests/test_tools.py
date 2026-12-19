@@ -466,6 +466,28 @@ async def test_plain_play_music_resumes_instead_of_starting_the_musik_playlist()
         utterance.reset(token)
 
 
+@pytest.mark.parametrize("said, name", [
+    # As a model passed them on.
+    ("Start the playlist music in bedroom.", "playlist music"),
+    ("put on the music playlist in the bedroom", "music playlist"),
+    ("Start to play list music in bedroom.", "list music"),
+])
+async def test_the_kind_is_no_part_of_the_name(said, name):
+    s, _ = _link_sonos()
+    token = utterance.set(said)
+    try:
+        assert await s.sonos_play_music(name, room="bedroom") == "OK: playing musik in Bedroom"
+    finally:
+        utterance.reset(token)
+
+
+def test_a_name_of_the_users_own_with_the_kind_in_it_is_kept():
+    s = fake_sonos([], links={"Party Playlist": "spotify:playlist:x", "jobb": "spotify:playlist:y"})
+    assert s._without_kind("party playlist") == "party playlist"
+    assert s._without_kind("playlist party") == "playlist party"  # the same words
+    assert s._without_kind("playlist jobb") == "jobb"
+
+
 async def test_plain_play_music_starts_the_playlist_when_nothing_can_resume(monkeypatch):
     monkeypatch.setattr("hobo.tools.sonos.PLAY_CHECK_SECONDS", 0.0)
     s, _ = _link_sonos()
@@ -525,6 +547,25 @@ async def test_own_playlist_starts_on_one_track_then_fills_the_queue():
                    ("play_from_queue", "Bedroom"),
                    ("drop", "Bedroom", 1, 3),  # the queue from before
                    ("queue", "Bedroom", "spotify:playlist:musik#2", 4)]
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("Free Bird by Lynyrd Skynyrd", "song"),  # as a model passed it on
+    ("free bird by lynyrd skynyrd", None),
+    ("Take Me Back To Eden by Sleep Token", "album"),
+])
+async def test_a_song_or_album_said_with_its_artist_is_found(name, kind):
+    s, _ = _spotify_sonos()
+    result = await s.sonos_play_music(name, kind=kind, room="bedroom")
+    assert result.startswith(("OK: playing the song Free Bird by Lynyrd Skynyrd",
+                              "OK: playing the album Take Me Back To Eden by Sleep Token"))
+
+
+def test_by_in_a_title_is_not_an_artist_unless_one_matches():
+    s, _ = _spotify_sonos()
+    assert s._by_artist("Free Bird by Somebody Else", "song") is None
+    assert s._by_artist("Stand by Me", "song") is None
+    assert s._by_artist("Jazz Classics by Spotify", "playlist") is None  # songs and albums
 
 
 async def test_the_rest_of_a_long_playlist_is_read_and_queued_once_the_music_plays():

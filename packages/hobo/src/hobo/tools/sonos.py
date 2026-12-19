@@ -39,6 +39,9 @@ SPECIFIC_WORDS = re.compile(
     r"\b(play ?lists?|stations?|albums?|artists?|bands?|radio|favou?rites?)\b", re.IGNORECASE
 )
 KINDS = ("playlist", "artist", "album", "song", "station", "genre")
+# The kind, which a model passes on as part of the name: "start the playlist music" came as
+# "playlist music", and "start to play list music", heard so, as "list music".
+KIND_IN_NAME = re.compile(r"\bplay ?lists?\b|^\s*lists?\b", re.IGNORECASE)
 # "Play some jazz" names no artist or song: it asks for a playlist of that kind of music.
 # The model is not relied on to say so (its `kind` is often a guess, and "jazz" as an
 # artist is the first band with the word in its name), so the common ones are known here.
@@ -522,6 +525,15 @@ class Sonos:
         words = set(re.sub(r"[^a-zåäö ]", "", name.lower()).split()) - {"the", "some", "my", "a"}
         return bool(said) and words <= GENERIC_NAMES and not SPECIFIC_WORDS.search(said)
 
+    def _without_kind(self, name: str) -> str:
+        """`name` without the kind put in it (`KIND_IN_NAME`), unless it is the name of one
+        of the user's own: a playlist may be called "Party Playlist". What is left is
+        searched for on Spotify too, where "playlist music" finds somebody else's."""
+        bare = " ".join(KIND_IN_NAME.sub(" ", name).split())
+        if not bare or bare == name or match_name(name, self._saved_names(), str, fuzzy=False):
+            return name
+        return bare
+
     def _saved_names(self) -> list[str]:
         playlists = [p.title for p in self.spotify.playlists()] if self.spotify else []
         return [*playlists, *self.links, *(f.title for f in self.favorites())]
@@ -529,6 +541,7 @@ class Sonos:
     async def sonos_play_music(
         self, name: str, kind: str | None = None, room: str | None = None
     ) -> str:
+        name = self._without_kind(name)
         if self._is_generic(name):
             # Just "play music": carry on with what was on. Only if nothing can
             # resume, fall back to saved music with a matching name.
@@ -708,6 +721,8 @@ class Sonos:
                 genre, self.spotify.search("playlist", genre, count=GENRE_RESULTS))
             if found:
                 return found
+        if found := self._by_artist(name, kind):
+            return found
         # The kind is the LLM's reading of the request and is often a guess, so
         # it only decides where to look first. A playlist not the user's may be anyone's
         # on Spotify: that is looked for before a song or an album of the name.
@@ -721,6 +736,23 @@ class Sonos:
         for other in ("track", "album", "playlist"):
             if other != kind and (results := self.spotify.search(other, name)):
                 return results[0]  # `kind` itself was searched above, and found nothing
+        return None
+
+    def _by_artist(self, name: str, kind: str | None) -> Item | None:
+        """A song or an album named with whose it is: "Free Bird by Lynyrd Skynyrd", as a
+        model passes it on whole. Searched for so, it found nothing, and the search went on
+        to the playlists, where anyone's with those words would have played. At the last
+        "by", for "Stand by Me by Ben E. King"; and only one by that artist, or "Stand by
+        Me" alone would be a song called "Stand" by "Me"."""
+        said = re.fullmatch(r"(.+)\s+by\s+(.+)", name, re.IGNORECASE)
+        if not said or kind not in (None, "track", "album"):
+            return None
+        title, artist = said.groups()
+        for each in [kind] if kind else ["track", "album"]:
+            for query in (name, title):
+                results = self.spotify.search(each, query)
+                if mine := match_name(artist, results, lambda i: i.artist):
+                    return mine
         return None
 
     def _play_item(self, speaker, item: Item, where: str) -> str:
