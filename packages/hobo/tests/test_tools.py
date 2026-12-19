@@ -1130,6 +1130,35 @@ async def test_the_same_room_twice_in_one_breath_starts_it_once():
     assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen"]
 
 
+async def test_the_first_tracks_are_fetched_while_a_room_leaves_the_rooms_it_led():
+    # Sonos takes one to ten seconds to hand the music of rooms a room leads to the
+    # others, when it leaves them for music of its own: the fetch is not to wait for it.
+    s, log = _spotify_sonos()
+    _, kitchen, _ = _all_together(s)
+    leaving, fetching, overlapped = threading.Event(), threading.Event(), []
+    unjoin, tracks = kitchen.unjoin, s.spotify.tracks
+
+    def slow_unjoin():
+        leaving.set()
+        overlapped.append(fetching.wait(2))  # only while the fetch is under way
+        unjoin()
+
+    def watched_tracks(item, shuffle):
+        fetching.set()
+        overlapped.append(leaving.wait(2))
+        return tracks(item, shuffle)
+
+    kitchen.unjoin, s.spotify.tracks = slow_unjoin, watched_tracks
+    token = utterance.set("Play jazz in the kitchen.")
+    try:
+        assert await s.sonos_play_music("jazz", room="kitchen") == (
+            "OK: playing the playlist Jazz Classics in Kitchen")
+    finally:
+        utterance.reset(token)
+    assert overlapped == [True, True]
+    assert [e[1] for e in log if e[0] in ("unjoin", "play_from_queue")] == ["Kitchen", "Kitchen"]
+
+
 def _all_together(s):
     """Every room playing the kitchen's music, as after "play it everywhere"."""
     bedroom, kitchen, living = s.speakers
