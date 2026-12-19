@@ -78,6 +78,9 @@ TOP_UP_PAUSE_SECONDS = 0.5  # between batches, to leave the speaker room for oth
 # Waits before a batch the speaker refused is tried again. Each is longer than SoCo
 # keeps the rooms' grouping (5 s), so the check whether the speaker still leads is fresh.
 QUEUE_RETRY_SECONDS = (10, 60, 180)
+# How long after music is asked for in one room the same words may ask for it in another
+# (`_together`): the model's calls for one command come within a few seconds.
+TOGETHER_SECONDS = 15.0
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -238,6 +241,9 @@ class Sonos:
         # Speaker stopped by taking it out of the rooms it played with -> one of those, to
         # go back to when it is asked to play again (`_leave`, `_rejoin`).
         self._left: dict[str, object] = {}
+        # (what was said, the music) -> when it was asked for, and where it started then
+        # (`_together`).
+        self._starts: dict[tuple[str, str], tuple[float, asyncio.Future]] = {}
 
     @classmethod
     async def connect(cls, links: dict[str, str] | None = None) -> Sonos:
@@ -550,8 +556,14 @@ class Sonos:
             except ToolError as e:
                 if not e.final or not match_name(name, self._saved_names(), str):
                     raise
+        earlier, mine = self._together(name, room)
+        first = await asyncio.shield(earlier) if earlier else None
+        started: list[tuple] = []  # where it was started, and what: for `mine`
 
         def run() -> str:
+            if first:
+                speaker = self._speaker(room, start=True)
+                return self._play_along(speaker, *first)
             # Looked for before the rooms are grouped for it: a search that finds
             # nothing is to leave every room as it was.
             found = self._find(name, kind)
@@ -584,6 +596,8 @@ class Sonos:
                 else:
                     speaker = speaker.group.coordinator
             where = alone or _where(speaker.group)
+            started.append((speaker, found.label if isinstance(found, Item)
+                            else found if isinstance(found, str) else found.title))
             if isinstance(found, Item):
                 return self._play_item(speaker, found, where)
             if isinstance(found, str):
@@ -619,7 +633,66 @@ class Sonos:
 
             return self._with_queue(speaker, lock, ticket, start, found.title, where)
 
-        return await self._call(run)
+        try:
+            answer = await self._call(run)
+        except BaseException:
+            if mine and not mine.done():
+                mine.set_result(None)  # the other rooms start it themselves, or fail as this
+            raise
+        if mine and not mine.done():
+            mine.set_result(started[0] if started else None)
+        return answer
+
+    def _together(self, name: str, room: str | None
+                  ) -> tuple[asyncio.Future | None, asyncio.Future | None]:
+        """For music asked for in several rooms in one breath ("jazz in the kitchen and the
+        living room"): what to wait for and play along with, or what to tell the rooms
+        after this one.
+
+        The model makes a call for each room. Started in each, the music played out of
+        step, and a playlist in another order. So the first call for some music says, once
+        it is done, where it started and what (or None if it did not), and the later calls
+        for the same music, with the same words, join that room instead.
+
+        Returns the first call's outcome to wait for, if this is a later one, and this
+        call's own to give, if it is the first."""
+        said = utterance.get()
+        if not said or self._everywhere(room):
+            return None, None  # everywhere is one call, which groups the rooms itself
+        now = time.monotonic()
+        self._starts = {k: v for k, v in self._starts.items()
+                        if now - v[0] < TOGETHER_SECONDS}
+        key = (said, _genre(name) or " ".join(name.lower().split()))
+        if key in self._starts:
+            return self._starts[key][1], None
+        mine = asyncio.get_running_loop().create_future()
+        self._starts[key] = (now, mine)
+        return None, mine
+
+    def _play_along(self, speaker, first, what: str) -> str:
+        """Have `speaker` play `what`, which was started on `first` for the same words: it
+        follows that room, and plays in step with it (`_together`)."""
+        if speaker.uid == first.uid:  # the same room again: it plays there already
+            return f"OK: playing {what} in {speaker.player_name}"
+        self._left.pop(speaker.uid, None)  # it has music of its own now
+        # `first` leads its rooms: it was started on as their coordinator, or on its own.
+        # Not asked for its group, which SoCo may still give as it was before.
+        self._join(speaker, first)
+        return f"OK: playing {what} in {speaker.player_name} too, in step with {first.player_name}"
+
+    def _join(self, speaker, leader) -> None:
+        """Have `speaker` play what `leader`, which leads its rooms, plays.
+
+        From here it plays what the others do, not its own queue. A playlist still being
+        queued there stops: the speaker refuses more tracks once it follows another (UPnP
+        800). A batch on its way is waited out first."""
+        lock, _ = self._take_over(speaker)
+        held = lock.acquire(timeout=QUEUE_WAIT_SECONDS)
+        try:
+            speaker.join(leader)
+        finally:
+            if held:
+                lock.release()
 
     def _take_over(self, speaker) -> tuple[threading.Lock, int]:
         """Claim the speaker's queue for new music; hold the returned lock while changing it.
@@ -1004,16 +1077,7 @@ class Sonos:
                 # in the order they were said ("connect the bedroom to the living
                 # room"), and the room with the music would go silent with the other.
                 speaker, other, leader = other, speaker, speaker.group.coordinator
-            # From here it plays what the others do, not its own queue. A playlist
-            # still being queued there stops: the speaker refuses more tracks once it
-            # follows another (UPnP 800). A batch on its way is waited out first.
-            lock, _ = self._take_over(speaker)
-            held = lock.acquire(timeout=QUEUE_WAIT_SECONDS)
-            try:
-                speaker.join(leader)
-            finally:
-                if held:
-                    lock.release()
+            self._join(speaker, leader)
             return f"OK: {speaker.player_name} joined {other.player_name}"
 
         return await self._call(run)
