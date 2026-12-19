@@ -2,8 +2,10 @@
 and answered and how long it took, the timers, the home and the log.
 
 It only shows. Nothing can be said or changed through it, so a page that got a browser
-to ask for it could do no harm, and could not read the answer either: see `_local`.
-It tells what is said in the home, though, so it is served to this machine alone.
+to ask for it could do no harm, and could not read the answer either: see `_guard`.
+It tells what is said in the home, though. It is served to this machine alone, or,
+with `[server] dashboard_host`, to other machines over HTTPS (`tls.py`), which see what
+it shows once they have given Hobo's token.
 
 The page is built from `packages/hobo/dashboard/` (React and shadcn/ui, see the README
 there) into `dashboard_dist/` beside this file, which is in git: Hobo serves what is
@@ -13,6 +15,9 @@ there and needs no Node to run.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import time
@@ -22,7 +27,11 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
+from .tls import local_name
+
 if TYPE_CHECKING:
+    import ssl
+
     from .devices import Home
     from .pipeline import Engine
 
@@ -39,6 +48,16 @@ EVENTS_EVERY_S = 0.25
 QUIET_S = 10
 # The only names a browser on this machine reaches the dashboard by.
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
+# What a browser on another machine is given once it has given Hobo's token, to show
+# with every request after: made from the token, which it does not give away, and of no
+# more use once the token is changed. As long as a browser keeps a cookie, 400 days.
+COOKIE = "hobo"
+COOKIE_DAYS = 400
+# A wrong token is answered after this, one at a time, so they can only be tried slowly.
+WRONG_S = 1.0
+# What anyone may have without the token: the page, which then asks for it, and
+# the certificate to trust Hobo by.
+OPEN = {"/", "/login", "/hobo-ca.crt"}
 # The page's script, style and fonts are files of its own, and it fetches from nowhere
 # else. Styles may also be inline: the components set some on the elements themselves.
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -70,19 +89,22 @@ class Recent(logging.Handler):
                            "said": said})
 
 
-@web.middleware
-async def _local(request: web.Request, handler):
-    """Refuse a request that is not for this machine by name. A page anywhere can make
-    a browser ask 127.0.0.1 for something, and is kept from reading the answer only as
+def _loopback(address: str | None) -> bool:
+    try:
+        return address is not None and ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def _this_machine(request: web.Request) -> bool:
+    """Asked for by this machine, by one of its own names. A page anywhere can make a
+    browser ask 127.0.0.1 for something, and is kept from reading the answer only as
     long as the browser takes it for another site's. A name of the page's own that is
-    pointed here (DNS rebinding) gets round that, and is turned away by this."""
+    pointed here (DNS rebinding) gets round that, and is turned away by this. The name
+    alone would not do once the dashboard is served beyond this machine: another one
+    can send any."""
     host = request.host.rsplit(":", 1)[0] if not request.host.endswith("]") else request.host
-    if host not in LOCAL:
-        raise web.HTTPForbidden(text="The dashboard is only for this machine.")
-    response = await handler(request)
-    if not response.prepared:  # the stream sent its own with its first line
-        response.headers.update(HEADERS)
-    return response
+    return host in LOCAL and _loopback(request.remote)
 
 
 class Dashboard:
@@ -90,8 +112,18 @@ class Dashboard:
     stream the page keeps open, down which goes each part when it changes. Any free
     port if `port` is 0."""
 
-    def __init__(self, engine: Engine, home: Home, port: int, pretend: bool = False) -> None:
+    def __init__(self, engine: Engine, home: Home, port: int, pretend: bool = False,
+                 host: str = "127.0.0.1", tls: ssl.SSLContext | None = None,
+                 authority: bytes | None = None) -> None:
+        """Served to this machine alone, or with `tls` to others too, who give the token
+        and may fetch `authority`, the certificate to trust Hobo by."""
         self.engine, self.home, self.port, self.pretend = engine, home, port, pretend
+        self.host, self.tls, self.authority = host, tls, authority
+        token = engine.cfg.server.token
+        # What the cookie holds: no token, no way in but this machine.
+        self._pass = hmac.new(token.encode("utf-8", "surrogatepass"), b"hobo dashboard",
+                              hashlib.sha256).hexdigest() if token else ""
+        self._wrong = asyncio.Lock()
         self.recent = Recent()
         self.started = time.time()
         self._runner: web.AppRunner | None = None
@@ -101,23 +133,30 @@ class Dashboard:
         self._streams: set[asyncio.Task] = set()  # the pages being sent to
 
     async def start(self) -> None:
-        app = web.Application(middlewares=[_local])
+        app = web.Application(middlewares=[self._guard])
         app.router.add_get("/", self._page)
         app.router.add_get("/assets/{name}", self._asset)
+        app.router.add_get("/login", self._may_see)
+        app.router.add_post("/login", self._login)
+        app.router.add_get("/hobo-ca.crt", self._authority)
         app.router.add_get("/state", self._state)
         app.router.add_get("/events", self._events)
         app.router.add_get("/conversation/{bindle}", self._conversation)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         try:
-            await web.TCPSite(runner, "127.0.0.1", self.port).start()
+            await web.TCPSite(runner, self.host, self.port, ssl_context=self.tls).start()
         except BaseException:
             await runner.cleanup()
             raise
         self.port = runner.addresses[0][1]
         self._runner = runner
         logging.getLogger().addHandler(self.recent)
-        log.info("dashboard at http://127.0.0.1:%d", self.port)
+        if self.tls:
+            name = self.host if self.host not in ("0.0.0.0", "::") else local_name()
+            log.info("dashboard at https://%s:%d", name, self.port)
+        else:
+            log.info("dashboard at http://127.0.0.1:%d", self.port)
 
     async def close(self) -> None:
         logging.getLogger().removeHandler(self.recent)
@@ -248,6 +287,61 @@ class Dashboard:
         finally:
             self._streams.discard(me)
         return response
+
+    @web.middleware
+    async def _guard(self, request: web.Request, handler):
+        """This machine sees all; served beyond it, a browser that has given the token
+        does too, and any other the page alone, which asks for the token."""
+        if not self._may(request):
+            if not self.tls:
+                raise web.HTTPForbidden(text="The dashboard is only for this machine.")
+            if request.path not in OPEN and not request.path.startswith("/assets/"):
+                raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
+        response = await handler(request)
+        if not response.prepared:  # the stream sent its own with its first line
+            response.headers.update(HEADERS)
+        return response
+
+    def _may(self, request: web.Request) -> bool:
+        if _this_machine(request):
+            return True
+        given = request.cookies.get(COOKIE, "").encode("utf-8", "surrogatepass")
+        return bool(self.tls and self._pass) and hmac.compare_digest(given, self._pass.encode())
+
+    async def _may_see(self, request: web.Request) -> web.Response:
+        """Whether this browser may see what the dashboard shows, or must give the token."""
+        if not self._may(request):
+            raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
+        return web.Response(status=204)
+
+    async def _login(self, request: web.Request) -> web.Response:
+        """Takes Hobo's token from a browser on another machine, and gives it the cookie
+        that lets it see the rest. Changes nothing of Hobo's."""
+        if not self.tls:
+            raise web.HTTPNotFound  # this machine sees it without
+        try:
+            given = (await request.json())["token"]
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(text='Expected {"token": "..."}.') from None
+        token = self.engine.cfg.server.token.encode("utf-8", "surrogatepass")
+        if not (token and isinstance(given, str) and hmac.compare_digest(
+                given.encode("utf-8", "surrogatepass"), token)):
+            async with self._wrong:
+                await asyncio.sleep(WRONG_S)
+            raise web.HTTPUnauthorized(text="That is not Hobo's token.")
+        response = web.Response(status=204)
+        # Never sent but over HTTPS, nor with a request another site's page makes, and
+        # not for the page's script to read.
+        response.set_cookie(COOKIE, self._pass, max_age=COOKIE_DAYS * 86400, path="/",
+                            secure=True, httponly=True, samesite="Strict")
+        return response
+
+    async def _authority(self, request: web.Request) -> web.Response:
+        """The certificate a phone or computer is to trust Hobo by, to install."""
+        if not self.authority:
+            raise web.HTTPNotFound
+        return web.Response(body=self.authority, content_type="application/x-x509-ca-cert",
+                            headers={"Content-Disposition": 'attachment; filename="hobo-ca.crt"'})
 
     async def _page(self, request: web.Request) -> web.Response:
         # Read each time: it is small, and a new build shows at the next reload.

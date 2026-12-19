@@ -6,19 +6,25 @@ import argparse
 import asyncio
 import hmac
 import logging
+import ssl
 import sys
 
 from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
 
+from . import tls
 from .config import Config, config_dir, load_config
 from .devices import connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
 from .pipeline import Engine, Session
+from .tls import beyond_this_machine
 
 log = logging.getLogger("hobo")
+# A token shorter than this is warned of when Hobo listens beyond this machine: anyone
+# on the network may try one token after another.
+SHORT_TOKEN = 16
 
 
 async def handle(ws, engine: Engine) -> None:
@@ -163,15 +169,15 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     return engine, home
 
 
-def listen(engine: Engine, host: str, port: int):
-    """The WebSocket server, to use as `async with`."""
+def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None = None):
+    """The WebSocket server, to use as `async with`; over TLS if given a context."""
     import websockets
 
     # A bindle sends no Origin header; a browser always does, and lets any web page
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
     return websockets.serve(lambda ws: handle(ws, engine), host, port, max_size=2**22,
-                            origins=[None])
+                            origins=[None], ssl=secure)
 
 
 async def _models(engine: Engine, keeper: Keeper) -> None:
@@ -201,36 +207,54 @@ async def _warm_up(engine: Engine) -> None:
                     llm.model, llm.context, prompt)
 
 
-async def _dashboard(engine: Engine, home, port: int, dry_run: bool):
+async def _dashboard(engine: Engine, home, dry_run: bool, secure: ssl.SSLContext | None):
     """The web page that shows what Hobo is doing, or None: it is switched off, or its
     port is taken. Hobo serves the bindles all the same."""
-    if not port:
+    s = engine.cfg.server
+    if not s.dashboard_port:
         return None
     from .dashboard import Dashboard
 
-    dashboard = Dashboard(engine, home, port, pretend=dry_run)
+    beyond = beyond_this_machine(s.dashboard_host)
+    dashboard = Dashboard(engine, home, s.dashboard_port, pretend=dry_run,
+                          host=s.dashboard_host, tls=secure if beyond else None,
+                          authority=tls.authority(config_dir()) if beyond else None)
     try:
         await dashboard.start()
     except OSError as e:
-        log.warning("no dashboard: port %d cannot be opened (%s)", port, e)
+        log.warning("no dashboard: port %d cannot be opened (%s)", s.dashboard_port, e)
         return None
     return dashboard
 
 
-async def serve(cfg: Config, dry_run: bool) -> None:
+def _encryption(cfg: Config) -> ssl.SSLContext | None:
+    """What Hobo serves other machines by, or None if it serves this machine alone."""
     s = cfg.server
-    if s.host not in ("127.0.0.1", "localhost", "::1") and not s.token:
+    hosts = [s.host] + ([s.dashboard_host] if s.dashboard_port else [])
+    if not any(beyond_this_machine(h) for h in hosts):
+        return None
+    if not s.token:
         raise SystemExit(
             "Refusing to listen on the network without a token. "
             "Set [server] token in config/secrets.toml."
         )
+    if len(s.token) < SHORT_TOKEN:
+        log.warning("[server] token is short enough to be guessed by trying: anyone on the "
+                    "network may try. Make it %d characters or more", SHORT_TOKEN)
+    return tls.server_context(config_dir(), tls.machine_names(*hosts))
+
+
+async def serve(cfg: Config, dry_run: bool) -> None:
+    s = cfg.server
+    secure = _encryption(cfg)
     engine, home = await build_engine(cfg, dry_run)
     dashboard = None
     try:
         # Before the bindles are let in, so that its log has them connecting.
-        dashboard = await _dashboard(engine, home, s.dashboard_port, dry_run)
-        async with listen(engine, s.host, s.port):
-            log.info("listening on ws://%s:%d%s", s.host, s.port,
+        dashboard = await _dashboard(engine, home, dry_run, secure)
+        bindles = secure if beyond_this_machine(s.host) else None
+        async with listen(engine, s.host, s.port, bindles):
+            log.info("listening on %s://%s:%d%s", "wss" if bindles else "ws", s.host, s.port,
                      " (pretend home)" if dry_run else "")
             # In the background: a model that is still loading must not keep the
             # bindles out, and their first command waits for it anyway.

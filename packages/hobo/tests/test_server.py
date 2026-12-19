@@ -3,16 +3,17 @@
 import asyncio
 import json
 import socket
+import ssl
 from types import SimpleNamespace as NS
 
 import pytest
 import websockets
-from hobo import server
+from hobo import server, tls
 from hobo.config import Config
 from hobo.pipeline import Engine
 from hobo.server import handle, listen
 from protocol import Msg, encode
-from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.exceptions import ConnectionClosedError, InvalidMessage, InvalidStatus
 
 
 class FakeSocket:
@@ -151,6 +152,35 @@ async def test_hobo_will_not_listen_on_the_network_without_a_token(monkeypatch):
     cfg.server.host = "0.0.0.0"
     with pytest.raises(SystemExit, match="without a token"):
         await server.serve(cfg, dry_run=True)
+    cfg = Config()  # nor the dashboard
+    cfg.server.dashboard_host, cfg.server.dashboard_port = "0.0.0.0", 8767
+    with pytest.raises(SystemExit, match="without a token"):
+        await server.serve(cfg, dry_run=True)
+
+
+def test_hobo_is_encrypted_beyond_this_machine_only(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    cfg = Config()
+    cfg.server.dashboard_host = "0.0.0.0"  # with no dashboard: not served there
+    assert server._encryption(cfg) is None and not list(tmp_path.iterdir())
+    cfg.server.host, cfg.server.token = "0.0.0.0", "short"
+    assert isinstance(server._encryption(cfg), ssl.SSLContext)
+    assert (tmp_path / tls.CA_FILE).exists()
+    assert "token is short" in caplog.text
+
+
+async def test_a_bindle_on_another_machine_reaches_hobo_over_tls(tmp_path):
+    secure = tls.server_context(tmp_path, ["localhost"])
+    trust = ssl.create_default_context(cafile=str(tmp_path / tls.CA_FILE))
+    async with listen(_engine("secret"), "127.0.0.1", 0, secure) as srv:
+        port = srv.sockets[0].getsockname()[1]
+        async with websockets.connect(f"wss://localhost:{port}", ssl=trust) as ws:
+            await ws.send(encode(Msg.HELLO, id="mac", token="secret"))
+            assert json.loads(await ws.recv()) == {"type": "ready"}
+        # Unencrypted, nothing is said at all.
+        with pytest.raises(InvalidMessage):
+            async with websockets.connect(f"ws://localhost:{port}", open_timeout=2):
+                pass
 
 
 async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):

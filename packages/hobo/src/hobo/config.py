@@ -123,10 +123,13 @@ class WeatherConfig:
 
 @dataclass
 class ServerConfig:
+    # Beyond this machine, Hobo is reached over TLS only, and only with the token.
     host: str = "127.0.0.1"
     port: int = 8765
     token: str = ""
-    # Where the dashboard is served, to this machine only. 0: there is none.
+    # Where the dashboard is served: on this machine only, or beyond it over HTTPS, to
+    # those who give the token. 0: there is none.
+    dashboard_host: str = "127.0.0.1"
     dashboard_port: int = 0
 
 

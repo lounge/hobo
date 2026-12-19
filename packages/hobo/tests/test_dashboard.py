@@ -5,12 +5,15 @@ import asyncio
 import json
 import logging
 import re
+import ssl
 import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
 import aiohttp
 import pytest
+from hobo import dashboard as dashboard_module
+from hobo import tls
 from hobo.config import Config
 from hobo.dashboard import QUIET_S, Dashboard
 from hobo.devices import Home, fake_home
@@ -431,3 +434,103 @@ async def test_nothing_can_be_changed_through_it(shown):
     _, url = await shown(_engine(FakeAssistant("")))
     async with aiohttp.ClientSession() as http, http.post(url + "/state") as answer:
         assert answer.status == 405
+
+
+@pytest.fixture
+async def secured(shown, tmp_path):
+    """Starts a dashboard served beyond this machine, over TLS, and returns it with a way
+    to ask it as a browser would: by default as one on another machine, which asks for
+    it by the name `hobo.local`."""
+    context = tls.server_context(tmp_path, ["localhost", "127.0.0.1", "hobo.local"])
+    trust = ssl.create_default_context(cafile=str(tmp_path / tls.CA_FILE))
+
+    async def start(engine):
+        dashboard, _ = await shown(engine, tls=context, authority=tls.authority(tmp_path))
+
+        async def ask(path, method="GET", cookie=None, host="hobo.local", **more):
+            headers = {"Host": f"{host}:{dashboard.port}"}
+            if cookie:
+                headers["Cookie"] = f"hobo={cookie}"
+            # Cookies sent only as written here, as the browser would have kept them.
+            async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as http, \
+                    http.request(method, f"https://127.0.0.1:{dashboard.port}{path}",
+                                 headers=headers, ssl=trust, server_hostname=host,
+                                 **more) as answer:
+                return answer.status, answer.headers, await answer.read()
+
+        return dashboard, ask
+
+    return start
+
+
+async def _logged_in(ask, token="not-for-a-screen"):
+    status, headers, _ = await ask("/login", "POST", json={"token": token})
+    assert status == 204
+    return headers["Set-Cookie"]
+
+
+async def test_another_machine_sees_the_page_but_what_it_shows_only_with_the_token(secured):
+    engine = _engine(FakeAssistant("Done."))
+    _, ask = await secured(engine)
+    await _say(engine)
+    status, _, page = await ask("/")
+    assert status == 200 and b"<title>Hobo</title>" in page
+    script = re.search(rb'src="\./(assets/[^"]+\.js)"', page)[1].decode()
+    assert (await ask("/" + script))[0] == 200
+    for path in ("/state", "/events", "/conversation/kitchen", "/login"):
+        status, _, body = await ask(path)
+        assert status == 401 and b"kitchen" not in body, path
+
+
+async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
+    engine = _engine(FakeAssistant("Done."))
+    _, ask = await secured(engine)
+    await _say(engine)
+    cookie = await _logged_in(ask)
+    assert "not-for-a-screen" not in cookie
+    for flag in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=34560000"):
+        assert flag in cookie, flag
+    kept = re.match(r"hobo=([^;]+);", cookie)[1]
+    assert (await ask("/login", cookie=kept))[0] == 204
+    status, _, body = await ask("/state", cookie=kept)
+    assert status == 200 and b"turn on the kitchen lights" in body
+    status, _, _ = await ask("/state", cookie=kept[:-1] + "0")
+    assert status == 401
+
+
+async def test_a_wrong_token_lets_nothing_in_and_is_answered_slowly(secured, monkeypatch):
+    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.1)
+    _, ask = await secured(_engine(FakeAssistant("")))
+    started = time.monotonic()
+    answers = await asyncio.gather(*(ask("/login", "POST", json={"token": guess})
+                                      for guess in ("guess", "not-for-a-screen ", "åäö")))
+    assert time.monotonic() - started >= 0.3  # one after another
+    for status, headers, _ in answers:
+        assert status == 401 and "Set-Cookie" not in headers
+    for body in ({"word": "x"}, ["not-for-a-screen"], "not-for-a-screen"):
+        assert (await ask("/login", "POST", json=body))[0] == 400
+    assert (await ask("/login", "POST", json={"token": 7}))[0] == 401
+
+
+async def test_this_machine_needs_no_token_but_another_cannot_pass_for_it(secured, monkeypatch):
+    _, ask = await secured(_engine(FakeAssistant("")))
+    assert (await ask("/state", host="localhost"))[0] == 200
+    # Another machine may send any name: it is where the request came from that counts.
+    monkeypatch.setattr(dashboard_module, "_loopback", lambda address: False)
+    assert (await ask("/state", host="localhost"))[0] == 401
+
+
+async def test_the_certificate_to_trust_hobo_by_is_there_to_install(secured, tmp_path):
+    _, ask = await secured(_engine(FakeAssistant("")))
+    status, headers, body = await ask("/hobo-ca.crt")
+    assert status == 200 and headers["Content-Type"] == "application/x-x509-ca-cert"
+    assert body == tls.authority(tmp_path)
+
+
+async def test_on_this_machine_alone_there_is_no_token_to_give(shown):
+    _, url = await shown(_engine(FakeAssistant("")))
+    assert (await _get(url + "/login"))[0] == 204
+    assert (await _get(url + "/hobo-ca.crt"))[0] == 404
+    async with aiohttp.ClientSession() as http, http.post(
+            url + "/login", json={"token": "not-for-a-screen"}) as answer:
+        assert answer.status == 404 and "Set-Cookie" not in answer.headers
