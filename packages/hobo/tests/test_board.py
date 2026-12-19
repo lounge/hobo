@@ -52,23 +52,30 @@ TABLE = _table(("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000)
 
 
 class Board:
-    """Stands in for a board on USB: esptool's reads and writes of its flash."""
+    """Stands in for a board on USB: its flash, which esptool reads and writes."""
 
-    def __init__(self, table: bytes):
-        self.flash = {board.TABLE_AT: table}
-        self.ports = []
+    def __init__(self, table: bytes, size: int = 0x400000):
+        self.flash = bytearray(b"\xff" * size)
+        self.flash[board.TABLE_AT:board.TABLE_AT + len(table)] = table
+        self.ports, self.erased = [], False
 
-    def esptool(self, port, command, address, *rest):
+    def read(self, at: int, size: int) -> bytes:
+        return bytes(self.flash[at:at + size])
+
+    def esptool(self, port, command, *args):
         self.ports.append(port)
         if command == "read-flash":
-            size, path = rest
-            assert int(address, 16) == board.TABLE_AT and int(size, 16) == board.TABLE_SIZE
-            Path(path).write_bytes(self.flash[board.TABLE_AT])
-        else:
-            assert command == "write-flash"
-            pairs = [address, *rest]
-            for at, path in zip(pairs[::2], pairs[1::2], strict=True):
-                self.flash[int(at, 16)] = Path(path).read_bytes()
+            address, size, path = args
+            Path(path).write_bytes(self.read(int(address, 16), int(size, 16)))
+            return
+        assert command == "write-flash"
+        args = list(args)
+        if "--erase-all" in args:
+            args.remove("--erase-all")
+            self.flash[:], self.erased = b"\xff" * len(self.flash), True
+        for at, path in zip(args[::2], args[1::2], strict=True):
+            data, at = Path(path).read_bytes(), int(at, 16)
+            self.flash[at:at + len(data)] = data
 
 
 def test_a_board_is_given_what_it_needs_to_reach_hobo(hobo, monkeypatch):
@@ -170,11 +177,12 @@ def test_a_chime_that_cannot_be_played_is_said_so_at_once(tmp_path):
 
 def test_a_chime_too_long_for_the_board_is_refused(hobo, monkeypatch, tmp_path):
     usb = Board(_table(("bindle", 1, 2, 0x10000, 0x6000), ("chime", 1, 6, 0x16000, 0x1000)))
+    before = bytes(usb.flash)
     monkeypatch.setattr(board, "_esptool", usb.esptool)
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "")
     with pytest.raises(SystemExit, match="room for 0.1 s"):
         board.main(["kitchen", "--wifi", "Home"])
-    assert list(usb.flash) == [board.TABLE_AT]  # nothing written
+    assert usb.flash == before  # nothing written
 
 
 def test_a_board_is_set_up_over_usb(hobo, monkeypatch, capsys):
@@ -182,9 +190,9 @@ def test_a_board_is_set_up_over_usb(hobo, monkeypatch, capsys):
     monkeypatch.setattr(board, "_esptool", usb.esptool)
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "a wifi password")
     board.main(["kitchen", "--room", "Kitchen", "--wifi", "Home", "--port", "/dev/cu.x"])
-    written = usb.flash[0x10000]
-    assert len(written) == 0x6000 and usb.ports == ["/dev/cu.x", "/dev/cu.x"]
-    assert usb.flash[0x16000] == chime_image()
+    written = usb.read(0x10000, 0x6000)
+    assert usb.ports == ["/dev/cu.x", "/dev/cu.x"] and not usb.erased
+    assert usb.read(0x16000, len(chime_image())) == chime_image()
     for value in ("Home", "a wifi password", "kitchen", "Kitchen", TOKEN):
         assert value.encode() + b"\0" in written
     assert "kitchen is set up: it joins Home" in capsys.readouterr().out
@@ -216,9 +224,76 @@ def test_the_settings_can_be_written_to_files_the_secrets_for_their_owner_alone(
     assert "delete it once it is on the board" in capsys.readouterr().out
 
 
+def test_no_password_is_asked_for_an_open_network(hobo, monkeypatch):
+    usb = Board(TABLE)
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: pytest.fail("asked"))
+    board.main(["kitchen", "--wifi", "Cafe", "--open"])
+    assert b"Cafe\0" in usb.read(0x10000, 0x6000)
+
+
 def test_a_note_says_when_hobo_cannot_be_reached_from_a_board(hobo, monkeypatch, capsys):
     (hobo / "config.toml").write_text('[server]\nhost = "127.0.0.1"\n')
     monkeypatch.setattr(board, "_esptool", Board(TABLE).esptool)
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "")
     board.main(["kitchen", "--wifi", "Home"])
     assert 'Set host = "0.0.0.0"' in capsys.readouterr().err
+
+
+def _firmware(tmp_path, table=TABLE):
+    """The firmware as one file, as `idf.py merge-bin` makes it: the bootloader at 0, the
+    partition table, the app, and 0xff between them."""
+    flash = bytearray(b"\xff" * 0x60010)
+    flash[0:4], flash[0x60000:0x60010] = b"BOOT", b"the bindle's app"
+    flash[board.TABLE_AT:board.TABLE_AT + len(table)] = table
+    path = tmp_path / "merged-binary.bin"
+    path.write_bytes(flash)
+    return path
+
+
+def test_the_firmware_settings_and_chime_go_on_in_one_go(hobo, monkeypatch, capsys):
+    usb = Board(b"\xff" * board.TABLE_SIZE)  # Waveshare's demo, say: nothing of ours
+    usb.flash[0x200000:0x200004] = b"DEMO"
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "a wifi password")
+    board.main(["kitchen", "--wifi", "Home", "--firmware", str(_firmware(hobo))])
+    assert usb.ports == [""] and usb.erased  # one write, the board erased first
+    assert usb.read(0, 4) == b"BOOT" and usb.read(0x60000, 16) == b"the bindle's app"
+    assert usb.read(board.TABLE_AT, len(TABLE)) == TABLE
+    assert TOKEN.encode() + b"\0" in usb.read(0x10000, 0x6000)
+    assert usb.read(0x16000, len(chime_image())) == chime_image()
+    assert usb.read(0x200000, 4) == b"\xff" * 4
+    assert "kitchen is set up" in capsys.readouterr().out
+
+
+def test_the_settings_and_chime_may_lie_beyond_the_firmwares_end(hobo):
+    far = _table(("bindle", 1, 2, 0x100000, 0x6000), ("chime", 1, 6, 0x106000, 0x3B000))
+    values = {**settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home"),
+              "wifi_pass": ""}
+    flash = board.flash_image(_firmware(hobo, far).read_bytes(), values, chime_image())
+    assert flash[0x60000:0x60010] == b"the bindle's app" and flash[0x60010:0x100000] == (
+        b"\xff" * (0x100000 - 0x60010))
+    assert flash[0x106000:] == chime_image()
+
+
+@pytest.mark.parametrize("firmware, said", [
+    (lambda d: d / "nothing.bin", "There is no firmware at"),
+    (lambda d: _firmware(d, _table(("factory", 0, 0, 0x10000, 0x100000))), "no 'bindle'"),
+])
+def test_no_board_is_erased_for_firmware_that_will_not_do(hobo, monkeypatch, firmware, said):
+    usb = Board(TABLE)
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "")
+    with pytest.raises(SystemExit, match=said):
+        board.main(["kitchen", "--wifi", "Home", "--firmware", str(firmware(hobo))])
+    assert usb.ports == [] and not usb.erased
+
+
+def test_the_whole_flash_can_be_written_to_a_file(hobo, monkeypatch):
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "")
+    out = hobo / "kitchen"
+    board.main(["kitchen", "--wifi", "Home", "--firmware", str(_firmware(hobo)),
+                "--out", str(out)])
+    flash = (out / "flash.bin").read_bytes()
+    assert flash[:4] == b"BOOT" and TOKEN.encode() in flash[0x10000:0x16000]
+    assert stat.S_IMODE((out / "flash.bin").stat().st_mode) == 0o600

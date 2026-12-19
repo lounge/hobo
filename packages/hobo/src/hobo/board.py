@@ -1,5 +1,5 @@
 """A bindle on an ESP32-S3 board: its settings and its chime, written into its flash
-over USB by `hobo-board-setup`, once its firmware is on it.
+over USB by `hobo-board-setup`, with its firmware (`firmware/`) or once that is on it.
 
 The firmware reads them from its partition `bindle` (data, nvs), namespace `bindle`. A
 partition of their own, not ESP-IDF's `nvs`, where Wi-Fi keeps its state: setting a board
@@ -65,6 +65,8 @@ IMAGE_SIZE = 0x6000
 CHIME = "chime"  # its partition's label
 CHIME_HEADER, CHIME_MAGIC = struct.Struct("<4sII"), b"CHIM"  # magic, rate, length
 CHIME_RATE = 24000  # the voice's, as the Python bindle plays it (`bindle.client`)
+# The firmware as one file, from the board's first byte, as `idf.py merge-bin` makes it.
+FIRMWARE = Path("firmware/build/merged-binary.bin")
 
 
 class SetupError(Exception):
@@ -160,19 +162,52 @@ def _esptool(port: str, *args: str) -> None:
                          "cannot, hold BOOT while plugging it in, and try again.")
 
 
-def _to_board(values: dict[str, str | int], chime: bytes, port: str) -> None:
+def _placed(table: bytes, values: dict[str, str | int],
+            chime: bytes) -> list[tuple[int, bytes]]:
+    """The settings and the chime, each with where `table` puts it."""
+    settings_at, settings_size = partition(table, PARTITION, NVS)
+    chime_at, chime_size = partition(table, CHIME, UNDEFINED)
+    if len(chime) > chime_size:
+        raise SetupError(f"The chime is too long for the board, which has room for "
+                         f"{(chime_size - CHIME_HEADER.size) / 2 / CHIME_RATE:.1f} s.")
+    return [(settings_at, image(values, settings_size)), (chime_at, chime)]
+
+
+def flash_image(firmware: bytes, values: dict[str, str | int], chime: bytes) -> bytes:
+    """The board's flash from its first byte: the firmware as one file, with the settings
+    and the chime where its own partition table puts them."""
+    flash = bytearray(firmware)
+    for at, data in _placed(firmware[TABLE_AT:TABLE_AT + TABLE_SIZE], values, chime):
+        flash.extend(b"\xff" * (at + len(data) - len(flash)))  # nothing, if it is long enough
+        flash[at:at + len(data)] = data
+    return bytes(flash)
+
+
+def _to_board(values: dict[str, str | int], chime: bytes, port: str,
+              firmware: bytes | None = None) -> None:
     with tempfile.TemporaryDirectory() as scratch:  # its owner's alone
+        if firmware is not None:
+            whole = Path(scratch) / "flash.bin"
+            whole.write_bytes(flash_image(firmware, values, chime))
+            # Erased first, the whole of it: nothing that was on it before (Waveshare's
+            # demo, an older firmware's state) is left for this one to trip on.
+            _esptool(port, "write-flash", "--erase-all", "0x0", str(whole))
+            return
         table = Path(scratch) / "table.bin"
         _esptool(port, "read-flash", hex(TABLE_AT), hex(TABLE_SIZE), str(table))
-        settings_at, settings_size = partition(table.read_bytes(), PARTITION, NVS)
-        chime_at, chime_size = partition(table.read_bytes(), CHIME, UNDEFINED)
-        if len(chime) > chime_size:
-            raise SetupError(f"The chime is too long for the board, which has room for "
-                             f"{(chime_size - CHIME_HEADER.size) / 2 / CHIME_RATE:.1f} s.")
-        written, sound = Path(scratch) / "settings.bin", Path(scratch) / "chime.bin"
-        written.write_bytes(image(values, settings_size))
-        sound.write_bytes(chime)
-        _esptool(port, "write-flash", hex(settings_at), str(written), hex(chime_at), str(sound))
+        writes = []
+        for at, data in _placed(table.read_bytes(), values, chime):
+            written = Path(scratch) / f"{at:x}.bin"
+            written.write_bytes(data)
+            writes += [hex(at), str(written)]
+        _esptool(port, "write-flash", *writes)
+
+
+def _firmware(path: Path) -> bytes:
+    if not path.is_file():
+        raise SetupError(f"There is no firmware at {path}. Build it first: see "
+                         "firmware/README.md.")
+    return path.read_bytes()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -185,6 +220,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("id", help="the bindle's name; each needs its own")
     p.add_argument("--room", default="", help="its room, as [bindle] room")
     p.add_argument("--wifi", required=True, metavar="NETWORK", help="the Wi-Fi it joins")
+    p.add_argument("--open", action="store_true",
+                   help="the Wi-Fi has no password: none is asked for")
     p.add_argument("--hobo-url", default="",
                    help="Hobo's address (default: wss://<this machine>.local:<[server] port>)")
     p.add_argument("--port", default="",
@@ -193,10 +230,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--chime", default="", metavar="WAV",
                    help="a 16-bit WAV file to chime with as it listens, or none (default: "
                         "Hobo's two notes)")
+    p.add_argument("--firmware", type=Path, nargs="?", const=FIRMWARE, metavar="FILE",
+                   help="flash the bindle's firmware too, erasing the board first: all of "
+                        f"it in one go (default: {FIRMWARE}, as it is built)")
     p.add_argument("--out", type=Path, metavar="FOLDER",
                    help="write them into this folder instead, to flash yourself: "
                         f"settings.bin into the {PARTITION!r} partition, chime.bin into "
-                        f"{CHIME!r}")
+                        f"{CHIME!r}; with --firmware, flash.bin, the whole flash from 0x0")
     args = p.parse_args(argv)
     cfg = load_config()
     if not tls.beyond_this_machine(cfg.server.host):
@@ -207,17 +247,25 @@ def main(argv: list[str] | None = None) -> None:
         values = settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
                           url=args.hobo_url)
         chime = chime_image(args.chime)
-        values["wifi_pass"] = wifi_password(
+        firmware = _firmware(args.firmware) if args.firmware else None
+        values["wifi_pass"] = "" if args.open else wifi_password(
             getpass.getpass(f"Password for {args.wifi} (empty for an open network): "))
+        if args.out and firmware is not None:
+            written = args.out / "flash.bin"
+            write_private(written, "")  # owner-only before the secrets go in
+            written.write_bytes(flash_image(firmware, values, chime))
+            print(f"Wrote {written}, to flash at 0x0. It holds the Wi-Fi password and the "
+                  "token: delete it once it is on the board.")
+            return
         if args.out:
             written = args.out / "settings.bin"
-            write_private(written, "")  # owner-only before the secrets go in
+            write_private(written, "")
             written.write_bytes(image(values, IMAGE_SIZE))
             (args.out / "chime.bin").write_bytes(chime)
             print(f"Wrote settings.bin and chime.bin into {args.out}. settings.bin holds the "
                   "Wi-Fi password and the token: delete it once it is on the board.")
             return
-        _to_board(values, chime, args.port)
+        _to_board(values, chime, args.port, firmware)
     except SetupError as e:
         sys.exit(str(e))
     print(f"{values['id']} is set up: it joins {args.wifi} and reaches Hobo at "
