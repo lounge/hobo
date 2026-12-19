@@ -1,0 +1,224 @@
+"""A bindle on an ESP32-S3 board: its settings and its chime, written into its flash
+over USB by `hobo-board-setup`, once its firmware is on it.
+
+The firmware reads them from its partition `bindle` (data, nvs), namespace `bindle`. A
+partition of their own, not ESP-IDF's `nvs`, where Wi-Fi keeps its state: setting a board
+up again leaves that alone, and nothing the firmware keeps can overwrite these. Where the
+firmware's partition table puts it, and how large it is, is read from the board.
+
+    key        type    value
+    layout     u8      1: these keys, as here. A firmware that knows another refuses
+    wifi_ssid  string  the Wi-Fi network
+    wifi_pass  string  its password, empty for an open network
+    id         string  the bindle's name, as `[bindle] id`: `id` in `hello`
+    room       string  its room, as `[bindle] room`; may be empty
+    hobo_url   string  Hobo's address, as `[bindle] hobo_url`: wss:// only
+    token      string  Hobo's `[server] token`
+    ca         string  `hobo-ca.pem`, which Hobo's certificate is checked by
+
+They are in the clear on the board: whoever has it and a cable can read the Wi-Fi
+password and the token. ESP-IDF can encrypt them (flash and NVS encryption), should the
+firmware come to.
+
+The chime it plays as it starts listening is in a partition of its own, `chime` (data,
+undefined), to be played straight from flash: Hobo's two notes as the Python bindle plays
+them, a sound of one's own, or none. The sounds Hobo makes itself, a timer's ring and the
+chime before a reminder, come from Hobo as audio, and are not here.
+
+    bytes  value
+    0-3    b"CHIM"; anything else, as on a board not set up, is no chime
+    4-7    its rate, u32 little-endian: 24000, the voice's
+    8-11   its length in bytes, u32 little-endian; 0 for none
+    12-    16-bit mono PCM, little-endian
+
+A sound of one's own is up to `OWN_SECONDS` long, 240,012 bytes in all, so `chime` is
+0x3B000 bytes at least.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import io
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from esp_idf_nvs_partition_gen import nvs_partition_gen as nvs
+from protocol import sounds
+
+from . import tls
+from .config import Config, config_dir, load_config, write_private
+
+PARTITION = "bindle"  # the partition's label, and the settings' namespace in it
+LAYOUT = 1
+CHIP = "esp32s3"
+# Where ESP-IDF keeps the partition table, and the most it can take.
+TABLE_AT, TABLE_SIZE = 0x8000, 0xC00
+# An entry in it: magic, type, subtype, offset, size, label, flags.
+ENTRY = struct.Struct("<2sBBII16sI")
+MAGIC, DATA, NVS, UNDEFINED = b"\xaa\x50", 0x01, 0x02, 0x06
+# The size of the settings written to a file, where no board says how large its partition is.
+IMAGE_SIZE = 0x6000
+CHIME = "chime"  # its partition's label
+CHIME_HEADER, CHIME_MAGIC = struct.Struct("<4sII"), b"CHIM"  # magic, rate, length
+CHIME_RATE = 24000  # the voice's, as the Python bindle plays it (`bindle.client`)
+
+
+class SetupError(Exception):
+    """Something the person setting up a board must put right: said as it is."""
+
+
+def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
+             url: str = "") -> dict[str, str | int]:
+    """A board's settings but the Wi-Fi password, from Hobo's own: its token, its
+    certificate authority, and its address on the home network, unless `url` says
+    otherwise. Checked before the password is asked for."""
+    if not bindle.strip():
+        raise SetupError("The bindle needs a name.")
+    if not 1 <= len(wifi.encode()) <= 32:
+        raise SetupError("A Wi-Fi network's name is 1 to 32 bytes.")
+    if not cfg.server.token:
+        raise SetupError("Hobo has no [server] token. Set one in config/secrets.toml "
+                         "first: see the README, Hobo on the network.")
+    ca = directory / tls.CA_FILE
+    if not ca.exists():
+        raise SetupError(f"There is no {ca} yet. Hobo makes it the first time it listens "
+                         "beyond this machine: set [server] host = \"0.0.0.0\" and start it.")
+    url = url or f"wss://{tls.local_name()}:{cfg.server.port}"
+    if not url.startswith("wss://"):
+        raise SetupError("A board reaches Hobo over wss:// only, or it would send the token "
+                         "for anyone on the network to read.")
+    return {"layout": LAYOUT, "wifi_ssid": wifi, "id": bindle.strip(), "room": room.strip(),
+            "hobo_url": url, "token": cfg.server.token, "ca": ca.read_text()}
+
+
+def wifi_password(password: str) -> str:
+    """The password, if Wi-Fi would take it: a WPA passphrase, a key given whole as 64 hex
+    digits, or none, for an open network."""
+    key = len(password) == 64 and all(c in "0123456789abcdefABCDEF" for c in password)
+    if password and not (8 <= len(password) <= 63 or key):
+        raise SetupError("A Wi-Fi password is 8 to 63 characters (or none, for an open "
+                         "network).")
+    return password
+
+
+def image(values: dict[str, str | int], size: int) -> bytes:
+    """The NVS partition that holds `values`, `size` bytes, as ESP-IDF's own tool makes it.
+    Made in memory: the Wi-Fi password and the token are written to no file here."""
+    out = io.BytesIO()
+    pages, read_only = nvs.check_size(hex(size))  # less one page, which NVS keeps free
+    store = nvs.nvs_open(out, pages, version=nvs.Page.VERSION2, read_only=read_only)
+    nvs.write_entry(store, PARTITION, "namespace", "", "")
+    for key, value in values.items():
+        nvs.write_entry(store, key, "data", "u8" if isinstance(value, int) else "string",
+                        str(value))
+    nvs.nvs_close(store)
+    return out.getvalue()
+
+
+def chime_image(sound: str = "") -> bytes:
+    """The chime's partition: Hobo's two notes, the WAV file `sound`, or none for "none"."""
+    if sound == "none":
+        pcm = b""
+    elif sound:
+        try:
+            pcm = sounds.own(sound, CHIME_RATE)
+        except ValueError as e:
+            raise SetupError(f"Cannot chime with {sound}: {e}.") from None
+    else:
+        pcm = sounds.chime(CHIME_RATE)
+    return CHIME_HEADER.pack(CHIME_MAGIC, CHIME_RATE, len(pcm)) + pcm
+
+
+def partition(table: bytes, label: str, subtype: int) -> tuple[int, int]:
+    """Where the data partition `label` is in a board's flash, and its size, from its
+    partition table as read from the board."""
+    for at in range(0, len(table) - ENTRY.size + 1, ENTRY.size):
+        magic, kind, found, offset, size, name, _ = ENTRY.unpack_from(table, at)
+        if magic != MAGIC:
+            break  # the checksum entry, or the end
+        if name.rstrip(b"\0").decode(errors="replace") == label:
+            if (kind, found) != (DATA, subtype):
+                raise SetupError(f"The board's {label!r} partition is not the bindle's: "
+                                 "flash the bindle's firmware first, then set it up.")
+            return offset, size
+    raise SetupError(f"The board has no {label!r} partition: flash the bindle's firmware "
+                     "first, then set it up.")
+
+
+def _esptool(port: str, *args: str) -> None:
+    """Run esptool on the board, showing what it says. The port is found by itself if
+    none is given."""
+    command = [sys.executable, "-m", "esptool", "--chip", CHIP]
+    if port:
+        command += ["--port", port]
+    if subprocess.run([*command, *args], check=False).returncode:
+        raise SetupError("esptool could not reach the board. Is it plugged in? If it still "
+                         "cannot, hold BOOT while plugging it in, and try again.")
+
+
+def _to_board(values: dict[str, str | int], chime: bytes, port: str) -> None:
+    with tempfile.TemporaryDirectory() as scratch:  # its owner's alone
+        table = Path(scratch) / "table.bin"
+        _esptool(port, "read-flash", hex(TABLE_AT), hex(TABLE_SIZE), str(table))
+        settings_at, settings_size = partition(table.read_bytes(), PARTITION, NVS)
+        chime_at, chime_size = partition(table.read_bytes(), CHIME, UNDEFINED)
+        if len(chime) > chime_size:
+            raise SetupError(f"The chime is too long for the board, which has room for "
+                             f"{(chime_size - CHIME_HEADER.size) / 2 / CHIME_RATE:.1f} s.")
+        written, sound = Path(scratch) / "settings.bin", Path(scratch) / "chime.bin"
+        written.write_bytes(image(values, settings_size))
+        sound.write_bytes(chime)
+        _esptool(port, "write-flash", hex(settings_at), str(written), hex(chime_at), str(sound))
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(
+        prog="hobo-board-setup",
+        description="Write a bindle's settings into an ESP32-S3 board over USB, once its "
+                    "firmware is on it: the Wi-Fi it joins, its name and room, what it "
+                    "needs to reach Hobo (its address, token and certificate), and the "
+                    "chime it listens with. The Wi-Fi password is asked for.")
+    p.add_argument("id", help="the bindle's name; each needs its own")
+    p.add_argument("--room", default="", help="its room, as [bindle] room")
+    p.add_argument("--wifi", required=True, metavar="NETWORK", help="the Wi-Fi it joins")
+    p.add_argument("--hobo-url", default="",
+                   help="Hobo's address (default: wss://<this machine>.local:<[server] port>)")
+    p.add_argument("--port", default="",
+                   help="the board's serial port, such as /dev/cu.usbmodem1101 (default: "
+                        "the one esptool finds)")
+    p.add_argument("--chime", default="", metavar="WAV",
+                   help="a 16-bit WAV file to chime with as it listens, or none (default: "
+                        "Hobo's two notes)")
+    p.add_argument("--out", type=Path, metavar="FOLDER",
+                   help="write them into this folder instead, to flash yourself: "
+                        f"settings.bin into the {PARTITION!r} partition, chime.bin into "
+                        f"{CHIME!r}")
+    args = p.parse_args(argv)
+    cfg = load_config()
+    if not tls.beyond_this_machine(cfg.server.host):
+        print(f"Note: Hobo listens on this machine only ([server] host = "
+              f"\"{cfg.server.host}\"). Set host = \"0.0.0.0\" and restart it, or the board "
+              "cannot reach it.", file=sys.stderr)
+    try:
+        values = settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
+                          url=args.hobo_url)
+        chime = chime_image(args.chime)
+        values["wifi_pass"] = wifi_password(
+            getpass.getpass(f"Password for {args.wifi} (empty for an open network): "))
+        if args.out:
+            written = args.out / "settings.bin"
+            write_private(written, "")  # owner-only before the secrets go in
+            written.write_bytes(image(values, IMAGE_SIZE))
+            (args.out / "chime.bin").write_bytes(chime)
+            print(f"Wrote settings.bin and chime.bin into {args.out}. settings.bin holds the "
+                  "Wi-Fi password and the token: delete it once it is on the board.")
+            return
+        _to_board(values, chime, args.port)
+    except SetupError as e:
+        sys.exit(str(e))
+    print(f"{values['id']} is set up: it joins {args.wifi} and reaches Hobo at "
+          f"{values['hobo_url']}.")

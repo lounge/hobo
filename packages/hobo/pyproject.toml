@@ -20,6 +20,8 @@ dependencies = [
     "requests>=2.31",
     "websockets>=13",
     "aiohttp>=3.9",  # serves the dashboard
+    "esptool>=5",  # writes a bindle's settings into an ESP32-S3 board (board.py)
+    "esp-idf-nvs-partition-gen>=0.4",  # makes them as ESP-IDF reads them
 ]
 
 [project.scripts]
@@ -27,6 +29,7 @@ hobo-cli = "hobo.cli:main"
 hobo-hue-setup = "hobo.cli:hue_setup_main"
 hobo-spotify-setup = "hobo.cli:spotify_setup_main"
 hobo-plejd-setup = "hobo.cli:plejd_setup_main"
+hobo-board-setup = "hobo.board:main"
 hobo-eval = "hobo.evaluate:main"
 hobo = "hobo.server:main"
 

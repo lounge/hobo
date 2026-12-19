@@ -2,7 +2,8 @@
 plays it as it starts listening, and Hobo before what it says unasked, such as a
 reminder. The ring: Hobo's alone, before a timer or an alarm that has run out. Here,
 where both sides find them, so that the chime is the same sound on both, and a sound of
-one's own is read the same way for each."""
+one's own is read the same way for each. A bindle on an ESP32-S3 board is given its
+chime from here too, by `hobo-board-setup`."""
 
 from __future__ import annotations
 
