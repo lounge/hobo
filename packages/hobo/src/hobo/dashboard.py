@@ -185,7 +185,8 @@ class Dashboard:
             "pretend": self.pretend,
             # Not the token or a key: nothing here that should not be on a screen.
             "llm": {"model": e.cfg.llm.model, "url": e.cfg.llm.base_url,
-                    "context": e.cfg.llm.context, "vision": e.cfg.vision.model},
+                    "context": e.cfg.llm.context, "vision": e.cfg.vision.model,
+                    "thinks": e.thinking.thinks},
             "bindles": [s.status() for s in e.sessions.values()],
             "turns": list(e.turns)[::-1],  # the latest first
             # Each by its kind, and set by how long (counted down) or for a time of day

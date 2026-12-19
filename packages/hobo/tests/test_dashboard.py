@@ -116,6 +116,7 @@ async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     state = json.loads(body)
     assert status == 200 and headers["Content-Type"].startswith("application/json")
     assert state["pretend"] and state["llm"]["model"] == "a-model"
+    assert state["llm"]["thinks"] is False
     assert [b["name"] for b in state["bindles"]] == ["kitchen"]
     [turn] = state["turns"]
     assert turn["bindle"] == "kitchen" and turn["heard"] == "turn on the kitchen lights"
