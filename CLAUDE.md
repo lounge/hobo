@@ -99,7 +99,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Not the model's to decide.** Code handles what the model got wrong time after time:
   a bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
   do you see" (`asks_to_look`), genres (`_genre`), which room the music is in
-  (`Sonos._speaker`), and a command said again, whose earlier exchange is left out of the
+  (`Sonos._speaker`), the rooms music moves from (`sonos_move_music`: the one the user
+  named, or all), and a command said again, whose earlier exchange is left out of the
   conversation so the model does not answer from it (`_forget_asked_before`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase), `asker` (which bindle), `here` (its

@@ -48,6 +48,7 @@ The speech models download on the first run.
 | An answer to Hobo's question | No wake word needed. |
 | "Thanks", "no thanks", "nothing else" | Stops listening. |
 | "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
+| "Move the music to the living room" | It plays on there and stops in every room it played in. "From the bedroom to the living room" moves only the bedroom's. |
 | "Set a pasta timer for ten minutes" | A named timer. |
 | "Remind me at seven to call mom" | A reminder. |
 | "Wake me at 6:30 every weekday" | A recurring alarm. It rings until "stop". |

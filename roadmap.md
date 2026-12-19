@@ -4,7 +4,7 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full run was 124 of 126 with Qwen3.5 35B A3B (MLX).
+run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 
 ## Done
 
@@ -37,6 +37,7 @@ run; the last full run was 124 of 126 with Qwen3.5 35B A3B (MLX).
 - [x] A room named only for the lights is not the music's: "dim the living room and pause the music" pauses wherever the music is
 - [x] The same music in several rooms in one breath ("jazz in the kitchen and the living room") plays in step: the model makes a call for each, and the rooms after the first join it
 - [x] Music in a room that leads others that play: Spotify's first tracks are fetched while the room leaves them, as Sonos takes 1 to 10 s to hand them its music
+- [x] Move the music to another room ("move the music to the living room"): it plays on there from where it was, and stops in every room it played in, or only in the room named to move it from. The new room joins first, so it is never silent; the answer waits for a room that led others to hand them the music (10.3 s measured). The model grouped the rooms and left the old one playing, or took the new one out of the music
 - [x] A song or album said with its artist ("Free Bird by Lynyrd Skynyrd") is that artist's, and "playlist" passed on in a name ("playlist music") is left out of it
 
 ### Timers
@@ -114,8 +115,7 @@ Most prompt rewordings that fixed one case broke another.
 
 - [ ] "Repeat this song" is answered "which song?". Naming it in the tool's description fixed it, and made "previous track" name a room
 - [ ] Music for a mood ("something calm for dinner"): only `GENRES` or `kind="genre"` work. An example in the tool's description cost two commands
-- [ ] Move playback from one room to another
-- [ ] Music in a room that leads others that play waits 1 to 10 s for Sonos to hand them its music; the reply could come before. Once, after several handovers in a row, the rooms left behind stopped instead of playing on
+- [ ] Music in a room that leads others that play waits 1 to 10 s for Sonos to hand them its music, and so does music moved from such a room; the reply could come before. Once, after several handovers in a row, the rooms left behind stopped instead of playing on
 
 ## Information
 
