@@ -141,7 +141,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Bindles
 
-- [ ] ESP32-S3 bindle (Waveshare ESP32-S3-Audio-Board, ~$17): firmware in C as a second client of the same protocol, with microWakeWord and ESP-SR's echo cancelling. The Python bindle stays the reference. It reaches Hobo over `wss://`, trusting `hobo-ca.pem` kept in its settings rather than compiled in, so that a new authority needs no new firmware. Mbed TLS reads Hobo's certificates (`test_tls.py` checks); with certificate dates checked, the clock must be set by SNTP before it connects
+- [ ] ESP32-S3 bindle (Waveshare ESP32-S3-Audio-Board, ~$17): firmware in C as a second client of the same protocol, with microWakeWord and ESP-SR's echo cancelling. The Python bindle stays the reference. It reaches Hobo over `wss://`, trusting `hobo-ca.pem` kept in its settings rather than compiled in, so that a new authority needs no new firmware. Mbed TLS reads Hobo's certificates (`test_tls.py` checks): 3.6 (ESP-IDF 5) and 4.3 (ESP-IDF 6) connected to Hobo by name and by address, over TLS 1.2 and 1.3, and refused another authority, on 19 December 2026 with their `ssl_client2`. Neither holds the signer to home names, which matters little, as a board trusts Hobo alone; with certificate dates checked, the clock must be set by SNTP before it connects
 - [ ] ESP32-S3 bindle updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo already serves HTTPS, so it could offer the firmware to the boards itself. The cable only for the first flash
 - [ ] ESP32-S3 camera: a picture on motion, from a PIR sensor
 - [ ] Raspberry Pi bindle
