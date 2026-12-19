@@ -145,6 +145,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 ## Style
 
 - PEP 8, with lines up to 100 characters.
+- The dashboard is TypeScript at the newest ECMAScript edition TypeScript supports
+  (`target` and `lib` in the tsconfigs, ES2025 now): use modern built-ins freely, as it
+  only runs in a current browser on Hobo's machine. Raise them when TypeScript adds the
+  next edition.
 - Comments and docstrings say why, in plain words, and the code relies on them: keep them
   true when behaviour changes. That is where the detail goes.
 - After a feature or fix, update `README.md` (what a user can say or set), `roadmap.md`
