@@ -54,8 +54,6 @@ host = "127.0.0.1"      # use "0.0.0.0" to accept bindles on the LAN (needs a to
 port = 8765
 # token: a password the bindles must give. Hobo will not listen beyond this machine
 # without one. It goes under [server] in secrets.toml.
-# audio_port = 8766     # where a Sonos speaker fetches a reply (see sonos_room); opened
-                        # on the LAN only once a bindle asks for its replies in a room
 dashboard_port = 8767   # http://127.0.0.1:8767 shows the bindles, what was last said and
                         # answered, the timers and the log, to this machine only; 0: off
 
@@ -79,8 +77,6 @@ chime = true            # the sound as it starts listening, after the wake word 
 room = "Bedroom"        # the room this bindle is in, as the lights or the Sonos speaker
                         # there are named: "turn on the lights" and "play some jazz" are
                         # then for this room, unless another is named
-# speak_in_room = true  # have the Sonos speaker in that room speak the replies, not this
-                        # machine; over them only the wake word interrupts
 camera = 1              # the camera "what do you see?" looks through: its number, or the
                         # path of a picture to send in its place. A Mac numbers a nearby
                         # iPhone before its own camera: 1 is the Mac's while the phone

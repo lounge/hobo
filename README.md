@@ -114,16 +114,6 @@ Commands that name no room are then for that room:
 - A room you name always wins. Music started there leaves its group, so
   "Metallica in the kitchen and Pink Floyd in the bedroom" plays both.
 
-### Replies on Sonos
-
-`speak_in_room = true` under `[bindle]` has the room's Sonos speaker say the
-replies, with the music turned down.
-
-- Only the wake word interrupts; "stop" is not heard.
-- The speaker fetches replies from `audio_port` (8766); the firewall may ask.
-- Without the room, or with a Sonos S1, the bindle speaks as before.
-- Try a room: `uv run python -m hobo.clips "Living Room"`
-
 ### Dashboard
 
 <http://127.0.0.1:8767> while Hobo runs, on Hobo's machine only. It shows,
