@@ -46,6 +46,7 @@ The speech models download on the first run.
 | "Stop", "never mind", "be quiet" | Falls silent until the wake word. |
 | An answer to Hobo's question | No wake word needed. |
 | "Thanks", "no thanks", "nothing else" | Stops listening. |
+| "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
 | "Set a pasta timer for ten minutes" | A named timer. |
 | "Remind me at seven to call mom" | A reminder. |
 | "Wake me at 6:30 every weekday" | A recurring alarm. It rings until "stop". |

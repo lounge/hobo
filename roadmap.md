@@ -33,6 +33,7 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 - [x] Music (Spotify on Sonos): artist, album, song, playlist, radio or genre; pause, skip, volume, shuffle, repeat; what's playing
 - [x] Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background, with retries; a speaker that does not answer is left out
 - [x] A room named only for the lights is not the music's: "dim the living room and pause the music" pauses wherever the music is
+- [x] A song or album said with its artist ("Free Bird by Lynyrd Skynyrd") is that artist's, and "playlist" passed on in a name ("playlist music") is left out of it
 
 ### Timers
 
@@ -43,10 +44,11 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 - [x] Right across clock changes and a sleeping Mac
 - [x] The model's odd ways of passing a time (`at: Sunday`, 19 hours for "at seven") are taken as meant; commands it made up are dropped and it is told
 - [x] A 24-hour clock (`[timers] clock`): "at 7" is 07:00 and "at 19" 19:00, whichever the model made of it, so "wake me at 7" said at noon is the morning
+- [x] What was said, where the model passes on less: "cancel the 8 o'clock alarm" passed as "alarm" with two set, a reminder passed as a timer's name, days made part of an alarm's name ("weekend alarm")
 
 ### Information
 
-- [x] Time and date, weather (Open-Meteo), news headlines, Wikipedia, "tell me more", calculator
+- [x] Time and date, said on the 24-hour clock (a model moved it to 12 hours), weather (Open-Meteo), news headlines, Wikipedia, "tell me more", calculator
 
 ### Camera
 
