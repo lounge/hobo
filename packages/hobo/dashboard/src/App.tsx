@@ -16,7 +16,7 @@ import { Turns } from "@/panels/turns"
 /** One thing about Hobo in the top bar: what it is, small, over its value. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="px-4 first:pl-0">
+    <div className="min-w-0 wrap-anywhere lg:px-4 lg:first:pl-0">
       <dt className="text-[0.65rem] font-medium tracking-widest text-muted-foreground uppercase">
         {label}
       </dt>
@@ -65,7 +65,9 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
         )}
       </div>
       {state && (
-        <dl className="ml-auto flex flex-wrap gap-y-2 divide-x text-xs">
+        // In columns where the facts would not fit in one row beside the name: a
+        // row of them wrapped in two leaves a divider hanging at the end of the first.
+        <dl className="grid w-full grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-x-6 gap-y-3 text-xs lg:ml-auto lg:flex lg:w-auto lg:gap-0 lg:divide-x">
           <Fact label="Model">{state.llm.model}</Fact>
           {state.llm.vision && (
             <Fact label="Sees with">{state.llm.vision}</Fact>
