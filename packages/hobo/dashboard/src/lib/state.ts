@@ -9,6 +9,8 @@ export type Bindle = {
   doing: Doing
   camera: boolean
   room: string
+  /** The file name of the model it wakes with; "" from a bindle that does not say. */
+  wake_word: string
   speaks_in: string
   saying: string
   talk: Talk

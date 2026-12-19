@@ -25,6 +25,10 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Header({ state, live }: { state: State | null; live: boolean }) {
+  // The bindle's and not Hobo's: each that is connected says which it wakes with.
+  const wakeWords = [
+    ...new Set(state?.bindles.map((b) => b.wake_word).filter(Boolean)),
+  ]
   return (
     <header className="flex flex-wrap items-center gap-x-6 gap-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -63,6 +67,9 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
           )}
           {state.llm.vision && (
             <Fact label="Sees with">{state.llm.vision}</Fact>
+          )}
+          {wakeWords.length > 0 && (
+            <Fact label="Wakes with">{wakeWords.join(", ")}</Fact>
           )}
           <Fact label="Up">{span(state.now - state.started)}</Fact>
         </dl>

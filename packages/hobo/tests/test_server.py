@@ -233,6 +233,15 @@ async def test_hobo_knows_which_bindles_are_connected_and_rings_what_waited_for_
     assert engine.sessions == {} and engine.timers.retries == 1
 
 
+async def test_a_bindle_says_which_model_it_wakes_with(monkeypatch):
+    made = []
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, voice, **has: made.append(
+        has["wake_word"]) or NS(close=lambda: asyncio.sleep(0)))
+    for said in ({"wake_word": "hey_hobo.tflite"}, {}, {"wake_word": 7}):
+        await handle(FakeSocket(encode(Msg.HELLO, id="mac", **said)), _engine())
+    assert made == ["hey_hobo.tflite", "", ""]  # shown on the dashboard: only a name is
+
+
 async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     got = []
     session = NS(close=lambda: asyncio.sleep(0), on_audio=None,
@@ -243,6 +252,6 @@ async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     ws = FakeSocket(encode(Msg.HELLO, id="door", camera=True), encode(Msg.IMAGE, turn=1),
                     b"\xff\xd8 a JPEG", encode(Msg.IMAGE, failed="the lens is covered"))
     await handle(ws, _engine())
-    assert made == [{"camera": True, "room": ""}]
+    assert made == [{"camera": True, "room": "", "wake_word": ""}]
     # The second has no frame after it: nothing that follows is taken for its picture.
     assert got == [(b"\xff\xd8 a JPEG", ""), (None, "the lens is covered")]

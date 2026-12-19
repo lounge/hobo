@@ -48,8 +48,9 @@ async def handle(ws, engine: Engine) -> None:
     room = hello.get("room")
     room = room.strip() if isinstance(room, str) else ""
     voice = await _voice(engine, room, name) if hello.get("speak_in_room") else None
+    wake_word = hello.get("wake_word")
     session = Session(engine, ws.send, name, voice, camera=bool(hello.get("camera")),
-                      room=room)
+                      room=room, wake_word=wake_word if isinstance(wake_word, str) else "")
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected%s", name, f", in {room}" if room else "")
     if name in engine.sessions:

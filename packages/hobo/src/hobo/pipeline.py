@@ -319,11 +319,12 @@ class Engine:
 class Session:
     def __init__(self, engine: Engine, send: Callable[[str | bytes], Awaitable[None]],
                  name: str = "bindle", voice: RoomVoice | None = None,
-                 camera: bool = False, room: str = "") -> None:
+                 camera: bool = False, room: str = "", wake_word: str = "") -> None:
         self.engine = engine
         self.send = send
         self.name = name
         self.room = room  # the room the bindle is in, if it has said
+        self.wake_word = wake_word  # the model it wakes with, if it has said: for the dashboard
         self.voice = voice  # the Sonos speaker there, if it speaks the replies, not the bindle
         self.camera = camera  # the bindle has one, and sends a picture when asked
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
@@ -378,7 +379,8 @@ class Session:
         else:
             doing = "idle"
         return {"name": self.name, "doing": doing, "camera": self.camera,
-                "room": self.room, "speaks_in": self.voice.name if self.voice else "",
+                "room": self.room, "wake_word": self.wake_word,
+                "speaks_in": self.voice.name if self.voice else "",
                 "saying": self._saying if doing in ("speaking", "held") else "",
                 "talk": self.assistant.status()}
 

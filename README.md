@@ -254,9 +254,10 @@ doing, what was last heard and answered and how long it took, the timers, the
 home and the log, each as it changes.
 
 - The bar at the top says which model answers, how large its context is, which
-  model it sees with and how long Hobo has been up, and whether the page is
-  still hearing from Hobo. Hobo writes at least every ten seconds; after 25
-  seconds of nothing the page says Hobo does not answer, and connects again.
+  model it sees with, which wake word model the bindles that are connected wake
+  with and how long Hobo has been up, and whether the page is still hearing from
+  Hobo. Hobo writes at least every ten seconds; after 25 seconds of nothing the
+  page says Hobo does not answer, and connects again.
 - A chart across the top shows how long each of the last turns took to its first
   spoken word, with its two parts as lines under it (hearing the command, and
   the time from there), and the typical, the latest and the slowest in figures.
