@@ -4,8 +4,8 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
-`qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
+run; the last full runs were 120 of 122 with Qwen3.5 35B A3B (MLX), and 120 of 121
+with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 
 ## Done
 
@@ -35,6 +35,7 @@ run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
 - [x] Music (Spotify on Sonos): artist, album, song, playlist, radio or genre; pause, skip, volume, shuffle, repeat; what's playing
 - [x] Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background, with retries; a speaker that does not answer is left out
 - [x] A room named only for the lights is not the music's: "dim the living room and pause the music" pauses wherever the music is
+- [x] The same music in several rooms in one breath ("jazz in the kitchen and the living room") plays in step: the model makes a call for each, and the rooms after the first join it
 - [x] A song or album said with its artist ("Free Bird by Lynyrd Skynyrd") is that artist's, and "playlist" passed on in a name ("playlist music") is left out of it
 
 ### Timers
@@ -110,7 +111,6 @@ Most prompt rewordings that fixed one case broke another.
 ## Music
 
 - [ ] "Repeat this song" is answered "which song?". Naming it in the tool's description fixed it, and made "previous track" name a room
-- [ ] "Jazz in the kitchen and the living room" plays out of step, as two calls; the second could join the first
 - [ ] Music for a mood ("something calm for dinner"): only `GENRES` or `kind="genre"` work. An example in the tool's description cost two commands
 - [ ] Move playback from one room to another
 
