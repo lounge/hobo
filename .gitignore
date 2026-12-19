@@ -13,5 +13,4 @@ config/memory.json.damaged-*
 config/timers.json
 config/turns.jsonl
 config/.*.tmp
-docs/plan.md
 rec/
