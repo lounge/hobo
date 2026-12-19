@@ -144,15 +144,21 @@ const KEPT_LINES = 200
 // holds it open: a Hobo that hangs, or a network gone while this machine slept, leaves
 // it so, and the page said "live" over what it showed last for as long as it stayed.
 const SILENT_MS = 25_000
+// How long after the browser gives up on the stream it is opened anew.
+const AGAIN_MS = 5_000
 
 /** What Hobo last sent of each part, and whether its stream (`/events`) is open and
  * being written to. Hobo sends everything when the stream opens, then each part as it
  * changes and the lines the log has gained. What was last shown stays up while Hobo is
- * away; the browser opens the stream again by itself, and this page one gone silent.
+ * away; the browser opens the stream again by itself, and this page one gone silent or
+ * given up on. `onRefused` is called when Hobo asks for its token instead.
  *
  * `now` is Hobo's clock, ticking here between its messages: timers count down by it
  * whatever this machine's own clock says. */
-export function useHobo(): { state: State | null; live: boolean } {
+export function useHobo(onRefused: () => void): {
+  state: State | null
+  live: boolean
+} {
   const [state, setState] = useState<State | null>(null)
   const [live, setLive] = useState(false)
   // How far Hobo's clock is ahead of this page's, in seconds.
@@ -162,6 +168,7 @@ export function useHobo(): { state: State | null; live: boolean } {
   useEffect(() => {
     let stream: EventSource
     let heard = 0 // Date.now() when the stream last said anything
+    let shut = 0 // Date.now() when the browser gave up on it
     // The first message of a stream holds everything, the log from its start.
     let first = true
     const open = () => {
@@ -172,7 +179,20 @@ export function useHobo(): { state: State | null; live: boolean } {
         heard = Date.now()
         setLive(true)
       }
-      stream.onerror = () => setLive(false)
+      stream.onerror = () => {
+        setLive(false)
+        // The browser opens the stream again by itself after a network error, but
+        // gives up on an answer that is not the stream: Hobo asking for its token,
+        // which was changed, or a proxy's error while Hobo is away (`npm run dev`).
+        if (stream.readyState !== EventSource.CLOSED) return
+        shut = Date.now()
+        fetch("login").then(
+          (answer) => {
+            if (answer.status === 401) onRefused()
+          },
+          () => {}
+        )
+      }
       stream.onmessage = (message) => {
         heard = Date.now()
         setLive(true)
@@ -192,6 +212,10 @@ export function useHobo(): { state: State | null; live: boolean } {
     open()
     // Not while Hobo is away: a timer that counted on would be made up.
     const tick = setInterval(() => {
+      if (stream.readyState === EventSource.CLOSED) {
+        if (Date.now() - shut > AGAIN_MS) open()
+        return
+      }
       if (stream.readyState !== EventSource.OPEN) return
       if (Date.now() - heard > SILENT_MS) {
         setLive(false)
@@ -206,7 +230,7 @@ export function useHobo(): { state: State | null; live: boolean } {
       stream.close()
       clearInterval(tick)
     }
-  }, [])
+  }, [onRefused])
 
   return { state: state && { ...state, now: now + ahead }, live }
 }

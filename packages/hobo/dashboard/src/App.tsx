@@ -1,10 +1,11 @@
-import type { ReactNode } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 
 import { Guard } from "@/components/guard"
 import { Badge } from "@/components/ui/badge"
 import { span } from "@/lib/format"
 import { useHobo, type State } from "@/lib/state"
 import { cn } from "@/lib/utils"
+import { Login } from "@/login"
 import { Bindles } from "@/panels/bindles"
 import { Home, Playing, Tools } from "@/panels/home"
 import { Log } from "@/panels/log"
@@ -84,8 +85,25 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
   )
 }
 
+/** Whether this browser may see what Hobo shows, which one on another machine may
+ * once it has given the token. Until Hobo has said, nothing is shown; a Hobo that
+ * cannot be asked, the dashboard, which says so and waits for it. */
 export function App() {
-  const { state, live } = useHobo()
+  const [allowed, setAllowed] = useState<boolean | null>(null)
+  useEffect(() => {
+    fetch("login").then(
+      (answer) => setAllowed(answer.status !== 401),
+      () => setAllowed(true)
+    )
+  }, [])
+  const refused = useCallback(() => setAllowed(false), [])
+  if (allowed === null) return null
+  if (!allowed) return <Login onIn={() => setAllowed(true)} />
+  return <Dashboard onRefused={refused} />
+}
+
+function Dashboard({ onRefused }: { onRefused: () => void }) {
+  const { state, live } = useHobo(onRefused)
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-5 py-8 text-sm md:px-8">
       <Guard name="The top bar" data={state}>

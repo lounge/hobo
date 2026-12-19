@@ -31,6 +31,8 @@ export default defineConfig({
       "/state": { target: HOBO, changeOrigin: true },
       "/events": { target: HOBO, changeOrigin: true },
       "/conversation": { target: HOBO, changeOrigin: true },
+      "/login": { target: HOBO, changeOrigin: true },
+      "/hobo-ca.crt": { target: HOBO, changeOrigin: true },
     },
   },
 })

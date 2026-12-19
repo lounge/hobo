@@ -15,7 +15,15 @@ npm run lint
 ```
 
 `npm run dev` asks Hobo's dashboard at `http://127.0.0.1:8767`, so start Hobo first
-(`uv run hobo --dry-run`). `HOBO_DASHBOARD` names another address.
+(`uv run hobo --dry-run`). `HOBO_DASHBOARD` names another address. A dashboard served
+beyond its machine is HTTPS, and Node is told to trust Hobo's certificate:
+
+```sh
+HOBO_DASHBOARD=https://localhost:8767 \
+NODE_EXTRA_CA_CERTS=../../../config/hobo-ca.pem npm run dev
+```
+
+Served so, it asks other machines for Hobo's token first (`src/login.tsx`).
 
 - `src/lib/state.ts` holds the shape of what Hobo shows and listens to the stream
   it arrives by (`/events`: everything once, then each part as it changes). A
