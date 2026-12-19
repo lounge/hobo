@@ -7,9 +7,10 @@ So far it reads the settings `hobo-board-setup` wrote and joins the Wi-Fi. It th
 connects to Hobo over `wss://`, checking Hobo's certificate against the `hobo-ca.pem` in
 those settings, and says hello. Once Hobo is ready, it sends a recorded "What time is
 it?" (`main/command.pcm`), as the microphone would send it. It logs what Hobo heard, how
-long the reply is, and how long after the command Hobo heard it out and the reply began. A wrong token, or a certificate the settings do not vouch for,
-stops it with a word on what to do. It reads no microphone, plays no speaker and has no
-wake word yet: those need the board (see `roadmap.md`).
+long the reply is, and how long after the command Hobo heard it out and the reply began.
+A wrong token, or a certificate the settings do not vouch for, stops it with a word on
+what to do. It reads no microphone, plays no speaker and has no wake word yet: those
+need the board (see `roadmap.md`).
 
 ## ESP-IDF
 
@@ -36,17 +37,29 @@ cd firmware
 idf.py build merge-bin      # build/merged-binary.bin: all of it, from address 0
 ```
 
-Then, from the repo root, with the board on USB, this puts the firmware, the settings and
-the chime on the board in one go (the README's "A bindle on an ESP32-S3 board" has the
-rest):
+Then, with Hobo listening beyond its machine (`host = "0.0.0.0"` and a token, as
+[Hobo on the network](../README.md#hobo-on-the-network) says) and the board on USB, from
+the repo root:
 
 ```sh
 uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network" --firmware
 ```
 
-It erases the board first. `--firmware other.bin` takes another build. Without
-`--firmware`, it writes the settings and chime alone, onto the firmware already there.
+It asks for the Wi-Fi password (`--open` for a network without one). It erases the board
+and writes the firmware, the password, the bindle's name and room, Hobo's address
+(`wss://<this machine>.local:8765`, or `--hobo-url`), token and `hobo-ca.pem`, and the
+chime it listens with: the Mac bindle's two notes, a 16-bit WAV of your own
+(`--chime bell.wav`, five seconds at most) or `--chime none`. Timers, alarms and
+reminders sound as Hobo sends them, as on any bindle.
+
+Run it again to change any of them, or after a new `hobo-ca.pem`: without `--firmware`
+it writes the settings and chime alone, onto the firmware already there.
+`--firmware other.bin` takes another build. `--port` names the board's port should
+esptool not find it; if it cannot reach the board, hold BOOT while plugging it in.
 `idf.py monitor` shows the board's log.
+
+The board keeps its settings unencrypted: whoever has it and a cable can read the Wi-Fi
+password and the token.
 
 ## Without the board: QEMU
 
