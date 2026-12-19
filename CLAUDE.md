@@ -72,9 +72,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `config/timers.json`; `run` rings each in its own task. Added by `build_engine`, not
     `connect_home`. Much of it corrects the model's calls from what was said; the cases are
     in `test_timers.py`.
-  - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by a
-    second model (`[vision] model`).
-  - `lmstudio.py`: `Keeper` loads both models through LM Studio's API before the warm-up
+  - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by
+    `[vision] model`, which is now the model that talks.
+  - `lmstudio.py`: `Keeper` loads the models through LM Studio's API before the warm-up
     (a model loaded just in time gets 4096 tokens and is evicted), and every minute
     after. It reloads one only while `Engine.idle`; other servers are left alone.
   - `dashboard.py`: the page at `[server] dashboard_port`, this machine only and read only:
@@ -135,6 +135,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
   `test_bindle_with_hobo.py` runs the real bindle against the real server in memory.
+- **Two models, two branches.** master runs Qwen3.5 35B A3B (MLX, for the Mac);
+  `feature/hobo-pc-qwen-8b` runs `qwen3-8b` and `qwen3.5-9b`, for the PC's 16 GB card. Tool
+  descriptions worded for one model can cost the other commands (two differ now, each
+  with a comment), so a code fix goes to both and a rewording is evaluated on each.
 
 ## Configuration and files
 

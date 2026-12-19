@@ -17,7 +17,7 @@ Plans and progress: [roadmap.md](roadmap.md).
 
 1. `uv sync`
 2. Start an OpenAI-compatible LLM server (LM Studio or Ollama) and set it under
-   `[llm]` in `config/config.toml`.
+   `[llm]` in `config/config.toml`. See **The model** under Settings.
 3. Connect your home, skipping what you don't have:
 
    ```sh
@@ -83,6 +83,19 @@ that talks with 16384 tokens (`[llm] context` for another number), and loads
 them again if LM Studio restarts. Another server must be told: load the model
 with 16384 and set `[llm] context` to match. Hobo warns at startup if it is short.
 
+**The model** is Qwen3.5 35B A3B in its MLX build, for a Mac with room for its
+20 GB. The one model both talks and looks. In LM Studio:
+
+```sh
+lms get https://huggingface.co/mlx-community/Qwen3.5-35B-A3B-4bit
+```
+
+Then make its `chat_template.jinja`, in
+`~/.lmstudio/models/mlx-community/Qwen3.5-35B-A3B-4bit/`, start with the line
+given under `[llm]` in `config/config.toml`. Without it the model thinks before
+every answer, which costs a second or more. For a PC with a 16 GB graphics card,
+use the `feature/hobo-pc-qwen-8b` branch: `qwen3-8b` talks and `qwen3.5-9b` looks.
+
 ## Features
 
 ### Timers
@@ -106,8 +119,9 @@ Needs `camera` under `[bindle]` and a vision `model` under `[vision]`.
 
 - **Mac:** leave it at `1`. That is the iPhone while Continuity Camera offers
   it, and the Mac's own camera otherwise.
-- **Both models stay loaded**, or a look takes ten seconds, not three. Hobo sees
-  to that in LM Studio; another server must keep them loaded itself.
+- **The vision model stays loaded**, or a look takes ten seconds. It is the one
+  that talks, unless `[vision] model` names another. Hobo keeps either loaded in
+  LM Studio; another server must do so itself.
 - **Privacy:** a picture is taken only when asked for, goes only to Hobo and the
   vision model, and is not kept.
 

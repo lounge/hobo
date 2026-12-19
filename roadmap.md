@@ -4,7 +4,8 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full run was 120 of 121 with `qwen3-8b`.
+run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
+`qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 
 ## Done
 
@@ -54,6 +55,7 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 
 - [x] "What do you see?": a picture from the bindle's camera, read by a separate vision model, in about 3 s (was 11)
 - [x] A plain "what do you see?" looks without leaving it to the model
+- [x] The model that talks also looks: it read a whole shopping list where `qwen3.5-9b` read half, and begins in 0.3 s, not 0.9
 
 ### Rude mode
 
@@ -68,7 +70,8 @@ run; the last full run was 120 of 121 with `qwen3-8b`.
 
 ### LM Studio
 
-- [x] Hobo loads both models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
+- [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`. `qwen3-8b` stays on `feature/hobo-pc-qwen-8b`, for the PC
+- [x] Hobo loads its models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
 
 ### Testing
 
@@ -84,14 +87,14 @@ Most prompt rewordings that fixed one case broke another.
 - **Rude mode, insults in the system prompt:** three music commands lost once a speaker was called Living Room, and each rewording that mended one broke another. `qwen3-14b` with them did 37 of 80
 - **Rude mode, other tries:** the rude request at the end of the conversation (read aloud one time in four), a higher temperature (two commands lost), a sigh made of noise
 - **`set_timer`'s command as "only if the user said something to do":** two other cases then failed 10 in 10
-- **One model to talk and to look:** 68 of 74 against 72, three times slower
+- **One model to talk and to look, `qwen3.5-9b`:** 68 of 74 against 72, three times slower. Qwen3.5 35B A3B now does both
+- **Other models,** untuned, against `qwen3-8b`'s 120: `qwen3.5-9b` 107, `qwen3-14b` 105, `gpt-oss-20b` 111, Qwen3 30B A3B 2507 96 (it said it had done things it had not). Qwen3.5 35B A3B as GGUF did 121 once tuned, but 300 ms slower to each tool than as MLX, as llama.cpp reuses less of its cache of the prompt
 
 ## Talking
 
 - [ ] A British female voice
 - [ ] In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
 - [ ] Remember things without being asked
-- [ ] Do and answer in one breath: "turn on the kitchen lights and tell me the weather" only promises the weather. Two prompt rewordings each cost a music command
 - [ ] Unknown rooms: "lights in the garage" is answered "already on" without a tool call. A prompt line fixes it but costs two music commands; try a larger model
 - [ ] Announcements from one bindle to another ("tell the kitchen dinner is ready")
 - [ ] Rude mode: a sigh that sounds like one (a WAV file); the command after a long reply is sometimes slow to its tool (0.9 to 1.5 s, 0.4 usual)
@@ -113,6 +116,7 @@ Most prompt rewordings that fixed one case broke another.
 ## Information
 
 - [ ] Web search (Wikipedia answers a name better than a question)
+- [ ] The 35B looks up even what it knows ("the capital of Australia"), a second more
 - [ ] Read an article from a link sent from the phone
 - [ ] Avanza
 
@@ -138,7 +142,8 @@ Most prompt rewordings that fixed one case broke another.
 
 ## System
 
-- [ ] Hobo on the PC
+- [ ] Hobo on the PC, from `feature/hobo-pc-qwen-8b`: the 35B is larger than the 4080's 16 GB, and there is no MLX there
+- [ ] Say so when the model thinks: an update of LM Studio or of the model may bring its chat template back as it was, and each reply would be a second slower without a word
 - [ ] The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - [ ] A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A command said over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room
