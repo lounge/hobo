@@ -75,16 +75,22 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] The last 50 turns kept in `config/turns.jsonl`
 - [x] On a phone, over HTTPS (`dashboard_host`): the token given once, for a cookie made from it
 
+### ESP32-S3 bindle
+
+- [x] Firmware in C on ESP-IDF 5.5.7 (`firmware/`), a second client of the same protocol, with the Python bindle as the reference: it reads its settings, joins the Wi-Fi, connects over `wss://`, says hello and sends a recorded command
+- [x] `hobo-board-setup` writes a board's settings and its listening chime over USB, with `--firmware` the firmware too. The chime is played from flash (the two notes from `protocol.sounds`, a WAV of one's own, or none), and `hobo-ca.pem` is kept in the settings rather than compiled in, so neither needs new firmware
+- [x] Mbed TLS reads Hobo's certificates (`test_tls.py`): 3.6 (ESP-IDF 5) and 4.3 (ESP-IDF 6) connected by name and by address, over TLS 1.2 and 1.3, and refused another authority. Neither holds the signer to home names, which matters little, as a board trusts Hobo alone
+- [x] Under ESP-IDF's QEMU (`firmware/qemu.py`), against the pretend home: heard and answered as quickly as the Python bindle on the same recording (Hobo heard the command out 0.33 s after it, and the reply began 1.56 s after it), and a wrong token or another authority stops it with a word on what to do. `test_firmware.py` runs the three side by side in about 7 s
+
 ### LM Studio
 
-- [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`. `qwen3-8b` stays on `feature/hobo-pc-qwen-8b`, for the PC. The numbers: [docs/model-comparison.md](docs/model-comparison.md)
+- [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`
 - [x] Hobo loads its models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
 - [x] It says so, in the log from the start and on the dashboard, when the model thinks before it answers: an update of LM Studio or of the model may bring its chat template back as it was, and each reply would be a second slower without a word
 
 ### Testing
 
 - [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
-- [x] Checks that could not fail now can (typecheck, `innerHTML`, refused tool calls, the speaker wait)
 
 ## Tried and dropped
 
@@ -97,8 +103,7 @@ Most prompt rewordings that fixed one case broke another.
 - **Rude mode, insults in the system prompt:** three music commands lost once a speaker was called Living Room, and each rewording that mended one broke another. `qwen3-14b` with them did 37 of 80
 - **Rude mode, other tries:** the rude request at the end of the conversation (read aloud one time in four), a higher temperature (two commands lost), a sigh made of noise
 - **`set_timer`'s command as "only if the user said something to do":** two other cases then failed 10 in 10
-- **One model to talk and to look, `qwen3.5-9b`:** 68 of 74 against 72, three times slower. Qwen3.5 35B A3B now does both
-- **Other models,** untuned, against `qwen3-8b`'s 120: `qwen3.5-9b` 107, `qwen3-14b` 105, `gpt-oss-20b` 111, Qwen3 30B A3B 2507 96 (it said it had done things it had not). Qwen3.5 35B A3B as GGUF did 121 once tuned, but 300 ms slower to each tool than as MLX, as llama.cpp reuses less of its cache of the prompt
+- **Other models,** untuned: `qwen3.5-9b`, `qwen3-14b`, `gpt-oss-20b` and Qwen3 30B A3B 2507 all did worse than `qwen3-8b`, the last saying it had done things it had not. Qwen3.5 35B A3B as GGUF was 300 ms slower to each tool than as MLX, as llama.cpp reuses less of its cache of the prompt
 
 ## Talking
 
@@ -141,7 +146,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Bindles
 
-- [ ] ESP32-S3 bindle (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC; ESP-IDF 5.5.1 or later): firmware in C as a second client of the same protocol, with microWakeWord and ESP-SR's echo cancelling. The Python bindle stays the reference. Its settings are written over USB by `hobo-board-setup` into its NVS partition `bindle`, and its listening chime into a partition `chime`, played from flash: the two notes from `protocol.sounds`, a WAV of one's own, or none, with no new firmware. The layout of both is in `board.py`. It reaches Hobo over `wss://`, trusting `hobo-ca.pem` kept in its settings rather than compiled in, so that a new authority needs no new firmware. Mbed TLS reads Hobo's certificates (`test_tls.py` checks): 3.6 (ESP-IDF 5) and 4.3 (ESP-IDF 6) connected to Hobo by name and by address, over TLS 1.2 and 1.3, and refused another authority, on 19 December 2026 with their `ssl_client2`. Neither holds the signer to home names, which matters little, as a board trusts Hobo alone; with certificate dates checked, the clock must be set by SNTP before it connects. The firmware so far (`firmware/`, ESP-IDF 5.5.7) reads its settings, joins the Wi-Fi, connects over `wss://`, says hello and sends a recorded command. `hobo-board-setup --firmware` puts it on a board with its settings in one go. Under ESP-IDF's QEMU (`firmware/qemu.py`), against a Hobo with the pretend home, on 19 December 2026: heard and answered, and a wrong token and another authority each stopped it with a word on what to do. Its turns are as quick as the Python bindle's on the same recording, woken at once, to within a few milliseconds over six turns each: Hobo heard the command out 0.33 s after it, and the reply began 1.56 s after it. Until it sent the recording's last frame whole, filled out with quiet, it was a frame (80 ms) behind, as Hobo counts the quiet after a command in samples. `firmware/tests/test_firmware.py` runs it so with `uv run pytest`: a turn, a wrong token and another authority, three boards side by side in about 7 s. Still to come, with the board: the microphone and speaker (ES7210, ES8311), microWakeWord, echo cancelling, the LEDs. QEMU's ESP32-S3 has no USB, so its build leaves the USB-serial port out: its monitor waited for ever at startup for a clock calibration QEMU does not emulate
+- [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), microWakeWord, ESP-SR's echo cancelling, the LEDs. With certificate dates checked, the clock must be set by SNTP before it connects
 - [ ] ESP32-S3 bindle updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo already serves HTTPS, so it could offer the firmware to the boards itself. The cable only for the first flash
 - [ ] ESP32-S3 camera: a picture on motion, from a PIR sensor
 - [ ] Raspberry Pi bindle
