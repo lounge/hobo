@@ -61,9 +61,10 @@ EVERYWHERE_SAID = re.compile(
     r"\b(all (of )?(the )?(rooms|speakers)|every (room|speaker)|everywhere|"
     r"(whole|entire) (house|home|apartment|flat))\b", re.IGNORECASE)
 # The parts of a command with several things asked in it, and what tells a part that is
-# about the lights: there "everywhere" is the lights', not the music's.
+# about the lights: there "everywhere", or a room, is the lights', not the music's.
 PARTS = re.compile(r"\b(?:and|then|but|also|plus)\b|[,.;:!?]", re.IGNORECASE)
-LIGHTS_SAID = re.compile(r"\b(lights?|lamps?|lighting)\b", re.IGNORECASE)
+LIGHTS_SAID = re.compile(r"\b(lights?|lamps?|lighting|dim|dimmed|dimmer|brighten|brighter|"
+                         r"brightness)\b", re.IGNORECASE)
 START_CHECK_SECONDS = 8.0  # how long a speaker may take to begin a queued track
 START_ATTEMPTS = 3  # tracks tried before giving up on starting
 QUEUE_BATCH = 8  # tracks added per request while topping up the queue
@@ -101,6 +102,17 @@ def _squashed(text: str) -> str:
 def _said(room: str | None) -> bool:
     """Whether the user said the room, and not only the model."""
     return bool(room) and _squashed(significant(room) or room) in _squashed(utterance.get())
+
+
+def _said_of_the_lights(room: str | None) -> bool:
+    """Whether the user said the room only in what they asked of the lights: "dim the
+    living room to 20 percent and pause the music" says nothing of the living room's
+    music."""
+    if not _said(room):
+        return False
+    name = _squashed(significant(room) or room)
+    return not any(name in _squashed(part) for part in PARTS.split(utterance.get())
+                   if not LIGHTS_SAID.search(part))
 
 
 def _rooms(group) -> list:
@@ -248,9 +260,13 @@ class Sonos:
         return match_name(room, self.speakers, _name_of) if room else None
 
     def _named(self, room: str | None) -> str | None:
-        """The room the model gave, if the user named it. The one they are in, given
-        without having been said, is no more than a guess that they mean the music there:
-        it is dropped, and `_speaker` looks at where the music is."""
+        """The room the model gave, if the user named it for the music that is on. The
+        one they are in, given without having been said, is no more than a guess that
+        they mean the music there: it is dropped, and `_speaker` looks at where the music
+        is. So is one they said only of the lights, which the model gives for "dim the
+        living room and pause the music"."""
+        if _said_of_the_lights(room):
+            return None
         home, said = self._home(), re.sub(r"\W", "", utterance.get().lower())
         if (room and home and said
                 and match_name(room, self.speakers, _name_of) is home

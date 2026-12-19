@@ -384,6 +384,22 @@ async def test_the_users_room_given_by_the_model_unsaid_is_not_taken_as_named(so
     assert sonos.log[-1] == ("pause", "Living Room")
 
 
+@pytest.mark.parametrize("said, where", [
+    # As `hobo-eval` had it: the living room's speaker was paused, with nothing on there,
+    # and the music played on in the kitchen.
+    ("Dim the living room to 20 percent and pause the music.", "Kitchen"),
+    ("Turn off the living room lights and pause the music.", "Kitchen"),
+    # Said of the music too, it is the room meant.
+    ("Dim the living room and pause the music in the living room.", "Living Room"),
+    ("Pause the music in the living room.", "Living Room"),
+])
+async def test_a_room_said_only_of_the_lights_is_not_the_musics(sonos, said, where):
+    room("", said)
+    await sonos.sonos_control("pause", room="Living Room")
+    await sonos.sonos_volume(room="Living Room", change=5)
+    assert sonos.log[0] == ("pause", where) and sonos.log[1][:2] == ("volume", where)
+
+
 async def test_volume_level_and_change(sonos):
     await sonos.sonos_volume(room="kitchen", level=35)
     await sonos.sonos_volume(change=-10)
