@@ -1,0 +1,119 @@
+# The bindle on an ESP32-S3 board
+
+Firmware for the Waveshare ESP32-S3-Audio-Board, in C on ESP-IDF 5.5. Like the Python
+bindle, it is a client of Hobo over the protocol in `packages/protocol`.
+
+So far it reads the settings `hobo-board-setup` wrote and joins the Wi-Fi. It then
+connects to Hobo over `wss://`, checking Hobo's certificate against the `hobo-ca.pem` in
+those settings, and says hello. Once Hobo is ready, it sends a recorded "What time is
+it?" (`main/command.pcm`), as the microphone would send it. It logs what Hobo heard, how
+long the reply is, and how long after the command Hobo heard it out and the reply began. A wrong token, or a certificate the settings do not vouch for,
+stops it with a word on what to do. It reads no microphone, plays no speaker and has no
+wake word yet: those need the board (see `roadmap.md`).
+
+## ESP-IDF
+
+Version 5.5.7, about 2 GB. The board needs 5.5.1 or later, and Mbed TLS 3.6, which
+comes with it, was checked against Hobo's certificates (see `roadmap.md`).
+
+```sh
+mkdir -p ~/esp && cd ~/esp
+git clone -b v5.5.7 --recursive --depth 1 --shallow-submodules \
+    https://github.com/espressif/esp-idf.git esp-idf-v5.5.7
+cd esp-idf-v5.5.7 && ./install.sh esp32s3
+```
+
+Then, in each shell that builds:
+
+```sh
+. ~/esp/esp-idf-v5.5.7/export.sh
+```
+
+## Build, and put it on a board
+
+```sh
+cd firmware
+idf.py build merge-bin      # build/merged-binary.bin: all of it, from address 0
+```
+
+Then, from the repo root, with the board on USB, this puts the firmware, the settings and
+the chime on the board in one go (the README's "A bindle on an ESP32-S3 board" has the
+rest):
+
+```sh
+uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network" --firmware
+```
+
+It erases the board first. `--firmware other.bin` takes another build. Without
+`--firmware`, it writes the settings and chime alone, onto the firmware already there.
+`idf.py monitor` shows the board's log.
+
+## Without the board: QEMU
+
+ESP-IDF's QEMU emulates the ESP32-S3, with Ethernet in place of Wi-Fi. Install it once
+(with Homebrew, on a Mac):
+
+```sh
+brew install libgcrypt glib pixman sdl2 libslirp
+python ~/esp/esp-idf-v5.5.7/tools/idf_tools.py install qemu-xtensa
+```
+
+Then, with Hobo listening beyond its machine (`host = "0.0.0.0"` and a token), from the
+repo root:
+
+```sh
+uv run firmware/qemu.py qemu-bindle --hobo-url wss://192.168.0.29:8765
+```
+
+This builds the firmware for QEMU in `build-qemu/`. It sets up an emulated board with
+`hobo-board-setup --firmware`, from Hobo's `config/` (or `HOBO_CONFIG_DIR`), and runs it.
+Hobo is named by its address: QEMU's network has no mDNS, and Hobo's certificate covers
+its addresses. Ctrl-A, then X, ends it.
+
+The QEMU build differs from the board's only in `sdkconfig.qemu`, which swaps Wi-Fi for
+QEMU's Ethernet and leaves USB out. QEMU emulates no USB, and its USB-serial port
+would hang at startup.
+
+## The test
+
+`tests/test_firmware.py` runs the firmware under QEMU against Hobo's own server, with
+stand-ins for the speech models and the LLM. Three boards run side by side:
+- one takes a turn, and its command must reach Hobo byte for byte;
+- one with a wrong token must stop;
+- one that trusts another authority must refuse to connect.
+
+`uv run pytest` runs it with the rest where ESP-IDF and its QEMU are installed, and skips
+it elsewhere. It builds the firmware first: a second or two once built, minutes the first
+time.
+
+A change to the protocol, or to what Hobo asks of a bindle, that the firmware does not
+follow fails here, not on a board. The Python bindle and the firmware are two clients of
+one protocol, so what the firmware already does is kept in step with the Python bindle.
+
+## What is where
+
+- `partitions.csv`: ESP-IDF's `nvs` (Wi-Fi's own state), `bindle` (the settings) and
+  `chime`, whose layouts are in `packages/hobo/src/hobo/board.py`. Then two app slots of
+  3 MB each, for updates over Wi-Fi later.
+- `sdkconfig.defaults`: what differs from ESP-IDF's defaults. `idf.py menuconfig`
+  changes the generated `sdkconfig`, which is not in git: carry what is to stay into
+  `sdkconfig.defaults`.
+- `main/settings.c`: reads the settings, as `board.py` writes them.
+- `main/network.c`: Wi-Fi, or Ethernet under QEMU.
+- `main/link.c`: the WebSocket to Hobo, and the protocol.
+- `qemu.py`: builds the firmware for QEMU and runs it, for you or for the test.
+- `main/command.pcm`: the recorded command, in Hobo's voice at 16 kHz. It is 16-bit mono
+  with no header, sent once per start (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle"
+  in `idf.py menuconfig`). To record another, from the repo root:
+
+  ```sh
+  uv run --with scipy python -c '
+  import numpy as np, scipy.signal as s
+  from hobo.config import load_config; from hobo.tts import KokoroTTS
+  voice = KokoroTTS(load_config().tts).synthesize("What time is it?")
+  pcm = s.resample_poly(np.frombuffer(voice, np.int16), 2, 3)
+  open("firmware/main/command.pcm", "wb").write(pcm.round().astype(np.int16).tobytes())'
+  ```
+
+- `dependencies.lock`: the versions of the components from Espressif's registry
+  (`main/idf_component.yml`), which ESP-IDF fetches into `managed_components/`.

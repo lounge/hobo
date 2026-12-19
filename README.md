@@ -192,22 +192,25 @@ given a `ws://` address of another machine refuses to send the token.
 
 **A bindle on an ESP32-S3 board**
 
-Its firmware is not written yet (see `roadmap.md`), but what it will read is
-settled. Once the firmware is on the board, with `host = "0.0.0.0"` as above
-and the board on USB:
+Its firmware, in `firmware/`, neither listens nor speaks yet: it joins the
+Wi-Fi, connects to Hobo and sends a recorded command (see `roadmap.md`).
+Build it once with ESP-IDF, as `firmware/README.md` says. Then, with
+`host = "0.0.0.0"` as above and the board on USB:
 
 ```sh
-uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network"
+uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network" --firmware
 ```
 
-It asks for the Wi-Fi password, and writes it into the board with the
-bindle's name and room, and Hobo's address (`wss://<this machine>.local:8765`,
-or `--hobo-url`), token and `hobo-ca.pem`, and the chime it listens with: the
-Mac bindle's two notes, a 16-bit WAV of your own (`--chime bell.wav`, five
-seconds at most) or `--chime none`. Timers, alarms and reminders sound as Hobo
-sends them, as on any bindle. Run it again to change any of them, or after a
-new `hobo-ca.pem`. `--port` names the board's port should esptool
-not find it; if it cannot reach the board, hold BOOT while plugging it in.
+It asks for the Wi-Fi password (`--open` for a network without one). It
+erases the board and writes the firmware, the password, the bindle's name and
+room, Hobo's address (`wss://<this machine>.local:8765`, or `--hobo-url`),
+token and `hobo-ca.pem`, and the chime it listens with: the Mac bindle's two
+notes, a 16-bit WAV of your own (`--chime bell.wav`, five seconds at most) or
+`--chime none`. Timers, alarms and reminders sound as Hobo sends them, as on
+any bindle. Run it again to change any of them, or after a new `hobo-ca.pem`:
+without `--firmware` it leaves the firmware as it is. `--port` names the
+board's port should esptool not find it; if it cannot reach the board, hold
+BOOT while plugging it in.
 The board keeps them unencrypted: whoever has it and a cable can read the
 Wi-Fi password and the token.
 
@@ -283,7 +286,7 @@ uv run bindle --wav-in command.wav --wav-out reply.wav   # 16 kHz mono
 ## Development
 
 ```sh
-uv run pytest                           # no hardware or network needed
+uv run pytest                           # no hardware or network; the firmware's test where ESP-IDF is
 uv run ruff check
 uv run hobo-eval --model A --model B    # compare models on sample commands
 uv run hobo-eval --rude                 # the same in rude mode
