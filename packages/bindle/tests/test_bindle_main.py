@@ -140,3 +140,11 @@ def test_the_program_exits_with_what_went_wrong(monkeypatch):
 
     monkeypatch.setattr(bindle_main, "_run", went_well)
     bindle_main.main()  # returns, so the exit status is 0
+
+
+async def test_it_will_not_send_the_token_unencrypted_to_another_machine(monkeypatch):
+    monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
+    args = argparse.Namespace(hobo="ws://192.168.0.20:8765", wav_in=None, wav_out=None,
+                              timeout=1)
+    with pytest.raises(SystemExit, match="unencrypted.*wss://"):
+        await bindle_main._run(args)

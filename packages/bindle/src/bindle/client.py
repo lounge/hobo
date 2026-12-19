@@ -8,9 +8,12 @@ speaker's own sound is taken out of it (`Audio.cancels_echo`)."""
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import ssl
 import time
 from enum import Enum
+from urllib.parse import urlsplit
 
 from protocol import Msg, decode, encode
 from protocol.sounds import chime
@@ -28,6 +31,29 @@ STUCK_SECONDS = 30
 SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
 # The chime's rate is the voice's: the speaker goes on to the reply without opening anew.
 CHIME_RATE = 24000
+
+
+def encryption(cfg: BindleConfig) -> dict:
+    """What `websockets.connect` is given to reach Hobo over wss://: a context that trusts
+    `cfg.ca` alone, Hobo's own authority, when it is set."""
+    if urlsplit(cfg.hobo_url).scheme != "wss":
+        return {}
+    return {"ssl": ssl.create_default_context(cafile=cfg.ca or None)}
+
+
+def in_the_clear_to_another_machine(url: str) -> bool:
+    """Whether `url` would send the token and what is said unencrypted to another
+    machine, which Hobo does not take anyway: beyond its own it listens over TLS."""
+    parts = urlsplit(url)
+    if parts.scheme != "ws":
+        return False
+    host = parts.hostname or ""
+    if host == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return True
 
 
 class TurnedAway(Exception):
@@ -234,7 +260,8 @@ class Bindle:
             import websockets
 
             def connect():
-                return websockets.connect(self.cfg.hobo_url, max_size=2**22)
+                return websockets.connect(self.cfg.hobo_url, max_size=2**22,
+                                          **encryption(self.cfg))
 
         while True:
             try:
@@ -258,7 +285,13 @@ class Bindle:
                     self.trouble = why
                     self.turn_done.set()  # a recording's turn is not coming either
                     raise TurnedAway(why) from e
-                log.warning("connection to Hobo lost (%s); retrying", str(e) or type(e).__name__)
+                if isinstance(e, ssl.SSLCertVerificationError):
+                    log.warning("Hobo's certificate is not one this bindle trusts (%s): it "
+                                "needs Hobo's config/hobo-ca.pem, as `ca` under [bindle] or "
+                                "in its config folder; retrying", e.verify_message)
+                else:
+                    log.warning("connection to Hobo lost (%s); retrying",
+                                str(e) or type(e).__name__)
             self._ws = None
             await self._lost()
             await asyncio.sleep(RECONNECT_SECONDS)

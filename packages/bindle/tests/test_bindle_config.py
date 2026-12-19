@@ -45,3 +45,12 @@ def test_a_bindle_without_an_id_goes_by_its_machines_name(monkeypatch):
 def test_a_bindle_can_say_which_room_it_is_in(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch, config='[bindle]\nroom = "Kitchen"\n')
     assert load_config().room == "Kitchen"
+
+
+def test_hobos_certificate_is_found_beside_its_files(tmp_path, monkeypatch):
+    _files(tmp_path, monkeypatch)
+    assert load_config().ca == ""
+    (tmp_path / "hobo-ca.pem").write_text("a certificate")
+    assert load_config().ca == str(tmp_path / "hobo-ca.pem")
+    _files(tmp_path, monkeypatch, config='[bindle]\nca = "/elsewhere/hobo-ca.pem"\n')
+    assert load_config().ca == "/elsewhere/hobo-ca.pem"

@@ -8,6 +8,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# The certificate Hobo makes to be trusted by (`tls.py` in Hobo), in the config folder.
+CA_FILE = "hobo-ca.pem"
+
 
 def machine_name() -> str:
     """This machine's name on the network, without its domain: "kitchen-pi"."""
@@ -20,8 +23,13 @@ class BindleConfig:
     # a timer said on, the bindle of that name, and two of one name are one to Hobo.
     # Without, the machine's name, which tells two machines apart.
     id: str = field(default_factory=machine_name)
+    # ws:// to Hobo on this machine; wss:// to one on another, which is encrypted.
     hobo_url: str = "ws://127.0.0.1:8765"
     token: str = ""
+    # The certificate Hobo's is checked by over wss://: Hobo's `config/hobo-ca.pem`,
+    # copied to this machine. Without, the one in the config folder, as a bindle that
+    # reads Hobo's files has it, or else the system's, for a certificate from elsewhere.
+    ca: str = ""
     # Or "hey_hobo.tflite", the same phrase as a microWakeWord model, or the path of
     # another model of either kind (.onnx, .tflite).
     wake_word: str = "hey_hobo"
@@ -63,4 +71,6 @@ def load_config() -> BindleConfig:
     server = {**settings.get("server", {}), **secrets.get("server", {})}
     if token := server.get("token"):
         values.setdefault("token", token)
+    if (d / CA_FILE).exists():
+        values.setdefault("ca", str(d / CA_FILE))
     return BindleConfig(**values)

@@ -10,7 +10,7 @@ import sys
 
 from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
-from .client import Bindle, TurnedAway
+from .client import Bindle, TurnedAway, in_the_clear_to_another_machine
 from .config import load_config
 from .wakeword import load, phrase
 
@@ -20,6 +20,9 @@ async def _run(args: argparse.Namespace) -> str | None:
     cfg = load_config()
     if args.hobo:
         cfg.hobo_url = args.hobo
+    if in_the_clear_to_another_machine(cfg.hobo_url):
+        raise SystemExit(f"{cfg.hobo_url} would send the token unencrypted: Hobo on another "
+                         "machine is reached over wss://, as in wss://hobo.local:8765")
     wake = load(cfg.wake_word, cfg.wake_threshold)
     if args.wav_in:
         audio = WavAudio(args.wav_in, args.wav_out)
@@ -73,7 +76,7 @@ async def one_turn(bindle: Bindle, timeout: float) -> str | None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Run the bindle.")
-    p.add_argument("--hobo", help="Hobo's address, e.g. ws://192.168.0.20:8765")
+    p.add_argument("--hobo", help="Hobo's address, e.g. wss://192.168.0.20:8765")
     p.add_argument("--wav-in", help="use this 16 kHz mono WAV instead of the microphone")
     p.add_argument("--wav-out", help="with --wav-in: write the spoken reply here")
     p.add_argument("--timeout", type=float, default=60, help="with --wav-in: seconds to wait")
