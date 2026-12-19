@@ -189,6 +189,9 @@ def speakable(text: str) -> str:
 
 
 MAX_ROUNDS = 4
+# How much of an answer shows whether the model thinks first: before a word of its
+# thoughts come the token that opens them and a line break.
+THINKING_SHOWS = 8
 # What the conversation keeps as the result of a tool still at work when the user cut the
 # turn off, and which was stopped with it.
 INTERRUPTED = ("Error: stopped part-way, as the user interrupted: it may have been done in "
@@ -226,6 +229,39 @@ def _too_long(error: Exception) -> bool:
     """True for a model server's refusal of a prompt longer than its context: "Context
     size has been exceeded" from LM Studio, "maximum context length" from others."""
     return bool(re.search(r"context (size|length|window)", str(error), re.IGNORECASE))
+
+
+def _thought(piece) -> str:
+    """What the model thought in a streamed piece, or in a whole answer, where the server
+    keeps it apart from the reply: `reasoning_content` from LM Studio and llama.cpp,
+    `reasoning` from Ollama. Blank for nothing but line breaks: the empty thoughts a
+    model may write when it does not think, or the first piece of those it does."""
+    return (getattr(piece, "reasoning_content", None) or getattr(piece, "reasoning", None)
+            or "").strip()
+
+
+class Thinking:
+    """Whether the model thinks before it answers, as the last request to it showed:
+    one for all the assistants, for the log and the dashboard.
+
+    It is told not to (`[llm] extra_body`, or a line in its chat template for one that
+    does not heed that), as thinking costs a second or more a reply. Its thoughts come
+    apart from the reply and are never said, so a model that thinks all the same is
+    only slower, and nothing else would say why. An update of LM Studio, or of the
+    model, may bring its chat template back as it was."""
+
+    def __init__(self) -> None:
+        self.thinks = False
+
+    def saw(self, model: str, thinks: bool, seconds: float = 0.0) -> None:
+        """What a request showed: whether the model thought, and for how long."""
+        if thinks and not self.thinks:
+            log.warning("%s thinks before it answers%s, and every reply waits for it. Tell "
+                        "it not to, in `[llm] extra_body` or in its chat template (see "
+                        "config.toml)", model, f" ({seconds:.1f} s just now)" if seconds else "")
+        elif self.thinks and not thinks:
+            log.info("%s no longer thinks before it answers", model)
+        self.thinks = thinks
 
 
 @dataclass
@@ -271,6 +307,7 @@ class Turn:
 class Assistant:
     def __init__(self, cfg: LLMConfig, tools: list[Tool], devices: str, client=None, *,
                  conversation: ConversationConfig | None = None, memory: Memory | None = None,
+                 thinking: Thinking | None = None,
                  now: Callable[[], datetime] = datetime.now,
                  pick: Callable[[Sequence[str]], str] = random.choice) -> None:
         if client is None:
@@ -279,6 +316,7 @@ class Assistant:
         self.client = client
         self.conversation = conversation or ConversationConfig()
         self.memory = memory or Memory()
+        self.thinking = thinking or Thinking()
         self.now = now
         self.pick = pick
         self.rude = False
@@ -430,16 +468,25 @@ class Assistant:
             "extra_body": self.cfg.extra_body or None,
         }
 
-    async def warm_up(self) -> int | None:
+    async def warm_up(self, see_thinking: bool = False) -> int | None:
         """Load the model and cache the prompt, so the first real command is fast.
 
         Sends the same system prompt and tools as a real turn but stops after
-        one token, so nothing is acted on. Returns how many tokens the prompt and
-        the tools take, if the server says.
+        one token, so nothing is acted on; with `see_thinking`, after enough to see
+        whether the model thinks first. Returns how many tokens the prompt and the
+        tools take, if the server says.
         """
         request = self._request()
         request["messages"] = [*request["messages"], {"role": "user", "content": "hello"}]
-        answer = await self.client.chat.completions.create(**request, max_tokens=1)
+        answer = await self.client.chat.completions.create(
+            **request, max_tokens=THINKING_SHOWS if see_thinking else 1)
+        if see_thinking and answer.choices:
+            message = answer.choices[0].message
+            if _thought(message):
+                self.thinking.saw(self.cfg.model, True)
+            elif message.content or message.tool_calls:
+                self.thinking.saw(self.cfg.model, False)
+            # Neither: cut off before it showed. A turn will tell.
         return getattr(getattr(answer, "usage", None), "prompt_tokens", None)
 
     async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Turn:
@@ -715,6 +762,8 @@ class Assistant:
                     self._run_tool(call["name"], call["arguments"], speak)
                 )
 
+            thinking_from: float | None = None  # when its first thought came, if one did
+            thought = 0.0  # seconds from then to its last
             try:
                 stream = await self.client.chat.completions.create(
                     **self._request(allow_tools), stream=True,
@@ -728,6 +777,10 @@ class Assistant:
                     if not chunk.choices:
                         continue
                     delta = chunk.choices[0].delta
+                    if _thought(delta):
+                        now = time.perf_counter()
+                        thinking_from = thinking_from or now
+                        thought = now - thinking_from
                     text = speakable(delta.content or "")
                     if text and not unheard:
                         content = hear(text, content)
@@ -753,6 +806,7 @@ class Assistant:
                             call["name"] += tc.function.name
                         if tc.function and tc.function.arguments:
                             call["arguments"] += tc.function.arguments
+                self.thinking.saw(self.cfg.model, thinking_from is not None, thought)
                 for index in pending:
                     if index not in running:
                         # The one thing asked for, with nothing said before it: a tool

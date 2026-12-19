@@ -157,7 +157,7 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
     loading, closed = asyncio.Event(), []
     engine = _engine()
 
-    async def warm_up():  # a model server that takes its time
+    async def warm_up(**_):  # a model server that takes its time
         loading.set()
         await asyncio.Event().wait()
 
@@ -247,7 +247,7 @@ async def test_the_models_are_loaded_before_the_warm_up_and_then_kept():
         done.append(name)
         return 100
 
-    engine.new_assistant = lambda: NS(warm_up=lambda: step("warm up"))
+    engine.new_assistant = lambda: NS(warm_up=lambda **_: step("warm up"))
     await server._models(engine, NS(check=lambda: step("check"), keep=lambda: step("keep")))
     assert done == ["check", "warm up", "keep"]
 
