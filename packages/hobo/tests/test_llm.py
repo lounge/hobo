@@ -884,3 +884,43 @@ async def test_the_model_is_told_the_part_of_the_day_with_a_greeting_and_only_th
         'Hello. (It is morning now: greet me with "Good morning".)',
         "turn off the kitchen lights"]
     assert "morning" not in client.requests[1]["messages"][0]["content"]  # nor in the prompt
+
+
+async def test_a_command_said_again_is_asked_of_the_model_anew():
+    # As it came: "delete alarm named alarm" again, for another alarm of that name, was
+    # answered as the first had been, that it was deleted, and nothing was deleted.
+    async def cancel(**_) -> str:
+        return "OK: cancelled alarm"
+
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "cancel_timer", "{}", "a")])], [_chunk("Deleted.")],
+        [_chunk("Set for 21:00.")],
+        [_chunk(tool_calls=[_tool(0, "cancel_timer", "{}", "b")])], [_chunk("Deleted.")],
+    )
+    assistant = Assistant(LLMConfig(model="m"), [Tool("cancel_timer", "", {}, cancel)], "",
+                          client=client)
+    await assistant.ask("Delete alarm named alarm.")
+    await assistant.ask("Wake me at 21.")
+    turn = await assistant.ask("delete alarm, named alarm")
+    asked = client.requests[3]["messages"]
+    assert _said(client.requests[3]) == ["Wake me at 21.", "delete alarm, named alarm"]
+    assert [m["role"] for m in asked if m["role"] != "system"] == ["user", "assistant", "user"]
+    assert [c.name for c in turn.calls] == ["cancel_timer"]
+
+
+async def test_an_answer_goes_with_its_command_and_is_no_command_itself():
+    client = ScriptedClient([_chunk("Which room?")], [_chunk("Playing in the kitchen.")],
+                            [_chunk("Which room?")], [_chunk("Playing in the kitchen.")])
+    assistant = Assistant(LLMConfig(model="m"), [], "", client=client)
+    for said in ("Play music.", "Kitchen.", "Play music.", "Kitchen."):
+        await assistant.ask(said)
+    assert _said(client.requests[2]) == ["Play music."]  # the first, answer and all, left out
+    assert _said(client.requests[3]) == ["Play music.", "Kitchen."]
+
+
+async def test_a_command_with_another_number_is_another_command():
+    client = ScriptedClient([_chunk("Set.")], [_chunk("Set.")])
+    assistant = Assistant(LLMConfig(model="m"), [], "", client=client)
+    await assistant.ask("Remind me at 7.")
+    await assistant.ask("Remind me at 8.")
+    assert _said(client.requests[1]) == ["Remind me at 7.", "Remind me at 8."]

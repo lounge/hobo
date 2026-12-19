@@ -60,6 +60,11 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
 
 
+def _words(text: str) -> str:
+    """What was said as bare words and numbers: "Remind me at 7." is "remind me at 7"."""
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower().replace("'", "")))
+
+
 def leaves_rude(text: str) -> bool:
     """Whether what was said asks for rude mode to end."""
     return bool(LEAVES_RUDE.search(_plain(text)))
@@ -447,6 +452,8 @@ class Assistant:
         self._said = f"{self._said} {text}" if answering else text
         utterance.set(self._said)
         here.set(self.room)
+        if not answering:
+            self._forget_asked_before(text)
         before = len(self.history)
         self._before, self._used = self._used, 0
         heard = with_the_hour(text, self.now())
@@ -485,6 +492,30 @@ class Assistant:
             raise
         finally:
             self._last_turn = time.monotonic()
+
+    def _forget_asked_before(self, text: str) -> None:
+        """Leave out of the conversation where the same command was given before, with
+        what was done and said for it, so that the model does it anew. Given "delete the
+        alarm named alarm" again, for another alarm of that name, it said each time that
+        it was deleted, as it had the first time, and deleted nothing. An answer to a
+        question is no command ("Kitchen." means something else each time), and goes with
+        the command it answers."""
+        said = _words(text)
+        commands: list[list[int]] = []  # where each one begins and ends in the history
+        for i, message in enumerate(self.history):
+            if message["role"] != "user":
+                continue
+            last = self.history[i - 1] if i else {}
+            if commands and last.get("role") == "assistant" and ASKS.search(
+                    last.get("content") or ""):
+                continue  # an answer
+            if commands:
+                commands[-1][1] = i
+            commands.append([i, len(self.history)])
+        for begin, end in reversed(commands):
+            if _words(self.history[begin]["content"] or "") == said:
+                log.info("%r was said before: what was done for it then is left out", text)
+                del self.history[begin:end]
 
     def declined(self, text: str) -> None:
         """Keep a "no" that was given to the question the last reply asked, and that
