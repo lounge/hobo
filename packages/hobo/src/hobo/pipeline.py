@@ -25,6 +25,7 @@ from .vad import Endpointer
 from .vision import LookError
 
 if TYPE_CHECKING:
+    from .intercom import Intercom
     from .timers import Timer, Timers
     from .vision import Vision
 
@@ -242,6 +243,7 @@ class Engine:
     new_assistant: Callable[[], Assistant]
     timers: Timers | None = None
     vision: Vision | None = None
+    intercom: Intercom | None = None
     # What was last heard and answered, by any bindle, with how long each step took:
     # for the dashboard. In memory, unless given as `KeptTurns`, which also keeps
     # them in a file.
@@ -259,6 +261,10 @@ class Engine:
             self.timers.ring = self._ring
         if self.vision:
             self.vision.see = self._see
+        self._telling: set[asyncio.Task] = set()  # what is to be said on another bindle
+        if self.intercom:
+            self.intercom.bindles = lambda: {n: s.room for n, s in self.sessions.items()}
+            self.intercom.tell = self._tell
 
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to."""
@@ -270,6 +276,17 @@ class Engine:
         if session is None:
             raise LookError("the bindle is not connected")
         return await session.look()
+
+    def _tell(self, bindle: str, text: str) -> None:
+        """Have a bindle say what was asked of another (`Intercom`), when it can."""
+        async def tell() -> None:
+            session = self.sessions.get(bindle)
+            if session is None or not await session.announce(text):
+                log.warning("[%s] went away before %r was said", bindle, text)
+
+        task = asyncio.create_task(tell())
+        self._telling.add(task)  # kept, as the loop keeps only a weak reference
+        task.add_done_callback(self._telling.discard)
 
     async def _ring(self, timer: Timer) -> bool:
         """Say that a timer has run out: on the bindle it was set from, or if that one

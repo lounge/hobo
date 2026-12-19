@@ -113,6 +113,7 @@ def fake_home() -> tuple[Home, list]:
         FakeHue,
         FakeSpotify,
         fake_info,
+        fake_intercom,
         fake_sonos,
         fake_timers,
         fake_vision,
@@ -124,6 +125,6 @@ def fake_home() -> tuple[Home, list]:
     description = f"{lights.describe()}\n{sonos.describe()}"
     timers, timer_tools = fake_timers(hue.log)
     tools = (lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
-             + fake_vision(hue.log))
+             + fake_vision(hue.log) + fake_intercom(hue.log))
     return Home(tools=tools, description=description, timers=timers, lights=hue,
                 music=sonos), hue.log

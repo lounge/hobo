@@ -99,6 +99,7 @@ async def handle(ws, engine: Engine) -> None:
 
 
 async def build_engine(cfg: Config, dry_run: bool = False):
+    from .intercom import Intercom
     from .stt import WhisperSTT
     from .timers import TIMERS_FILE, Timers
     from .tts import KokoroTTS
@@ -137,6 +138,9 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         if cfg.vision.model:
             vision = Vision(cfg.vision, llm, cfg.llm.extra_body)
             home.tools += vision.tools()
+        # And the bindles to say things on: those connected, not the pretend home's.
+        intercom = Intercom()
+        home.tools = [t for t in home.tools if t.name != "announce"] + intercom.tools()
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
@@ -149,6 +153,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         thinking=thinking,
         timers=timers,
         vision=vision,
+        intercom=intercom,
     )
     # What the dashboard shows of the last turns outlives a restart. Not a pretend
     # home's, which would be mixed in with the real one's, and not without a

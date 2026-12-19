@@ -407,6 +407,21 @@ def fake_vision(log: list) -> list:
     return [_recorded(tool, log) for tool in vision.tools()]
 
 
+# The bindles of the pretend home, by name, with their rooms.
+FAKE_BINDLES = {"kitchen-pi": "Kitchen", "bedroom-pi": "Bedroom", "living-room-pi": "Living Room"}
+
+
+def fake_intercom(log: list) -> list:
+    """The tool that says things in other rooms, on bindles that are always there. What
+    is to be said is noted in `log` with the room, at once: the real one waits its turn."""
+    from .intercom import Intercom
+
+    intercom = Intercom()
+    intercom.bindles = lambda: dict(FAKE_BINDLES)
+    intercom.tell = lambda bindle, text: log.append(("announce", FAKE_BINDLES[bindle], text))
+    return intercom.tools()
+
+
 def fake_timers(log: list) -> tuple:
     """Timers that are kept nowhere, and their tools, each call recorded in `log`. They
     do run out, and are said, when it is Hobo that runs the pretend home."""
