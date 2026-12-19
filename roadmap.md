@@ -25,6 +25,7 @@ run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
 - [x] A command said again is done again: what was done for it before is left out of the conversation, or the model gave its first reply ("it has been deleted") and did nothing
 - [x] Long-term memory: "remember that ..." / "forget ..."
 - [x] Greeting by time of day
+- [x] A British voice, `bf_emma`, which says its words the British way, not "tomayto" and "skedule" (as do the other `b` voices)
 - [x] A bindle knows its room (`room`): lights, scenes and music with no room named are for there
 - [x] A bindle goes by its machine's name; a wrong token stops it with a message
 
@@ -72,6 +73,7 @@ run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
 
 - [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`. `qwen3-8b` stays on `feature/hobo-pc-qwen-8b`, for the PC. The numbers: [docs/model-comparison.md](docs/model-comparison.md)
 - [x] Hobo loads its models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
+- [x] It says so, in the log from the start and on the dashboard, when the model thinks before it answers: an update of LM Studio or of the model may bring its chat template back as it was, and each reply would be a second slower without a word
 
 ### Testing
 
@@ -92,7 +94,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Talking
 
-- [ ] A British female voice
 - [ ] In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
 - [ ] Remember things without being asked
 - [ ] Unknown rooms: "lights in the garage" is answered "already on" without a tool call. A prompt line fixes it but costs two music commands; try a larger model
@@ -143,7 +144,6 @@ Most prompt rewordings that fixed one case broke another.
 ## System
 
 - [ ] Hobo on the PC, from `feature/hobo-pc-qwen-8b`: the 35B is larger than the 4080's 16 GB, and there is no MLX there
-- [ ] Say so when the model thinks: an update of LM Studio or of the model may bring its chat template back as it was, and each reply would be a second slower without a word
 - [ ] The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - [ ] A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A command said over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room

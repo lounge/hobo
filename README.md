@@ -65,6 +65,7 @@ in `config/secrets.toml`, which is not in git.
 | Setting | What it does |
 | --- | --- |
 | `[llm] base_url`, `model` | The LLM server and model. |
+| `[tts] voice` | Any Kokoro voice: `bf_emma` (British) as it comes, or `af_heart` (American). One whose name starts with `b` is British, and says its words the British way. |
 | `[conversation] keep_listening` | Listen for another command after every reply. Noise can count as one. |
 | `[conversation] pause_on_speech` | Hold a reply when you say "no", "wait" or "hobo" over it. |
 | `[bindle] id` | The bindle's name. Each needs its own. |
@@ -93,7 +94,8 @@ lms get https://huggingface.co/mlx-community/Qwen3.5-35B-A3B-4bit
 Then make its `chat_template.jinja`, in
 `~/.lmstudio/models/mlx-community/Qwen3.5-35B-A3B-4bit/`, start with the line
 given under `[llm]` in `config/config.toml`. Without it the model thinks before
-every answer, which costs a second or more. For a PC with a 16 GB graphics card,
+every answer, which costs a second or more: Hobo says so in its log and on the
+dashboard. For a PC with a 16 GB graphics card,
 use the `feature/hobo-pc-qwen-8b` branch: `qwen3-8b` talks and `qwen3.5-9b` looks.
 
 ## Features
@@ -140,7 +142,8 @@ Commands that name no room are then for that room:
 <http://127.0.0.1:8767> while Hobo runs, on Hobo's machine only. It shows,
 live:
 
-- the models, uptime and whether the page still hears Hobo
+- the models, uptime and whether the page still hears Hobo, and a warning if
+  the model thinks before it answers
 - a chart of each turn's time to its first word
 - each bindle, how full its conversation is, and the conversation itself
 - the rooms, their lights and what the speakers play

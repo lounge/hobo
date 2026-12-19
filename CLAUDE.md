@@ -62,7 +62,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     what all bindles share; `exclusive` runs each blocking model call in a thread, one at a
     time per model.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
-    and starts each tool as soon as its arguments are complete.
+    and starts each tool as soon as its arguments are complete. `Thinking` (one, in
+    `Engine`) notices a model that thinks though told not to: the log and the dashboard.
   - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carrying on
     without any that fail, into a `Home` (tools and a description for the prompt).
     `fake_home` is the pretend home.
