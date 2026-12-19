@@ -178,8 +178,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `firmware/tests/test_firmware.py` the firmware under QEMU against it over TLS.
 - **One model, on the Mac.** master runs Qwen3.5 35B A3B (MLX), and Hobo runs on the Mac.
   `feature/hobo-pc-qwen-8b` (`qwen3-8b` and `qwen3.5-9b`, for a 16 GB card) is kept as it
-  was on 19 December 2026: changes no longer go to it. Two tool descriptions there are
-  worded for `qwen3-8b`, each with a comment on master.
+  was on 19 December 2026: changes no longer go to it, though the code stays
+  cross-platform. Two tool descriptions there are worded for `qwen3-8b`, each with a
+  comment on master.
 
 ## Configuration and files
 
