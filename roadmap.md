@@ -4,7 +4,7 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full run was 120 of 122 with Qwen3.5 35B A3B (MLX).
+run; the last full run was 124 of 126 with Qwen3.5 35B A3B (MLX).
 
 ## Done
 
@@ -22,6 +22,7 @@ run; the last full run was 120 of 122 with Qwen3.5 35B A3B (MLX).
 - [x] Turn numbers in the protocol, so leftovers of an interrupted turn are dropped
 - [x] Conversation: the last 40 messages, fresh after 3 minutes of quiet, oldest half dropped near the context limit
 - [x] A command said again is done again: what was done for it before is left out of the conversation, or the model gave its first reply ("it has been deleted") and did nothing
+- [x] Messages to another room ("tell the kitchen dinner is ready", "tell everyone ..."): said on the bindle there after the chime, once nobody is talking to it, with the room they are from. The one who asked is answered at once. No command lost in `hobo-eval`, and no slower
 - [x] Long-term memory: "remember that ..." / "forget ..."
 - [x] Greeting by time of day
 - [x] A British voice, `bf_emma`, which says its words the British way, not "tomayto" and "skedule" (as do the other `b` voices)
@@ -100,7 +101,6 @@ Most prompt rewordings that fixed one case broke another.
 - [ ] In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
 - [ ] Remember things without being asked
 - [ ] Unknown rooms: "lights in the garage" is answered "already on" without a tool call. A prompt line fixes it but costs two music commands; try a larger model
-- [ ] Announcements from one bindle to another ("tell the kitchen dinner is ready")
 - [ ] Rude mode: a sigh that sounds like one (a WAV file); the command after a long reply is sometimes slow to its tool (0.9 to 1.5 s, 0.4 usual)
 
 ## Timers

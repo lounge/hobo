@@ -9,6 +9,7 @@ what you say to **Hobo** (speech, LLM, home control), which answers.
 - Weather, news, Wikipedia and sums
 - Timers, alarms and reminders
 - A camera: "what do you see?"
+- Messages to other rooms: "tell the kitchen dinner is ready"
 - A conversation it remembers
 
 Plans and progress: [roadmap.md](roadmap.md).
@@ -55,6 +56,7 @@ The speech models download on the first run.
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days. Asks which if two fit. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
+| "Tell the kitchen dinner is ready" | Said by the bindle in the kitchen after a chime, once nobody is talking to it: "From the living room: dinner is ready". "Tell everyone" is every other room. |
 | "Activate rude mode", "normal mode" | Same help, ruder words. |
 
 ## Settings
@@ -138,6 +140,8 @@ Commands that name no room are then for that room:
 - A room you name always wins. Music started there leaves its group, so
   "Metallica in the kitchen and Pink Floyd in the bedroom" plays both, and "jazz
   in the kitchen and the living room" plays the same jazz in step in both.
+- "Tell the kitchen dinner is ready" is said by the bindle whose `room` is the
+  kitchen, and says which room it is from. A bindle without a room goes by its `id`.
 
 ### Dashboard
 

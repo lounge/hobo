@@ -75,6 +75,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     in `test_timers.py`.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by
     `[vision] model`, which is now the model that talks.
+  - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
+    bindles in that room (`Engine._tell`), and does not wait for it. Like `look`, added by
+    `build_engine` over the pretend home's stand-in.
   - `lmstudio.py`: `Keeper` loads the models through LM Studio's API before the warm-up
     (a model loaded just in time gets 4096 tokens and is evicted), and every minute
     after. It reloads one only while `Engine.idle`; other servers are left alone.
@@ -101,9 +104,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase), `asker` (which bindle), `here` (its
   room) and `say`.
-- **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`) waits until the
-  bindle is free and its speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and
-  the wake word cut it off, and sends at most `AHEAD_SECONDS` ahead.
+- **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`, and messages
+  from another room, through `Engine._tell`) waits until the bindle is free and its
+  speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and the wake word cut it
+  off, and sends at most `AHEAD_SECONDS` ahead.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
   a failure the LLM should explain (`final=True` stops further calls). A tool with
   `speaks=True` (`look`) speaks its own reply. `match_name` resolves spoken names.
