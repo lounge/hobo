@@ -222,7 +222,8 @@ A certificate authority a device trusts could vouch for any site to it.
 Hobo's key for that is thrown away once it has signed `hobo-signer.pem`, which
 can vouch only for home names (`.local`, `.lan`, `.home.arpa`) and private
 addresses: a stolen one could not pass for your bank. Delete both files to
-start over, and give every device the new `hobo-ca.pem`.
+start over, and give every device the new `hobo-ca.pem`. Remove the old one
+from each: they are named "Hobo on <machine>, <the day it was made>".
 
 ### Plejd
 

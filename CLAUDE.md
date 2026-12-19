@@ -87,7 +87,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     given once at `/login` for a cookie made from it (`src/login.tsx`).
   - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
     trust), and signs a certificate for this machine at each start with
-    `hobo-signer.pem`, limited to home names. The authority's own key is never kept.
+    `hobo-signer.pem`, limited to home names. The authority's own key is never kept. No
+    extension is marked critical that Mbed TLS, on an ESP32 bindle, cannot read.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
 
 ## Things that span files
