@@ -1,0 +1,109 @@
+"""Hobo's certificate authority, checked by OpenSSL as a bindle checks it, over real
+connections."""
+
+import asyncio
+import ssl
+import stat
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec
+from hobo import tls
+
+
+async def _handshake(server: ssl.SSLContext, trusts, name: str) -> None:
+    """Connects to a server with `server`'s certificate as a client that trusts the
+    certificate in the file `trusts`, asking for it by `name`."""
+    async def answer(reader, writer):
+        writer.write(b"hello")
+        await writer.drain()
+        writer.close()
+
+    listening = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=server)
+    port = listening.sockets[0].getsockname()[1]
+    client = ssl.create_default_context(cafile=str(trusts))
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=client,
+                                                       server_hostname=name)
+        assert await reader.read() == b"hello"
+        writer.close()
+    finally:
+        listening.close()
+        await listening.wait_closed()
+
+
+async def test_a_device_that_trusts_hobos_authority_trusts_hobo(tmp_path):
+    server = tls.server_context(tmp_path, ["localhost", "127.0.0.1", "hobo.local"])
+    for name in ("localhost", "127.0.0.1", "hobo.local"):
+        await _handshake(server, tmp_path / tls.CA_FILE, name)
+
+
+async def test_a_name_hobo_was_not_given_is_refused(tmp_path):
+    server = tls.server_context(tmp_path, ["localhost"])
+    with pytest.raises(ssl.SSLCertVerificationError, match="mismatch"):
+        await _handshake(server, tmp_path / tls.CA_FILE, "kitchen.local")
+
+
+async def test_another_hobos_authority_is_not_trusted(tmp_path):
+    server = tls.server_context(tmp_path / "this", ["localhost"])
+    tls.server_context(tmp_path / "other", ["localhost"])
+    with pytest.raises(ssl.SSLCertVerificationError):
+        await _handshake(server, tmp_path / "other" / tls.CA_FILE, "localhost")
+
+
+async def test_the_signer_cannot_vouch_for_a_site_beyond_the_home(tmp_path):
+    # As a thief of hobo-signer.pem would use it, to pass for a bank to a phone that
+    # trusts hobo-ca.pem.
+    tls.server_context(tmp_path, ["localhost"])
+    signer, key = tls._signer(tmp_path)
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    for name in ("bank.example", "8.8.8.8"):
+        leaf = tls._issue(signer, key, leaf_key, [name])
+        (tmp_path / "stolen.pem").write_text(
+            tls._pem(leaf) + tls._pem(signer) + tls._pem_key(leaf_key))
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(tmp_path / "stolen.pem")
+        with pytest.raises(ssl.SSLCertVerificationError, match="subtree violation"):
+            await _handshake(server, tmp_path / tls.CA_FILE, name)
+
+
+def test_the_authority_is_made_once_and_its_key_is_not_kept(tmp_path):
+    tls.server_context(tmp_path, ["localhost"])
+    made = (tmp_path / tls.CA_FILE).read_bytes()
+    tls.server_context(tmp_path, ["localhost"])
+    assert (tmp_path / tls.CA_FILE).read_bytes() == made  # devices need not be given it again
+    assert b"PRIVATE KEY" not in made
+    assert stat.S_IMODE((tmp_path / tls.SIGNER_FILE).stat().st_mode) == 0o600
+    # The only key kept is the signer's: nothing but the signer is signed by the authority.
+    root = x509.load_pem_x509_certificate(made)
+    signer, key = tls._signer(tmp_path)
+    assert key.public_key() != root.public_key()
+    assert signer.issuer == root.subject
+    assert sorted(p.name for p in tmp_path.iterdir()) == [tls.CA_FILE, tls.SIGNER_FILE]
+
+
+def test_half_an_authority_is_made_anew(tmp_path, caplog):
+    tls.server_context(tmp_path, ["localhost"])
+    old = (tmp_path / tls.CA_FILE).read_bytes()
+    (tmp_path / tls.SIGNER_FILE).unlink()
+    tls.server_context(tmp_path, ["localhost"])
+    assert (tmp_path / tls.CA_FILE).read_bytes() != old
+    assert "every device must be given" in caplog.text
+
+
+def test_only_names_of_the_home_go_in_the_certificate():
+    for name in ("localhost", "kitchen.local", "mac.lan", "nas.home.arpa", "192.168.0.20",
+                 "10.1.2.3", "100.101.102.103", "fd00::1", "::1", "MAC.LOCAL."):
+        assert tls.home_name(name), name
+    for name in ("example.com", "evil.local.example.com", "8.8.8.8", "2001:db8::1", "mac"):
+        assert not tls.home_name(name), name
+    names = tls.machine_names("0.0.0.0", "hobo.example.com", "192.168.0.20")
+    assert {"localhost", "127.0.0.1", tls.local_name(), "192.168.0.20"} <= set(names)
+    assert "0.0.0.0" not in names and "hobo.example.com" not in names
+
+
+def test_the_authority_is_given_to_phones_as_they_take_it(tmp_path):
+    tls.server_context(tmp_path, ["localhost"])
+    root = x509.load_der_x509_certificate(tls.authority(tmp_path))
+    assert root == x509.load_pem_x509_certificate((tmp_path / tls.CA_FILE).read_bytes())
+    assert len(tls.fingerprint(root).split(":")) == 32
