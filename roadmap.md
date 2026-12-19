@@ -70,7 +70,7 @@ run; the last full runs were 119 of 121 with Qwen3.5 35B A3B (MLX), and 120 with
 
 ### LM Studio
 
-- [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`. `qwen3-8b` stays on `feature/hobo-pc-qwen-8b`, for the PC
+- [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`. `qwen3-8b` stays on `feature/hobo-pc-qwen-8b`, for the PC. The numbers: [docs/model-comparison.md](docs/model-comparison.md)
 - [x] Hobo loads its models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
 
 ### Testing
