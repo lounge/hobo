@@ -29,6 +29,8 @@ def _chat(args: argparse.Namespace, run) -> int:
     if args.model:
         cfg.llm.model = args.model
     home, actions = fake_home() if args.dry_run else (run(connect_home(cfg)), None)
+    if home.timers:  # the pretend home's
+        home.timers.clock = cfg.timers.clock
     try:
         for note in home.notes:
             print(f"! {note}", file=sys.stderr)

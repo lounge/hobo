@@ -305,11 +305,17 @@ _CLOCK = re.compile(r"(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?(?::\d{2})?\s*(a|p)?\.?\s*
                     re.IGNORECASE)
 # In what the user said: "7 pm" as Whisper writes it ("7 p.m.", "7PM"), or the part of the day.
 _HALF = re.compile(r"\b(\d{1,2})(?:[:.]\d{2})?\s*(a|p)\.?\s?m\b", re.IGNORECASE)
-# An hour in what the user said, as Whisper writes it: "at 2110", "7:30", "at seven".
+# An hour in what the user said, as Whisper writes it: "at 2110", "7:30", "at seven", and
+# on a 24-hour clock "at nineteen".
 _NUMBERS = {word: n for n, word in enumerate(
     ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-     "twelve"], 1)}
-_HOUR = re.compile(r"\b(at\s+)?(\d{1,2}|" + "|".join(_NUMBERS) + r")(?:\s*([:.]?)\s*(\d{2}))?\b"
+     "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+     "nineteen", "twenty"], 1)} | {
+    f"twenty{between}{word}": 20 + n for n, word in enumerate(("one", "two", "three"), 1)
+    for between in ("-", " ")}
+# The longest first: "twenty-one" is not "twenty", nor "seventeen" "seven".
+_HOUR = re.compile(r"\b(at\s+)?(\d{1,2}|" + "|".join(sorted(_NUMBERS, key=len, reverse=True))
+                   + r")(?:\s*([:.]?)\s*(\d{2}))?\b"
                    r"(\s*(?:[ap]\.?\s?m\b|o'?clock\b))?"  # said as a time of day
                    r"(?!\s*(hours?|minutes?|mins?|seconds?|secs?)\b)",  # how long, not when
                    re.IGNORECASE)
@@ -353,17 +359,28 @@ def _bare_clock(at: str) -> str:
     return re.sub(r"o'?clock", "", at, flags=re.IGNORECASE).strip()
 
 
+def _hour_said(said: str, hour: int, minute: int) -> int:
+    """The hour the user said that the model passed on as `hour`, as they said it: "at 7"
+    is 7, when the model made it 19. `hour` if they said none."""
+    for found in _HOUR.finditer(said):
+        said_hour = int(found[2]) if found[2].isdigit() else _NUMBERS[found[2].lower()]
+        if said_hour <= 23 and said_hour % 12 == hour % 12 and int(found[4] or 0) == minute:
+            return said_hour
+    return hour
+
+
 def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = None,
-               morning: bool = False) -> datetime:
+               morning: bool = False, clock: int = 24) -> datetime:
     """The next time the clock shows `at`, which is the time of day as the model passed it
     on: "19:00", "7:30 pm", "7", on one of `days` if they are given. `said` is what the
     user said.
 
     "At 7" is seven in the morning or in the evening. The model cannot tell which, and
     does not know what time it is now, so it is settled here: by "pm" or "in the morning"
-    in what was said, and failing that it is whichever of the two comes first. Or with
-    `morning`, the morning: for an alarm that comes back, which comes first today says
-    nothing of the days after."""
+    in what was said. Failing that, on a 24-hour `clock`, by the hour as it was said: 7 is
+    07:00 and 19 is 19:00, whichever the model made of it. On a 12-hour one it is
+    whichever of the two comes first; or with `morning`, the morning: for an alarm that
+    comes back, which comes first today says nothing of the days after."""
     found = _CLOCK.fullmatch(_bare_clock(at))
     hour, minute = (int(found[1]), int(found[2] or 0)) if found else (99, 0)
     if hour > 23 or minute > 59:
@@ -374,11 +391,13 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
         half = next((m[2].lower() for m in _HALF.finditer(said)
                      if int(m[1]) % 12 == hour % 12), "")
     if not half:
-        half = ("a" if _near(_MORNING, said, hour)
-                else "p" if _near(_EVENING, said, hour) else "a" if morning else "")
-    if hour > 12 or hour == 0:
+        half = "a" if _near(_MORNING, said, hour) else "p" if _near(_EVENING, said, hour) else ""
+    if not half and clock != 12:
+        hour = _hour_said(said, hour, minute)
+        hours = [hour]
+    elif hour > 12 or hour == 0:
         hours = [hour]  # only one reading: 19:00, 00:30
-    elif half:
+    elif half or morning:
         hours = [hour % 12 + (12 if half == "p" else 0)]
     else:
         hours = [hour, (hour + 12) % 24]
@@ -394,8 +413,9 @@ class Timers:
     """Shared by all bindles. Without a path nothing is written to disk."""
 
     def __init__(self, path: Path | None = None,
-                 now: Callable[[], datetime] = datetime.now) -> None:
+                 now: Callable[[], datetime] = datetime.now, clock: int = 24) -> None:
         self.path, self.now = path, now
+        self.clock = clock  # 24 or 12 hours: how "at 7" is read (`clock_time`)
         self.timers: list[Timer] = []
         # Says that a timer has run out, on its bindle, or does what it was set to do.
         # False: it could not be said yet, as no bindle is connected. Set by whoever
@@ -581,7 +601,7 @@ class Timers:
             name = " ".join(_AGAIN.sub(" ", _ALARMS.sub(" ", name)).split())
         if at:
             due = clock_time(at, now, heard, days or on,
-                             morning=bool(days or weekly) and kind == "alarm")
+                             morning=bool(days or weekly) and kind == "alarm", clock=self.clock)
             if weekly and not days:
                 days = [due.weekday()]
         elif 0 < length <= LONGEST:

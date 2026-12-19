@@ -104,6 +104,10 @@ class TimersConfig:
     # the two notes a bindle plays as it listens, false for none, or the path of a WAV
     # file (16-bit) to play instead.
     chime: bool | str = True
+    # How an hour said alone is read. 24: "at 7" is 07:00 and "at 19" 19:00, as a clock
+    # in Europe shows them. 12: "at 7" is whichever seven comes first, and an alarm that
+    # comes back is in the morning. "7 pm" and "in the evening" are understood either way.
+    clock: int = 24
 
 
 @dataclass

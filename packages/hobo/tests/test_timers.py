@@ -43,10 +43,13 @@ def _at(day: int, hour: int, minute: int = 0) -> datetime:
     ("12 am", _at(17, 9), "", _at(18, 0)),
     ("7 o'clock", _at(17, 6), "", _at(17, 7)),
     ("1900", NOON, "", _at(17, 19)),
-    # "At 7" is whichever seven comes first.
-    ("7", NOON, "remind me at 7 to call mom", _at(17, 19)),
-    ("7:00", _at(17, 22), "wake me at 7", _at(18, 7)),
-    ("07:00", NOON, "remind me at 7", _at(17, 19)),
+    # On a 24-hour clock "at 7" is 07:00 and "at 19" 19:00, whatever the model made of it.
+    ("7", NOON, "remind me at 7 to call mom", _at(18, 7)),
+    ("19:00", NOON, "wake me at 7", _at(18, 7)),
+    ("07:00", NOON, "remind me at 7", _at(18, 7)),
+    ("7", _at(17, 6), "remind me at seven", _at(17, 7)),
+    ("19", NOON, "remind me at 19 to call mom", _at(17, 19)),
+    ("19:00", NOON, "remind me at nineteen to call mom", _at(17, 19)),
     ("12", _at(17, 9), "", _at(17, 12)),
     # Unless what was said settles it, however the model passed it on.
     ("7:00", NOON, "Wake me up at 7 a.m.", _at(18, 7)),
@@ -63,14 +66,31 @@ def _at(day: int, hour: int, minute: int = 0) -> datetime:
     ("9", _at(17, 8), "remind me at 9 to plan tomorrow's meeting", _at(17, 9)),
     ("10", _at(17, 20), "remind me at 10 tonight to pack for tomorrow", _at(17, 22)),
     ("7", _at(17, 23), "Good night, wake me up at 7", _at(18, 7)),
-    ("7", _at(17, 10), "Good morning. Remind me at 7 to call mom", _at(17, 19)),
     # Nor is what was said before a question the assistant asked, which is in it too.
-    ("7", _at(17, 15), "what's the weather tonight yes, wake me up at 7", _at(17, 19)),
-    ("8", _at(17, 15), "the show is at 7 pm. Remind me at 8", _at(17, 20)),
+    ("7", _at(17, 15), "what's the weather tonight yes, wake me up at 7", _at(18, 7)),
+    ("8", _at(17, 15), "the show is at 7 pm. Remind me at 8", _at(18, 8)),
     ("8", _at(17, 6), "the show is at 7 pm. Remind me at 8", _at(17, 8)),
 ])
 def test_a_time_of_day_is_the_next_time_the_clock_shows_it(at, now, said, expected):
     assert clock_time(at, now, said) == expected
+
+
+@pytest.mark.parametrize("at, now, said, morning, expected", [
+    # "At 7" is whichever seven comes first.
+    ("7", NOON, "remind me at 7 to call mom", False, _at(17, 19)),
+    ("7:00", _at(17, 22), "wake me at 7", False, _at(18, 7)),
+    ("07:00", NOON, "remind me at 7", False, _at(17, 19)),
+    # Unless the alarm comes back: which seven comes first today says nothing of the rest.
+    ("8", NOON, "set an alarm for 8 every day", True, _at(18, 8)),
+    ("8", NOON, "set an alarm for 8 pm every day", True, _at(17, 20)),
+    # A greeting is not about when.
+    ("7", _at(17, 10), "Good morning. Remind me at 7 to call mom", False, _at(17, 19)),
+    ("7", _at(17, 15), "what's the weather tonight yes, wake me up at 7", False, _at(17, 19)),
+    ("8", _at(17, 15), "the show is at 7 pm. Remind me at 8", False, _at(17, 20)),
+])
+def test_on_a_12_hour_clock_at_7_is_whichever_seven_comes_first(at, now, said, morning,
+                                                                  expected):
+    assert clock_time(at, now, said, morning=morning, clock=12) == expected
 
 
 @pytest.mark.parametrize("at", ["soon", "25:00", "7:75", "", "next week"])
@@ -141,10 +161,10 @@ async def test_a_reminder_for_a_time_of_day_says_which_day_it_took_it_for():
     timers, _ = _timers()
     utterance.set("remind me at 7 to call mom")
     assert await timers.set_timer(at="7:00", reminder="call mom") == (
-        "OK: reminder: call mom set for 19:00 today")
+        "OK: reminder: call mom set for 07:00 tomorrow")
     utterance.set("wake me up at 6:30 tomorrow morning")
     assert await timers.set_timer(at="06:30") == "OK: alarm set for 06:30 tomorrow"
-    assert await timers.list_timers() == "reminder: call mom, at 19:00; alarm, at 06:30"
+    assert await timers.list_timers() == "alarm, at 06:30; reminder: call mom, at 07:00"
     assert timers.timers[1].due == _at(18, 6, 30).timestamp()
 
 
@@ -447,10 +467,10 @@ async def test_what_could_not_be_done_is_said_and_not_tried_again(how):
 async def test_a_command_the_user_did_not_give_is_not_kept():
     timers = Timers(now=lambda: NOON)
     # The model copied the example, or made the waking itself into something to do.
-    for said, command in [("Wake me up at 7.", "turn off the bedroom lights"),
-                          ("Wake me at 6:30 tomorrow.", "remind me to wake up")]:
+    for said, at, command in [("Wake me up at 7.", "7", "turn off the bedroom lights"),
+                              ("Wake me at 6:30 tomorrow.", "6:30", "remind me to wake up")]:
         utterance.set(said)
-        assert (await timers.set_timer(at="7", command=command)).startswith("OK: alarm set")
+        assert (await timers.set_timer(at=at, command=command)).startswith("OK: alarm set")
     utterance.set("Pause the music in half an hour.")
     assert await timers.set_timer(minutes=30, command="pause the music") == (
         "OK: will pause the music in 30 minutes")
@@ -632,7 +652,7 @@ async def test_only_what_the_user_asked_to_come_back_does():
     timers, _ = _timers()
     utterance.set("Set an alarm for 8.")
     said = await timers.set_timer(at="8", repeat="daily")
-    assert said == "OK: alarm set for 20:00 today" + NOT_AGAIN and timers.timers[0].days == []
+    assert said == "OK: alarm set for 08:00 tomorrow" + NOT_AGAIN and timers.timers[0].days == []
     # Nor what is set by how long: "every ten minutes" is no day of the week.
     utterance.set("Every ten minutes, remind me to stretch.")
     with pytest.raises(ToolError, match="time of day"):
@@ -765,7 +785,7 @@ async def test_a_day_put_where_the_time_goes_is_the_day():
     # Weekly on no day named is on the first one's.
     utterance.set("set a weekly reminder at 9 to water the plants")
     assert await timers.set_timer(at="9", reminder="water the plants", repeat="weekly") == (
-        "OK: reminder: water the plants set for 21:00 on Thursdays, first today")
+        "OK: reminder: water the plants set for 09:00 on Fridays, first tomorrow")
     # A day with no time is not a timer of so many hours.
     utterance.set("remind me on Sunday to call mom")
     with pytest.raises(ToolError, match="Give `at` as the time"):
@@ -851,7 +871,7 @@ async def test_naming_it_is_taken_out_of_what_is_to_be_done():
     timers, _ = _timers()
     utterance.set("an alarm at 7, turn on the lights and call it wake up")
     said = await timers.set_timer(at="7", command="turn on the lights and call it wake up")
-    assert said == "OK: wake up alarm set for 19:00 today, and will turn on the lights then"
+    assert said == "OK: wake up alarm set for 07:00 tomorrow, and will turn on the lights then"
     utterance.set("")
 
 
@@ -1020,4 +1040,25 @@ async def test_the_same_alarm_set_again_keeps_its_name_and_what_it_does():
     await timers.set_timer(at="8 a.m.", repeat="daily", command="turn on the kitchen lights")
     assert (timers.timers[0].name, timers.timers[0].command) == (
         "wakna", "turn on the kitchen lights")
+    utterance.set("")
+
+
+@pytest.mark.parametrize("clock, due", [(24, (18, 7)), (12, (17, 19))])
+async def test_wake_me_at_7_said_at_noon_is_the_morning_on_a_24_hour_clock(clock, due):
+    # As it came: "at 7" passed on as 19:00, the model's guess at which seven.
+    timers = Timers(now=lambda: NOON, clock=clock)
+    utterance.set("Wake me at 7.")
+    await timers.set_timer(at="19:00")
+    assert timers.timers[0].due == _at(*due).timestamp()
+    utterance.set("")
+
+
+@pytest.mark.parametrize("heard, hours", [("Remind me at nineteen to call mom.", 19),
+                                          ("Remind me at twenty-one to call mom.", 21),
+                                          ("Remind me at twenty one to call mom.", 21)])
+async def test_an_hour_past_twelve_in_words_passed_as_a_length_is_the_time(heard, hours):
+    timers = Timers(now=lambda: NOON)
+    utterance.set(heard)
+    await timers.set_timer(hours=hours, reminder="call mom")
+    assert (timers.timers[0].length, timers.timers[0].due) == (0, _at(17, hours).timestamp())
     utterance.set("")

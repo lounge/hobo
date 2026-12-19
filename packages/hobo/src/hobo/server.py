@@ -128,6 +128,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         if timers is None:
             timers = Timers(config_dir() / TIMERS_FILE)
             home.tools += timers.tools()
+        timers.clock = cfg.timers.clock  # the pretend home's too
         # Sight is Hobo's too: it takes a bindle with a camera. The pretend home's
         # stand-in, which sees the same thing every time, gives way to the real one.
         home.tools = [t for t in home.tools if t.name != "look"]
