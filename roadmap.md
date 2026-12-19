@@ -36,6 +36,7 @@ with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 - [x] Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background, with retries; a speaker that does not answer is left out
 - [x] A room named only for the lights is not the music's: "dim the living room and pause the music" pauses wherever the music is
 - [x] The same music in several rooms in one breath ("jazz in the kitchen and the living room") plays in step: the model makes a call for each, and the rooms after the first join it
+- [x] Music in a room that leads others that play: Spotify's first tracks are fetched while the room leaves them, as Sonos takes 1 to 10 s to hand them its music
 - [x] A song or album said with its artist ("Free Bird by Lynyrd Skynyrd") is that artist's, and "playlist" passed on in a name ("playlist music") is left out of it
 
 ### Timers
@@ -85,6 +86,7 @@ with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 
 Most prompt rewordings that fixed one case broke another.
 
+- **A room handing the rooms it leads to another the Sonos app's way** (`DelegateGroupCoordinationTo`), to leave them sooner: 3.1 and 10.6 s, against 2.3 and 7.6 s for leaving them as now
 - **Replies spoken by the room's Sonos speaker** (`speak_in_room`): removed, as each bindle is to have a speaker of its own. It meant no "stop" over a reply and a port open on the network
 - **Holding a reply at the first sound of a voice:** music in the room held every reply
 - **Rude mode, insults in the system prompt:** three music commands lost once a speaker was called Living Room, and each rewording that mended one broke another. `qwen3-14b` with them did 37 of 80
@@ -113,6 +115,7 @@ Most prompt rewordings that fixed one case broke another.
 - [ ] "Repeat this song" is answered "which song?". Naming it in the tool's description fixed it, and made "previous track" name a room
 - [ ] Music for a mood ("something calm for dinner"): only `GENRES` or `kind="genre"` work. An example in the tool's description cost two commands
 - [ ] Move playback from one room to another
+- [ ] Music in a room that leads others that play waits 1 to 10 s for Sonos to hand them its music; the reply could come before. Once, after several handovers in a row, the rooms left behind stopped instead of playing on
 
 ## Information
 
