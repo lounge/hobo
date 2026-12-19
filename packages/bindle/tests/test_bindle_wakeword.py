@@ -4,7 +4,17 @@ import numpy as np
 import onnxruntime
 import pytest
 from bindle.config import BindleConfig
-from bindle.wakeword import MICRO, OWN, MicroWakeWord, WakeWord, load, model_path, phrase, score
+from bindle.wakeword import (
+    MICRO,
+    OWN,
+    MicroWakeWord,
+    WakeWord,
+    load,
+    model_name,
+    model_path,
+    phrase,
+    score,
+)
 
 
 def test_the_bindle_comes_with_its_wake_word():
@@ -21,6 +31,12 @@ def test_a_wake_word_can_be_the_path_of_another_model(tmp_path):
     other.touch()
     assert model_path(str(other)) == other
     assert phrase(str(other)) == "hey you v0.1"
+
+
+def test_hobo_is_told_the_models_file_name_and_not_where_it_is():
+    assert model_name("hey_hobo") == "hey_hobo.onnx"
+    assert model_name("hey_hobo.tflite") == "hey_hobo.tflite"
+    assert model_name("/Users/someone/models/hey_you_v0.1.onnx") == "hey_you_v0.1.onnx"
 
 
 @pytest.mark.parametrize("name", ["hey_jarvis", "missing.onnx", "notes.txt"])

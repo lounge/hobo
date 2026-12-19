@@ -28,6 +28,12 @@ def model_path(name: str) -> Path:
     return path
 
 
+def model_name(name: str) -> str:
+    """The file name of the model `wake_word` names, as Hobo is told it for its dashboard:
+    not the path, which says no more of the model and something of the machine."""
+    return OWN.name if name == OWN.stem else Path(name).name
+
+
 def phrase(name: str) -> str:
     """What to say to wake a bindle whose `wake_word` is `name`."""
     return model_path(name).stem.replace("_", " ")

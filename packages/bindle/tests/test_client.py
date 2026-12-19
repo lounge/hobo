@@ -34,8 +34,8 @@ async def test_one_turn():
     await rig.turn()
     received = rig.links[0].received
     # Nothing is sent before the wake word, nor the wake word itself; then the command.
-    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t"}), (Msg.WAKE, {"turn": 1}),
-                            SPEECH]
+    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx"}),
+                            (Msg.WAKE, {"turn": 1}), SPEECH]
     assert WAKE not in received
     # The reply is played out before the wake word is listened for again.
     assert rig.audio.played == [(b"Done.", 24000)] and rig.audio.echoes == 0
@@ -411,7 +411,8 @@ async def test_a_bindle_names_its_room_when_it_connects(speak_in_room):
     # Whether the Sonos speaker there is to speak for it is asked for apart.
     asks = {"speak_in_room": True} if speak_in_room else {}
     assert rig.links[0].received[0] == (
-        Msg.HELLO, {"id": "mac", "token": "t", "room": "Kitchen", **asks})
+        Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx", "room": "Kitchen",
+                    **asks})
     await rig.stop()
 
 
@@ -419,7 +420,8 @@ async def test_a_bindle_without_a_room_cannot_ask_for_its_replies_there():
     rig = Rig([WAKE, SPEECH], [answer_once])
     rig.bindle.cfg.speak_in_room = True
     await rig.turn()
-    assert rig.links[0].received[0] == (Msg.HELLO, {"id": "mac", "token": "t"})
+    assert rig.links[0].received[0] == (Msg.HELLO, {"id": "mac", "token": "t",
+                                                     "wake_word": "hey_hobo.onnx"})
     await rig.stop()
 
 

@@ -242,6 +242,7 @@ async def test_a_reply_spoken_in_the_bindles_sonos_room(monkeypatch):
 
         assert assistant.asked == ["lights off"]
         assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
+                                                      "wake_word": "hey_hobo.onnx",
                                                       "room": "kitchen",
                                                       "speak_in_room": True})
         assert _kinds(to_bindle.got) == [
@@ -301,8 +302,9 @@ async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monke
     assert _played(rig) == RING * 10 + VOICE and rig.audio.echoes == 0  # an egg timer rings
     assert rig.bindle.states == [State.OFFLINE, State.IDLE, State.SPEAKING, State.IDLE]
     assert timers.timers == [] and assistant.asked == []
+    # And it did not listen on afterwards.
     assert [m for m in _kinds(to_hobo.got) if m != "audio"] == [
-        (Msg.HELLO, {"id": "mac", "token": "t"})]  # and it did not listen on afterwards
+        (Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx"})]
     ticking.cancel()
     await rig.stop()
 
@@ -524,6 +526,7 @@ async def test_hobo_looks_through_the_bindles_camera_to_answer():
 
     assert described == [(b"\xff\xd8 a picture", "What is the user holding?")]
     assert (Msg.LOOK, {"turn": 1}) in _kinds(to_bindle.got)
-    assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t", "camera": True})
+    assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
+                                                  "wake_word": "hey_hobo.onnx", "camera": True})
     assert rig.bindle.trouble is None and rig.audio.played
     await rig.stop()

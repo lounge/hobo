@@ -92,7 +92,9 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 class Msg(StrEnum):
     # bindle -> Hobo
-    HELLO = "hello"  # id, token, room, speak_in_room, camera
+    # id, token, room, speak_in_room, camera; wake_word, the file name of the model it wakes
+    # with, which Hobo only shows
+    HELLO = "hello"
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
     EVENT = "event"  # name, data: anything else a bindle notices (e.g. a person at the door)

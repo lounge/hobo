@@ -17,6 +17,7 @@ from protocol.sounds import chime
 
 from .audio import Audio
 from .config import BindleConfig
+from .wakeword import model_name
 
 log = logging.getLogger("bindle")
 
@@ -247,7 +248,7 @@ class Bindle:
                     if self.camera:
                         has["camera"] = True
                     await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token,
-                                         **has))
+                                         wake_word=model_name(self.cfg.wake_word), **has))
                     self._ws = ws
                     while True:
                         await self._on_message(await self._receive(ws))
