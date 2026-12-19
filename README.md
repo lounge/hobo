@@ -58,7 +58,7 @@ The speech models download on the first run.
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
 | "Tell the kitchen dinner is ready" | Said by the bindle in the kitchen after a chime, once nobody is talking to it: "From the living room: dinner is ready". "Tell everyone" is every other room. |
-| "Activate rude mode", "normal mode" | Same help, ruder words. |
+| "Activate rude mode", "normal mode" | Same help, ruder words. Back in normal mode, Hobo forgets what was said before. |
 
 ## Settings
 
