@@ -101,6 +101,7 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [x] A bindle with the wrong token stops and says why, where it tried again every two seconds for ever, with a warning each time
 - [x] A command may be `max_seconds` (15) long from its first word: they were counted from the wake word, so one begun after a pause had less
 - [x] A batch of a long playlist that the speaker refuses while the rest is queued is tried again (after 10 s, a minute, three minutes), and only then given up on, in one line of the log: a Sonos Amp leading three rooms refused one (UPnP 800, "not a coordinator") twelve minutes into a 4000-track playlist, with nothing changed that Hobo knew of, and the rest went unqueued with a traceback. Why it refused is not known; the same playlist queued whole after a restart. A speaker that now plays along with another room (grouped in the Sonos app) is no longer playing its own queue: the queueing stops there, as it does when Hobo groups it
+- [x] In rude mode what the camera saw is worded rudely too: "what do you see" was answered in the vision model's own polite words, with no groan, as a tool that speaks said its answer as it came. In rude mode it now says nothing as it comes: the groan is said as the look begins, which covers the 3 s of the look, and what was seen is then reworded like any other reply
 
 ## Talking
 
@@ -144,7 +145,6 @@ Every tool added to the prompt costs the LLM some speed and accuracy, so run
 - [ ] TV follows the PS5 (this should probably work out of the box, the tv starts when the ps5 is started)
 - [ ] Keep the vision model loaded beside the one that talks without a hand: LM Studio unloads one to load the other, and a look took 11 s. `lms load qwen/qwen3.5-9b` keeps it, but only until LM Studio restarts. One model for both is the other way, but `qwen3.5-9b` scored 68/74 against 72/74 and was three times slower to a tool call
 - [ ] A look still takes about 3 s: 1.3 s of it is the camera opening and finding its exposure (2.5 s in a dim room), 0.8 s the vision model reading the picture. Warming the camera at the wake word would save most of the first, at the price of its light coming on with every command
-- [ ] A reply the vision model gives is in its own words: rude mode does not colour it
 - [ ] Choose the bindle's camera by name: by number, the Mac's own is 1 while an iPhone offers itself as a camera and 0 when it does not. A number no camera has now means the last one there is, which covers the Mac's own and no other choice
 - [ ] A picture nobody asked for (motion, a doorbell): Hobo logs it and does nothing
 - [ ] Phone: send things to the phone ("send that to my phone")

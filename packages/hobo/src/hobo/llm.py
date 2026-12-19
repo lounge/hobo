@@ -80,6 +80,12 @@ def _rude_case(asked: str, reply: str, name: str) -> str:
     return f"Asked: {asked}\nReply: {reply}\nName: {name}"
 
 
+def _unheard(text: str) -> None:
+    """Where a tool that speaks says what it found in rude mode: nowhere. What it found is
+    still the reply, but it is said only once it has been worded rudely. Given to it as
+    it was, the camera's answer was said politely, in the middle of the insults."""
+
+
 # Rewordings shown to the model before the one it is asked for. About things this home does
 # not have, so that none can be taken for the answer.
 RUDE_EXAMPLES = (
@@ -525,13 +531,52 @@ class Assistant:
     async def _look(self, turn: Turn, start: float,
                     on_text: Callable[[str], None] | None) -> Turn:
         """Look through the camera and answer with what is seen, without the model: the
-        tool says it while it is being made, as when the model calls it alone."""
-        call = await self._call(turn, start, "look", {}, on_text)
-        if call.spoken:
-            return self._said_as_it_is(turn, start, speakable(call.result).strip())
-        # It could not look, or there is nobody to say it to as it comes: the model
-        # puts it into words, as it does what any tool gives.
-        return await self._answer(turn, start, on_text, allow_tools=not call.final)
+        tool says it while it is being made, as when the model calls it alone. In rude
+        mode it is worded rudely first, and the groan, said at once, covers the look."""
+        hear = self._hearer(turn, start, on_text)
+        groan = self._groan(turn, hear) if self.rude and on_text else ""
+        call = await self._call(turn, start, "look", {}, _unheard if groan else on_text)
+        if not call.spoken:
+            # It could not look, or there is nobody to say it to as it comes: the model
+            # puts it into words, as it does what any tool gives.
+            return await self._answer(turn, start, on_text, allow_tools=not call.final,
+                                      groan=groan)
+        await self._found(turn, start, call, groan, hear)
+        turn.total = time.perf_counter() - start
+        return turn
+
+    def _hearer(self, turn: Turn, start: float,
+                on_text: Callable[[str], None] | None) -> Callable[..., str]:
+        def hear(text: str, so_far: str = "") -> str:
+            """Pass on a piece of the reply that is said. Returns the reply with it."""
+            if turn.first_text_at is None and (so_far + text).strip():
+                turn.first_text_at = time.perf_counter() - start
+            turn.partial = so_far + text
+            if on_text:
+                on_text(text)
+            return turn.partial
+
+        return hear
+
+    def _groan(self, turn: Turn, hear: Callable[..., str]) -> str:
+        """Say the groan a rude reply opens with, now. Returns it, as the reply so far."""
+        groan = hear(self.pick(GROANS) + " ")
+        turn.partial = ""  # no reply to keep, should the turn end here
+        return groan
+
+    async def _found(self, turn: Turn, start: float, call: ToolCall, groan: str,
+                     hear: Callable[..., str]) -> None:
+        """End a turn with what a tool that speaks found as the reply: said already, as
+        the tool gave it, or in rude mode now, worded rudely after the `groan`. The
+        conversation keeps it as it was found, so the model knows what it told the user."""
+        found = speakable(call.result).strip()
+        self.history.append({"role": "assistant", "content": found})
+        if groan:
+            turn.kept = found
+            found = await self._reword(found, groan, hear)
+        turn.reply = turn.partial = found.strip()
+        if turn.first_text_at is None:
+            turn.first_text_at = time.perf_counter() - start
 
     def _keep_started(self, turn: Turn, begun: int, content: str, pending: dict[int, dict],
                       running: dict[int, asyncio.Task]) -> None:
@@ -614,18 +659,10 @@ class Assistant:
 
     async def _answer(
         self, turn: Turn, start: float, on_text: Callable[[str], None] | None,
-        allow_tools: bool = True,
+        allow_tools: bool = True, groan: str = "",
     ) -> Turn:
-        def hear(text: str, so_far: str = "") -> str:
-            """Pass on a piece of the reply that is said. Returns the reply with it."""
-            if turn.first_text_at is None and (so_far + text).strip():
-                turn.first_text_at = time.perf_counter() - start
-            turn.partial = so_far + text
-            if on_text:
-                on_text(text)
-            return turn.partial
-
-        groan = ""
+        """`groan` is one said already, in rude mode."""
+        hear = self._hearer(turn, start, on_text)
         for _ in range(MAX_ROUNDS):
             # In rude mode the model answers as it always does, unheard, and is then
             # asked to say it again rudely (`_reword`).
@@ -635,14 +672,14 @@ class Assistant:
             running: dict[int, asyncio.Task] = {}
             begun = len(self.history)  # where the round's messages go
 
-            def launch(index: int, pending=pending, running=running, alone=False) -> None:
+            def launch(index: int, pending=pending, running=running, speak=None) -> None:
                 # Start the tool the moment its arguments are complete, so the
                 # lights change before the model has finished talking.
                 call = pending[index]
                 if turn.first_tool_at is None:
                     turn.first_tool_at = time.perf_counter() - start
                 running[index] = asyncio.create_task(
-                    self._run_tool(call["name"], call["arguments"], on_text if alone else None)
+                    self._run_tool(call["name"], call["arguments"], speak)
                 )
 
             try:
@@ -666,8 +703,7 @@ class Assistant:
                         if not groan and not pending and content.strip():
                             # A reply is on its way. The groan it opens with is said now,
                             # and covers the wait for the rude wording of the rest.
-                            groan = hear(self.pick(GROANS) + " ")
-                            turn.partial = ""  # no reply to keep, should the turn end here
+                            groan = self._groan(turn, hear)
                     # After a final error only an explanation may follow, even from a
                     # model server that ignores `tool_choice: none`.
                     for tc in (delta.tool_calls or []) if allow_tools else []:
@@ -688,8 +724,15 @@ class Assistant:
                     if index not in running:
                         # The one thing asked for, with nothing said before it: a tool
                         # that speaks may then give the reply itself.
-                        launch(index, alone=len(pending) == 1 and not content.strip()
-                               and on_text is not None)
+                        alone = (len(pending) == 1 and not content.strip()
+                                 and on_text is not None)
+                        tool = self.tools.get(pending[index]["name"])
+                        if alone and unheard and tool and tool.speaks and not groan:
+                            # Not as it comes, in rude mode, but worded rudely once it is
+                            # all there: the groan is said now, and covers the wait.
+                            groan = self._groan(turn, hear)
+                        launch(index, speak=(_unheard if unheard else on_text) if alone
+                               else None)
 
                 if not pending:
                     # The reply as it was first given is what the conversation keeps.
@@ -711,12 +754,7 @@ class Assistant:
                         {"role": "tool", "tool_call_id": call["id"], "content": result.result}
                     )
                 if turn.calls and turn.calls[-1].spoken:
-                    # Said already, as the tool gave it: kept as the reply, so the model
-                    # knows what it told the user.
-                    turn.reply = turn.partial = speakable(turn.calls[-1].result).strip()
-                    if turn.first_text_at is None:
-                        turn.first_text_at = time.perf_counter() - start
-                    self.history.append({"role": "assistant", "content": turn.reply})
+                    await self._found(turn, start, turn.calls[-1], groan, hear)
                     break
             except asyncio.CancelledError:
                 self._keep_started(turn, begun, content, pending, running)

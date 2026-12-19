@@ -71,7 +71,7 @@ The speech models download themselves on the first run.
 | "Cancel wake up", "cancel the 8 o'clock alarm", "cancel the weekday alarm", "cancel all alarms" | Ends one alarm by its time, its days or its name, or all of them. With two that fit, Hobo asks which. |
 | "Turn off the bedroom lights in ten minutes" | Done then, without a word. |
 | "What do you see?", "what am I holding?" | Answered from a picture taken at that moment. |
-| "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat. "Normal mode", "stop being rude" or "turn off rude mode" ends it, however the last is heard. |
+| "Activate rude mode" | It still does what you ask, with a groan, swearing and an insult or a threat, what it sees through the camera included. "Normal mode", "stop being rude" or "turn off rude mode" ends it, however the last is heard. |
 
 ## Settings
 

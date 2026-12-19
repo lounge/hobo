@@ -717,6 +717,42 @@ async def test_a_tool_that_speaks_does_not_when_more_was_asked_for():
     assert spoken == [turn.reply] == ["The office is off, and someone is at the door."]
 
 
+@pytest.mark.parametrize("said, model", [
+    ("what do you see", []),  # looked without the model
+    ("is anyone at the door", [[_chunk(tool_calls=[_tool(0, "look", "{}", "a")])]]),
+])
+async def test_in_rude_mode_what_was_seen_is_worded_rudely(said, model):
+    client = ScriptedClient(*model, [_chunk("A parcel, numbnuts. Answer your own door.")])
+    assistant, actions = _assistant(client, pick=lambda options: options[0])
+    assistant.rude = True
+    spoken = []
+    turn = await assistant.ask(said, on_text=spoken.append)
+    assert actions == [("info", "look", {})]
+    # The groan at once, covering the look; what was seen only as it is worded rudely.
+    assert spoken == [GROANS[0] + " ", "A parcel, numbnuts. Answer your own door."]
+    assert turn.reply == f"{GROANS[0]} A parcel, numbnuts. Answer your own door."
+    assert turn.kept == SEEN and assistant.history[-1] == {"role": "assistant", "content": SEEN}
+    asked = client.requests[-1]
+    assert asked["messages"][0]["content"] == RUDE and "tools" not in asked
+    assert asked["messages"][-1]["content"] == f"Asked: {said}\nReply: {SEEN}\nName: {NAMES[0]}"
+
+
+async def test_in_rude_mode_a_look_that_fails_groans_once():
+    client = ScriptedClient([_chunk("I cannot see right now.")],
+                            [_chunk("I cannot see, you prick.")])
+    assistant, _ = _assistant(client, pick=lambda options: options[0])
+    assistant.rude = True
+
+    async def blind(**_):
+        raise ToolError("Could not look: the camera could not be opened.", final=True)
+
+    assistant.tools["look"].handler = blind
+    spoken = []
+    turn = await assistant.ask("what do you see", on_text=spoken.append)
+    assert spoken == [GROANS[0] + " ", "I cannot see, you prick."]
+    assert turn.kept == "I cannot see right now."
+
+
 async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
     client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])],
                             [_chunk("I cannot see right now.")])
