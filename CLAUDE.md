@@ -136,10 +136,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
   `test_bindle_with_hobo.py` runs the real bindle against the real server in memory.
-- **Two models, two branches.** master runs Qwen3.5 35B A3B (MLX, for the Mac);
-  `feature/hobo-pc-qwen-8b` runs `qwen3-8b` and `qwen3.5-9b`, for the PC's 16 GB card. Tool
-  descriptions worded for one model can cost the other commands (two differ now, each
-  with a comment), so a code fix goes to both and a rewording is evaluated on each.
+- **One model, on the Mac.** master runs Qwen3.5 35B A3B (MLX), and Hobo runs on the Mac.
+  `feature/hobo-pc-qwen-8b` (`qwen3-8b` and `qwen3.5-9b`, for a 16 GB card) is kept as it
+  was on 19 December 2026: changes no longer go to it. Two tool descriptions there are
+  worded for `qwen3-8b`, each with a comment on master.
 
 ## Configuration and files
 

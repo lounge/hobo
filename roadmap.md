@@ -4,8 +4,7 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full runs were 120 of 122 with Qwen3.5 35B A3B (MLX), and 121 of 122
-with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
+run; the last full run was 120 of 122 with Qwen3.5 35B A3B (MLX).
 
 ## Done
 
@@ -86,6 +85,7 @@ with `qwen3-8b` on the `feature/hobo-pc-qwen-8b` branch.
 
 Most prompt rewordings that fixed one case broke another.
 
+- **Hobo on the PC** (RTX 4080, 16 GB): the 35B is larger than its card, and LM Studio has no MLX there. The Mac has the memory and is quieter, so Hobo runs there. `feature/hobo-pc-qwen-8b` (`qwen3-8b`, 121 of 122 on its last run) is kept as it was on 19 December 2026
 - **A room handing the rooms it leads to another the Sonos app's way** (`DelegateGroupCoordinationTo`), to leave them sooner: 3.1 and 10.6 s, against 2.3 and 7.6 s for leaving them as now
 - **Replies spoken by the room's Sonos speaker** (`speak_in_room`): removed, as each bindle is to have a speaker of its own. It meant no "stop" over a reply and a port open on the network
 - **Holding a reply at the first sound of a voice:** music in the room held every reply
@@ -146,7 +146,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ## System
 
-- [ ] Hobo on the PC, from `feature/hobo-pc-qwen-8b`: the 35B is larger than the 4080's 16 GB, and there is no MLX there
 - [ ] The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - [ ] A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A command said over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room

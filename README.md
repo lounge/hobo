@@ -95,8 +95,9 @@ Then make its `chat_template.jinja`, in
 `~/.lmstudio/models/mlx-community/Qwen3.5-35B-A3B-4bit/`, start with the line
 given under `[llm]` in `config/config.toml`. Without it the model thinks before
 every answer, which costs a second or more: Hobo says so in its log and on the
-dashboard. For a PC with a 16 GB graphics card,
-use the `feature/hobo-pc-qwen-8b` branch: `qwen3-8b` talks and `qwen3.5-9b` looks.
+dashboard. For a PC with a 16 GB graphics card there is the `feature/hobo-pc-qwen-8b`
+branch, where `qwen3-8b` talks and `qwen3.5-9b` looks. It is kept as it was on
+19 December 2026, without what came after.
 
 ## Features
 

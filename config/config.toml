@@ -17,7 +17,8 @@ model = "qwen3.5-35b-a3b"
 # Elsewhere the GGUF, about 300 ms slower to each tool, as llama.cpp reuses less of its
 # cache. With both downloaded, LM Studio names them "mlx-community/qwen3.5-35b-a3b" and
 # "qwen/qwen3.5-35b-a3b", and this name is no longer either. For a 16 GB graphics card,
-# the feature/hobo-pc-qwen-8b branch: qwen3-8b, with tool descriptions worded for it.
+# the feature/hobo-pc-qwen-8b branch, kept as it was on 19 December 2026: qwen3-8b,
+# with tool descriptions worded for it.
 temperature = 0.0
 extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
 timeout_s = 30          # longest wait for the server to start or go on answering
