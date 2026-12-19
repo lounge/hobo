@@ -1,89 +1,153 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-Hobo is a local voice assistant. A **bindle** (microphone, wake word, speaker) streams audio over a WebSocket to **Hobo** (speech-to-text, LLM, home control, text-to-speech). `README.md` describes usage and `roadmap.md` lists what is done and what is open.
+Hobo is a local voice assistant. A **bindle** (microphone, wake word, speaker) streams
+audio over a WebSocket to **Hobo** (speech-to-text, LLM, home control, text-to-speech).
+`README.md` covers usage; `roadmap.md` what is done, tried and open.
 
 ## Commands
 
-A uv workspace on Python 3.12; one virtual environment at the root.
+A uv workspace on Python 3.12, with one virtual environment at the root.
 
 ```sh
 uv sync
-uv run pytest                                             # all tests, about 20 s, no hardware or network
-uv run pytest packages/hobo/tests/test_pipeline.py        # one file
-uv run pytest packages/hobo/tests/test_llm.py -k rude_mode  # tests whose name contains this
-uv run ruff check                                         # line length 100
+uv run pytest                                        # ~20 s, no hardware or network
+uv run pytest packages/hobo/tests/test_llm.py -k rude_mode
+uv run ruff check                                    # line length 100
 
-uv run hobo --dry-run            # the server with a pretend home; needs the LLM server and speech models
-uv run bindle                    # the microphone client; start Hobo first
-uv run bindle --wav-in command.wav --wav-out reply.wav   # one turn without a microphone
-uv run hobo-cli --dry-run -v "turn off the kitchen lights"   # text straight to the LLM and tools
-uv run hobo-eval --model A --model B                     # score models on sample commands
-uv run hobo-eval --rude                                  # the same with rude mode on
+uv run hobo --dry-run                                # pretend home; needs the LLM server and speech models
+uv run bindle                                        # start Hobo first
+uv run bindle --wav-in command.wav --wav-out reply.wav
+uv run hobo-cli --dry-run -v "turn off the kitchen lights"
+uv run hobo-eval --model A --model B                 # --rude for rude mode
 ```
 
-The dashboard's page is the one part not in Python: React, Tailwind and shadcn/ui in `packages/hobo/dashboard/`, on Node 24 (`.node-version`; `fnm exec -- npm ...` where the shell's Node is older).
+`hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server at
+`[llm] base_url`; the tests do not.
+
+The dashboard's page is React, Tailwind and shadcn/ui on Node 24 (`fnm exec -- npm ...`
+where the shell's Node is older):
 
 ```sh
 cd packages/hobo/dashboard
 npm install
-npm run dev      # the page with live reload, over a running Hobo's /state
-npm run build    # into packages/hobo/src/hobo/dashboard_dist/
+npm run dev        # live reload over a running Hobo
+npm run build      # into packages/hobo/src/hobo/dashboard_dist/
 npm run lint
-npm run typecheck   # tsc -b: the root tsconfig.json lists no files, only the others
+npm run typecheck
 ```
 
-The built page is in git, so that Hobo runs without Node: after a change to the page, build it and commit `dashboard_dist/` with the change.
+The built page is in git, so Hobo runs without Node: after changing the page, build it
+and commit `dashboard_dist/` with the change.
 
-`hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server (LM Studio or Ollama) at `[llm] base_url` in `config/config.toml`. The tests do not.
-
-Test files have no `__init__.py`, so their basenames must be unique across packages (hence `test_bindle_config.py`). Async tests need no marker (`asyncio_mode = "auto"`).
+Test files have no `__init__.py`, so their basenames must be unique across packages
+(`test_bindle_config.py`). Async tests need no marker.
 
 ## Architecture
 
-Three packages under `packages/`:
+- **`protocol`**: the messages shared by both sides. Its module docstring is the spec of a
+  turn, interruption, holding, turn numbers and speaking unasked: read it before changing
+  either side. `protocol.sounds` has the chime and the ring.
+- **`bindle`**: the client.
+  - `client.py`: a state machine (`OFFLINE`, `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`)
+    driven by microphone frames and Hobo's messages. It reconnects when the link is lost,
+    except after an `error` before `ready` (a wrong token): `run` raises `TurnedAway`.
+  - `audio.py` (microphone and speaker, real or files), `camera.py`, `echo.py` (WebRTC
+    echo cancelling), `wakeword.py` (`hey_hobo.onnx` or the microWakeWord `hey_hobo.tflite`).
+- **`hobo`**: the server.
+  - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
+    its place. `build_engine` loads the models and the home once; each connection gets a
+    `Session`.
+  - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
+    sentence by sentence while the LLM writes, listening for "stop" over it. `Engine` holds
+    what all bindles share; `exclusive` runs each blocking model call in a thread, one at a
+    time per model.
+  - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
+    and starts each tool as soon as its arguments are complete.
+  - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carrying on
+    without any that fail, into a `Home` (tools and a description for the prompt).
+    `fake_home` is the pretend home.
+  - `tools/`: one module per integration, each with `tools()` and usually `describe()`.
+    `lights.py` is one interface over Hue and Plejd (`PartlyDone` when one system fails).
+  - `timers.py`: timers, alarms, reminders and commands for later (`Timer.kind`), kept in
+    `config/timers.json`; `run` rings each in its own task. Added by `build_engine`, not
+    `connect_home`. Much of it corrects the model's calls from what was said; the cases are
+    in `test_timers.py`.
+  - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by a
+    second model (`[vision] model`).
+  - `dashboard.py`: the page at `[server] dashboard_port`, this machine only and read only:
+    `/state`, `/events` (server-sent events, changes only) and `/conversation/<bindle>`.
+  - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
 
-- `protocol`: the message types shared by both sides. Its module docstring is the specification of a turn, of interruption and of turn numbers. Read it before changing either side. `protocol.sounds` holds the sounds and the reading of a WAV file of one's own for each: the chime, which the bindle plays as it starts listening (`[bindle] chime`) and Hobo before a reminder (`[timers] chime`), kept here so the two are the same; and the ring of a timer or an alarm, Hobo's alone (`[timers] ring`, `ring_times`).
-- `bindle`: the client. `client.py` is a state machine (`OFFLINE` until Hobo has taken it, then `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`) driven by microphone frames and by Hobo's messages. It connects again whenever the connection is lost, but not after an `error` before `ready`: Hobo has turned it away, which a wrong token is the reason for, and `run` raises `TurnedAway`, with which `bindle` exits. Each time it starts listening, after the wake word, a question or the wake word over a reply, it plays the chime (`_listening`) and sends the microphone's audio all the same: Silero scores the chime as no speech, and Whisper hears a command word for word with it under the first words, with no echo cancelling. Not with `--wav-in`, whose `--wav-out` is the reply alone. `audio.py` holds the real and the file-based microphone and speaker (which can be paused and played on), `camera.py` the camera, which takes one picture when Hobo asks (`look`), `echo.py` the WebRTC echo canceller, whose reference, what was played, is resampled as one stream (`Resampler`): piece by piece, each 10 ms began afresh and the echo was taken out by 16 dB less, `wakeword.py` openWakeWord with the bundled `hey_hobo.onnx`, or microWakeWord with `hey_hobo.tflite` (`wake_word = "hey_hobo.tflite"`): the same phrase as a microcontroller would run it, kept to compare the two.
-- `hobo`: the server, in layers:
-  - `server.py`: one WebSocket per bindle, by its `id` (the machine's name unless set: a fixed default made every bindle one to Hobo). `build_engine` loads the models and the home once; each connection gets a `Session`. One that connects under a name already connected takes its place, with a warning: right for a bindle back before its old connection was found gone.
-  - `pipeline.py`: `Session` runs one bindle's turns: endpointing (VAD), transcription, the LLM, and speech synthesized sentence by sentence while the LLM is still writing. It also listens for "stop" over a reply. `Engine` holds what all bindles share; `exclusive` runs each blocking model call in a thread, one at a time per model.
-  - `timers.py`: `Timers` keeps the timers, alarms and reminders of all bindles, in `config/timers.json`, and its `run` rings each when it is due, each in a task of its own: saying one waits for its bindle to be free, and must not hold up the others. A write of the file that fails is logged, and the timers ring on from memory. The time of day (`clock_time`) takes "tomorrow" and "morning" or "tonight" from within a few words of the hour said (`_near`), as `utterance` holds what was said before a question the assistant asked as well. One set with a `command` ("turn off the lights in ten minutes") is not said: `Engine._do` gives the command to an assistant of its own then, and nothing can be set for later meanwhile (`doing`), or a timer could set itself again for ever. A command the model made up, with under half its words said by the user (`_made_up`: one word in common kept "start the bedroom lights" from earlier turns), or one that is the timer itself (`_ITSELF`: "wake me up"), is dropped when the timer is set, and the model is told so (`NOTHING_TO_DO`), or its reply would promise what will not be done. Its tools are added by `build_engine`, not by `connect_home`: only Hobo stays up long enough to ring one. Each `Timer` has a `kind` ("timer", "alarm", "reminder", "command"), decided in `set_timer` by what the user said as well as the model's call (`_ALARM`: "set an alarm" came with the name "alarm"; with other times said, the alarm is the one at the hour nearest the word, `_alarm_hours`), and read from the other fields for a file kept from before kinds; it sets the sound (`Timer.sound`), the words and how the dashboard shows it. An alarm can have a `command` too ("and turn on the bedroom lights"): `Engine._ring` does it, then rings, once a bindle is there to ring on. The name the user gives ("call it wake up", `_CALLED`) is taken over the model's, which left it out, and taken out of the command, where the model put it ("call it wake up" as something to do). The dashboard shows a named alarm by its name alone, beside its icon; what is said and what the model is told keep "wake up alarm". `cancel_timer` finds one by its name as it is first ("alarm" is the one with no name, not every alarm), then by its kind, time of day and days (`_which`: "the 8 o'clock alarm", "alarm, at 08:00" as the list gives it), asks which when more than one fit, and says when none does; two alarms both named "alarm" could not be told apart. It takes `at` and `repeat` as well, and ignores what else of `set_timer`'s the model passes on: "the one at 8 o'clock" came as `at` and was refused. One set for a time of day can come back on `days` (`repeat`, read by `_days`), kept only if what was said has a word for it (`_AGAIN`, else `NOT_AGAIN` tells the model). Once rung, `_again` sets it for its next day by the clock's hour and minute; one missed by more than `MISSED_S` is set for its next day unrung. One set for a time of day already taken by one of its kind replaces it, if that one rang once or on any of the same days: "make it recurring" is the alarm just set, set again, and 7 on Mondays and 7 on Thursdays are two. It keeps the name, the command and the days of the one it replaces unless given new ones, as the model passes on the days of one set already though the user said nothing of them ("make the 8 o'clock alarm turn on the kitchen lights"). The model's ways of passing a time on are taken as meant, as the cases in `test_timers.py` came: a day where the time goes (`at: "Sunday"`, `"tomorrow"` or `"weekends"`, with the hour as `hours: 8`) is the day (`_day_names`; "tomorrow", "weekends" and the like, `_WHEN`, are read from what was said or `repeat`), the same time given as `at` and as how long is the time, a time of day sent as how long ("at seven" or "7 p.m." as 19 hours) is the hour the user said (`_clock_said`), said as a time of day ("at", "pm", "o'clock", "7:30") unless the call is for one anyway, and never one said with "hours"; the days the user said it comes back on are taken when the model gives none (`_repeats`), as it left them out of an answer to "what time?"; "weekly" is on the day named or the first one's, and a command said after "remind me" is what to be reminded of (`_reminded_of`). A timer set by its length is due that many seconds from now as a timestamp, not by the clock's time plus the length, which is an hour off when the clocks change in between; and `run` looks at the clock at least every `LOOK_EVERY_S`, as the waits of asyncio stand still while a Mac sleeps.
-  - `vision.py`: `Vision` is the `look` tool. It gets a picture through `Engine._see` and `Session.look`, which asks the bindle that was spoken to and waits for its `image`, and has a second model (`[vision] model`) answer a question about it. The model that talks only sees that answer, as text. Added by `build_engine`, like the timers.
-  - `dashboard.py`: `Dashboard` serves a web page (built from `packages/hobo/dashboard/`, see below) at `[server] dashboard_port`, to this machine only, and what it shows, whole at `/state` and at `/events` as a stream (server-sent events) the page keeps open: everything once, then every `EVENTS_EVERY_S` each part that is no longer what was sent and the lines the log has gained (each has a number, `n`). Every message carries Hobo's time, which the page counts timers down by. `close` cancels the streams, or the server would wait for them. One thing is asked for apart, when someone opens it: `/conversation/<bindle>`, the prompt and the messages the model holds for that bindle (`Assistant.transcript`). It shows: each `Session.status()`, with its `Assistant.status()` (how full the conversation is, and rude mode) as `talk` and the model it wakes with as the bindle said in `hello` (`wake_word`, its file name alone: `model_name` in `wakeword.py`), which the top bar shows for the bindles connected, the last turns with their timings and each tool call's arguments, result (its first `KEPT_RESULT` characters) and running time, `ToolCall.took` (`Engine.turns`, which `Session._respond_inner` adds to), the timers (each with its `kind`, when it comes back, `again`, its `length`, 0 for one set for a time of day, and what it does then: its `command`, or the words it `says`), the home and the end of the log. The home is `rooms()`: each room's lights as their systems last told (`Home.lights`, read without asking anything) with the speaker of the same name (`Home.music`). A speaker has to be asked, which blocks: `_ask_speakers` has `Sonos.playing` run in a thread when what it holds is `MUSIC_EVERY_S` old, started by a page's asking and never waited for, so `/state` answers with what was last heard. It only shows: nothing can be said or changed through it, and it refuses a request under any name but this machine's (`_local`). The page's files are served from `dashboard_dist/` under a content policy that lets it fetch from nowhere but Hobo (`POLICY`), and `_asset` gives out files of `assets` alone: a name can arrive with `%2f` in it.
-  - `turns.py`: `KeptTurns` is the `Engine.turns` of a real home with a dashboard: the last turns, each also written to `config/turns.jsonl` as it is added, and read back at the start. The file is written anew when it has twice as many lines as are kept, counted from the file and not from the turns kept, and is its owner's alone. `build_engine` puts it in; an `Engine` made any other way (a test, `--dry-run`) keeps its turns in memory.
-  - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply and starts each tool the moment its arguments are complete. Works with any OpenAI-compatible server.
-  - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carries on without any that fail, and returns a `Home`: the tools plus a description of rooms and devices that goes into the system prompt. `fake_home` builds the pretend home.
-  - `tools/`: one module per integration. Each exposes `tools()` (a list of `Tool` from `tools/base.py`) and usually `describe()`. `lights.py` is the one light interface over Hue and Plejd (`LightClient`, `Combined`). A change one system makes and another fails is `PartlyDone`, and kept for "undo" all the same.
+## Things that span files
 
-### Things that span files
-
-- **Interruption.** The bindle keeps sending audio after `listening_end`. `Session` transcribes it every 300 ms for "stop" (`cuts_in`, `is_stop`), cancels the turn's task and sends `stop`. A "stop" or "cancel" run into what follows is a command whole ("stop the music", `TAKES_AN_OBJECT`); only one said apart, which Whisper writes with a comma, is cut off. `Assistant._keep_started` stops the tools the round had started and keeps each call with what came of it (`INTERRUPTED` for one still at work), and `_cut_short` closes the conversation with what had been said: a tool call left without its result makes the model server refuse every later request, and the "no, the kitchen" that cut in has to know what it corrects. The own voice heard over a reply is told by whole words: "no" is in "now". Each `wake` carries a turn number that Hobo echoes; the bindle drops messages from an earlier turn. With `pause_on_speech`, `Session._hold` sends `pause` when what has been overheard so far begins with a word that may interrupt (`may_cut_in`: "no", "wait", the name "hobo"), and when the person has finished either `stop`, or `resume` if it was not for Hobo. It does not hold at the first sound of a voice: music in the room then held every reply. Whoever a reply is held for is given longer to finish (`HELD_END_SILENCE_MS`, where a command has `end_silence_ms`): a pause after "no, wait" ended it there, and the words before the pause were answered alone. A whole command heard over a held reply is kept (`_carry`) and answered at the bindle's next `wake` without being listened for again. Every way a turn ends lets go of the hold on both sides without a `resume` (`Session._idle`, `_let_go`; the bindle's `idle`, listening on and `_finish_turn`), and Hobo takes a bindle that has sent no audio for `HOLD_LOST_SECONDS` as holding nothing: a `pause` that reached it after it had played the reply out was let pass. A hold can begin while Hobo is still working, before the reply: the bindle then sends audio over the held reply even without echo cancelling.
-- **Questions.** A reply that ends in a question (`ASKS` in `llm.py`) is listened on after without the wake word (`_asked`, `_answering`). A bare "no" to it (`declines`: "no, thank you", "nothing else", "not now") is not the model's to answer: `Session` goes quiet and `Assistant.declined` puts the "no" and an "Okay." in the conversation, so the question is not left open for the next command to be taken as its answer. The model answered "no" to its own "Would you like help with something else?" with the same question, time after time. "No, the kitchen" is an answer and goes to the model.
-- **Speaking unasked.** `Session.announce` is how Hobo says something no command asked for; a timer that runs out reaches it through `Engine._ring` (an alarm with a command does that first, and says what could not be done after its words), with the `sound` its kind has (`Timer.sound`): "ring" for a timer (`ring_times` rings), "alarm" for an alarm (rings for `alarm_minutes`, until stopped), and the chime for anything else (`Session._sound`). What is said is sent at most `AHEAD_SECONDS` ahead of the bindle's speaker (`_keep_ahead`): five minutes of ringing at once was 14 MB for the bindle to hold. It waits until no command is being heard or answered and, by Hobo's own count of the audio it sent (`_quiet_at`), the bindle's speaker is quiet, then runs as the turn so that "stop" and the wake word cut it off like a reply. After the wake word and a command it is said again, with the chime and not the ring, which was heard; after the wake word and "stop" it is not (`_woke_over`, `_stopped`): ten rings for a "hey hobo, stop" were too much. Its messages carry no turn number. The bindle needed no change for it, and the protocol's docstring says what a bindle must do.
-- **Tools.** A handler is an async function that returns a string for the LLM. It raises `ToolError` for a failure the LLM should explain; `final=True` also stops further tool calls that turn. A tool with `speaks=True` (`look`) gives the reply itself when it is the one thing asked for: what it passes to `say` is spoken while it is being made, and the LLM is not asked to reword it. A plain request to look (`asks_to_look` in `llm.py`: "what do you see", "what are you seeing") is not the model's to decide: `Assistant.ask` calls `look` itself (`_call`) and puts the call in the conversation as the model would have. After a few stock answers the model took the question for small talk and said it had no camera. Anything else about what is in front of it, or a look asked for with something else, is still the model's. `match_name` in `tools/base.py` resolves spoken names to devices. A genre ("play some jazz") is not the model's to recognize either: `_genre` in `tools/sonos.py` knows the common ones (`GENRES`) whatever `kind` the model sends, and `_pick_playlist` then takes a playlist of Spotify's own before anyone else's. The `utterance` context variable holds what the user actually said, for tools that must not rely on the LLM's paraphrase, and `asker` which bindle they said it to.
-- **The bindle's room.** A bindle says which room it is in (`[bindle] room`, `room` in `hello`), and what is asked for with no room named is meant for there. `Session` gives it to its `Assistant` (`room`), which sets the `here` context variable for the tools and adds a last line to the system prompt (`IN_ROOM`) about lights and scenes: those are the model's to name. Music is not: the model is to leave the room out, and `Sonos._speaker` works out which is meant: music is started in the user's room, and "pause", "next" and the volume are for the music there if it is on, else wherever it is. A speaker that does not answer is left out of that (`_states`, `_name_of`), or one that is unplugged failed those commands in every room. The user's room given by the model without having been said is dropped (`_named`), or "pause the music" would pause a silent room. "Everywhere" or "all rooms" in what was said counts where the model left it out (`_everywhere`), but not in a part about the lights, nor over a room the user said: "lights everywhere and jazz in the kitchen" played jazz in every room. A room the user said (`_said`) for new music leaves the rooms it plays with (`sonos_play_music`): played to the whole group, "Metallica in the kitchen and Pink Floyd in the bedroom" ended with Pink Floyd everywhere. A pause for such a room is the same (`_leave`), as the rooms of a group play one stream, and "play" there puts it back with them (`_rejoin`, by `_left`). With no room said, both are for the user's room's group. Music is found before the rooms are grouped for it. A scene that several rooms have is the user's room's (`activate_scene`). A timer's command is done for the room of the bindle it was set from, if that is still connected (`Engine._do`). `IN_A_ROOM` in `evaluate.py` holds the cases.
-- **Adding a tool** costs the LLM speed and accuracy. Add a stand-in to `fakes.py` and cases to `CASES` in `evaluate.py`, and run `uv run hobo-eval`. Prompt changes in `llm.py` (`SYSTEM`, and `RUDE` with `--rude`) are judged the same way: the roadmap records rewordings that fixed one case and broke others. The score moves by a command from run to run.
-- **Context.** `Assistant._forget_old` drops the oldest half of a conversation when it is long (`max_messages`) or, by the model server's count of tokens in the last turn (`_used`), takes more than `FULL` of the model's context (`[llm] context`, which `_warm_up` in `server.py` asks LM Studio for). `ask` starts afresh and tries once more if the server refuses a prompt as too long all the same.
-- **Prompt order.** `Assistant.system` puts what rarely changes first so the model server's prompt cache survives. The time is a tool and not a prompt line for the same reason; a bare greeting gets the part of the day added to the user's message (`with_the_hour`).
-- **Rude mode.** It words the reply and nothing else. `Assistant._answer` handles the command as ever but keeps the reply unheard; the moment one begins it says a groan picked from `GROANS`, and `_reword` then asks the model, in a request of its own (`RUDE`, `RUDE_EXAMPLES`, a name from `NAMES`), to word the reply rudely. That is what is said and what `Turn.reply` holds; the conversation keeps the reply as it was first given (`Turn.kept`), so tools are chosen as in normal mode. A tool that speaks (`look`) is given `_unheard` to speak to in place of the bindle, the groan is said as it starts, and what it found is reworded in the same way (`_found`): the camera's answer was said politely. Insults in the system prompt cost commands: the roadmap has the numbers. `spoken` in `tts.py` takes a written `*sigh*` and stray asterisks out of what the voice is given. The model switches it on (`set_mode`), but the way out is not left to it: while it is on, `Assistant.ask` itself takes "normal mode", "stop being rude" or any mode asked to end (`LEAVES_RUDE`) and answers without the model. "Rude mode" is heard as "Brood Mode", and nothing in the conversation tells the model which mode it is in, so it said it was in normal mode already.
-- **The dashboard's page.** `src/lib/state.ts` holds the shape of what is shown and listens to `/events` (`useHobo`), putting each part that arrives in place of the one it had; a field added to `Dashboard.state` is added there too. A stream silent for `SILENT_MS` is taken as lost, though the browser still holds it, and opened anew: Hobo writes at least every `QUIET_S`, and `test_dashboard.py` checks the one is well over the other. `App.tsx` puts each part of the page in a `Guard` (`src/components/guard.tsx`), which says in its place that it failed, and tries again when that part is sent anew: React otherwise takes the whole page away for one part that fails. `src/panels/` has one file for each part of the page, and `src/components/ui/` are shadcn's components, added with `npx shadcn@latest add <name>` and not edited by hand. What is shown was said in a room or written by a model, so it goes in as text and never as HTML, which `test_dashboard.py` checks in the page's source. The page is black and white with one colour, cyan, for what is alive or lit: a bindle at work, a light that is on, the chart (`--highlight` in `index.css`, and `--chart-1`, its step for the chart's marks, with `--chart-2`, the blue beside it, for the chart's second part: a pair checked for those who see colours differently; `panels/speed.tsx`, on shadcn's chart, which is Recharts: the time to the first word as a line in the text's colour, and its two parts as lines of their own under it, not stacked, so each can be read off the axis; and a ring, no line, where the command was carried out, `done_ms`: the last of the turn's tools that worked had finished, `Turn.done_at`, by each `ToolCall.ended`). Amber and red stay for what is wrong. It is kept quiet on purpose: a row shows little and opens to the rest. A turn is what was heard, the reply, its time to the first word and a bar of where the time went, in the chart's two colours and as long as the turn took beside the longest shown (`Bar` in `panels/turns.tsx`), and opens to the times in figures and its tools; a room is one line, and opens to its lights and speaker, each by its icon, the speaker by name and volume alone. What plays is a panel of its own (`Playing` in `panels/home.tsx`), once for each group of rooms (`groups`: every speaker of a group says the same, and with whom); `Sonos.playing` sends the title and artist apart for it. The tools have a panel of their own (`Tools`). A timer is shown by its kind's icon (`panels/timers.tsx`): one set by how long counts down, one set for a time of day shows that time and, under it, the days it comes back on or the one day it rings: an alarm looked like any timer. Pointed at, a timer shows what it does then (shadcn's tooltip, with its `TooltipProvider` in `main.tsx`): the command it runs, or that it runs none and what it says, as a model fills in commands no one asked for. `home.description`, the home as the model is told it, is still in `/state` and no longer on the page. Fonts and icons come from npm packages and are built in: the content policy stops anything fetched from elsewhere.
-- **Tests use stand-ins, not mocks of libraries.** `hobo/fakes.py` is the pretend home, also used by `--dry-run` and `hobo-eval`; it records actions in a log that tests and eval cases assert on, each once the tool has carried it out (not one it refused). `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo; its speaker drains as the real one does, and `test_bindle_audio.py` holds the two to the same tests (`either`). `test_bindle_with_hobo.py` runs the real bindle against the real `server.handle` and `Session` over an in-memory connection.
+- **Interruption.** After `listening_end` the bindle keeps sending audio, and `Session`
+  transcribes it every 300 ms for "stop" (`cuts_in`). "Stop the music" is a whole command
+  (`TAKES_AN_OBJECT`). A cut-off turn stops its tools and keeps their calls in the
+  conversation (`_keep_started`, `_cut_short`): a call left without a result makes the
+  model server refuse every later request.
+- **Holding** (`pause_on_speech`): `_hold` pauses a reply on "no", "wait" or "hobo"
+  (`may_cut_in`), then sends `stop` or `resume`. A command heard whole over a held reply is
+  answered at the next `wake` (`_carry`). Every way a turn ends lets go of a hold on both
+  sides.
+- **Not the model's to decide.** Code handles what the model got wrong time after time:
+  a bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
+  do you see" (`asks_to_look`), genres (`_genre`) and which room the music is in
+  (`Sonos._speaker`).
+- **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
+  tools that must not trust the model's paraphrase), `asker` (which bindle), `here` (its
+  room) and `say`.
+- **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`) waits until the
+  bindle is free and its speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and
+  the wake word cut it off, and sends at most `AHEAD_SECONDS` ahead.
+- **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
+  a failure the LLM should explain (`final=True` stops further calls). A tool with
+  `speaks=True` (`look`) speaks its own reply. `match_name` resolves spoken names.
+- **Timers** set by length are due at a timestamp, and `run` looks at the clock every
+  `LOOK_EVERY_S`: asyncio's waits stand still while a Mac sleeps. Nothing can be set for
+  later while a timer's command runs (`doing`), or it could set itself again for ever.
+- **The bindle's room.** `room` in `hello` becomes `Assistant.room`, `here`, and a prompt
+  line for lights and scenes (`IN_ROOM`). The room for music is worked out by
+  `Sonos._speaker`, not the model. The cases are `IN_A_ROOM` in `evaluate.py`.
+- **Adding a tool or changing the prompt** costs speed and accuracy. Add a stand-in to
+  `fakes.py` and cases to `CASES` in `evaluate.py`, and run `hobo-eval`. The score moves
+  by a command from run to run; the roadmap lists rewordings that broke other cases.
+- **Context.** `_forget_old` drops the oldest half of a conversation when it is long or
+  past `FULL` of the context (`[llm] context`, asked of LM Studio at startup).
+- **Prompt order.** `Assistant.system` puts what rarely changes first, for the model
+  server's prompt cache; the time is a tool, not a prompt line.
+- **Rude mode** words the reply and nothing else: the command runs as normal, a groan
+  (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
+  conversation keeps the reply as first given (`Turn.kept`). Insults in the system prompt
+  cost commands: the roadmap has the numbers.
+- **The dashboard's page.** `src/lib/state.ts` mirrors `Dashboard.state` (add a new field
+  there too) and listens to `/events`. Each panel in `src/panels/` sits in a `Guard`.
+  `src/components/ui/` is shadcn's: add with `npx shadcn@latest add <name>`, never edit by
+  hand. What is shown goes in as text, never HTML (`test_dashboard.py` checks). Black and
+  white, cyan (`--highlight`) for what is alive or lit, amber and red for what is wrong.
+  The content policy (`POLICY`) blocks anything not served by Hobo, so fonts and icons come
+  from npm.
+- **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
+  `--dry-run` and `hobo-eval`), with a log of actions to assert on.
+  `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
+  `test_bindle_with_hobo.py` runs the real bindle against the real server in memory.
 
 ## Configuration and files
 
-- `config/config.toml` is in git. `config/secrets.toml`, `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json` and `turns.jsonl` are not; the setup commands write them. `HOBO_CONFIG_DIR` moves the folder, which otherwise is `config/` under the current directory, so run commands from the repository root.
-- `models/` (voice model, wake word training data) and `rec/` are not in git.
-- `tools/train_wake_word.py` is a standalone uv script with its own dependencies, not part of the workspace. It downloads about 28 GB and runs for an hour or two; do not run it casually. `tools/train_micro_wake_word.py` beside it trains the microWakeWord model on the same clips (it imports the first script for them) and its `test` prints the two models side by side.
-- Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket connections that send an `Origin` header (a browser).
+- `config/config.toml` is in git. `secrets.toml`, `sonos_tokens.json`, `plejd_site.json`,
+  `memory.json`, `timers.json` and `turns.jsonl` are not. `HOBO_CONFIG_DIR` moves the
+  folder, which is `config/` in the current directory: run commands from the repo root.
+- `models/` and `rec/` are not in git.
+- `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
+  scripts that download about 28 GB and run for hours: do not run them casually.
+- Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket
+  connections that send an `Origin` header.
 
 ## Style
 
-Python code follows [PEP 8](https://peps.python.org/pep-0008/), except that lines may be up to 100 characters (`[tool.ruff]` in `pyproject.toml`).
-
-Comments and docstrings say why, in plain words, and the code relies on them: keep that up when changing behaviour.
-
-After every feature added or bug fixed, read `README.md`, `roadmap.md` and this file and bring them up to date with the change before calling it done: what a user can say or set goes in the README, what was done (and what was tried and dropped) on the roadmap, with the open item it settles moved to Done, and how the code now works here.
-
-Commit messages follow Conventional Commits with the package as scope (`feat(bindle): ...`).
+- PEP 8, with lines up to 100 characters.
+- Comments and docstrings say why, in plain words, and the code relies on them: keep them
+  true when behaviour changes. That is where the detail goes.
+- After a feature or fix, update `README.md` (what a user can say or set), `roadmap.md`
+  (done, tried and dropped, the open item moved to Done), and this file when the
+  architecture or a rule that spans files changes, in a line or two.
+- Conventional Commits with the package as scope (`feat(bindle): ...`).
