@@ -807,13 +807,14 @@ async def test_a_timer_or_an_alarm_rings_before_it_is_said(unasked, ring, times,
     assert b"".join(m for m in sent if isinstance(m, bytes)) == before + b"Time is up."
 
 
-async def test_an_alarm_rings_for_as_long_as_it_is_set_to(unasked):
+@pytest.mark.parametrize("sound", ["alarm", "ring"])
+async def test_an_alarm_and_a_timer_ring_for_as_long_as_they_are_set_to(unasked, sound):
+    # A timer too: ten rings are over before someone in another room comes.
     session, sent, _ = _session("unused", "unused", [])
     # A ring of the stand-in is b"ring ", five bytes: a tenth of a millisecond.
     session.engine.cfg.timers.alarm_minutes = 3.5 * 5 / 2 / 24000 / 60
-    assert await session.announce("This is your alarm.", sound="alarm")
-    assert b"".join(m for m in sent if isinstance(m, bytes)) == (
-        b"ring " * 4 + b"This is your alarm.")
+    assert await session.announce("Time is up.", sound=sound)
+    assert b"".join(m for m in sent if isinstance(m, bytes)) == b"ring " * 4 + b"Time is up."
 
 
 async def test_what_is_said_unasked_is_sent_no_further_ahead_than_it_needs(unasked, monkeypatch):
@@ -836,6 +837,7 @@ async def test_what_is_said_unasked_is_sent_no_further_ahead_than_it_needs(unask
 
 async def test_what_rang_and_the_wake_word_cut_off_is_said_again_after_the_chime(unasked):
     session, sent, assistant = _session("lights off", "Done.", ["end"])
+    session.engine.cfg.timers.ring_times = 10
     spoken = iter([bytes(48000), b"Done.", b"Time is up."])
     session.engine.tts.synthesize = lambda text: next(spoken)
     saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
@@ -851,6 +853,7 @@ async def test_what_rang_and_the_wake_word_cut_off_is_said_again_after_the_chime
 
 async def test_the_wake_word_and_stop_over_what_rang_end_it(unasked):
     session, sent, assistant = _session("Stop.", "unused", ["end"])
+    session.engine.cfg.timers.ring_times = 10
     session.engine.tts.synthesize = lambda text: bytes(48000)
     saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])

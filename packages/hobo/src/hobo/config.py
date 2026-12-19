@@ -94,8 +94,11 @@ class TimersConfig:
     # two beeps, false for the chime in its place, or the path of a WAV file (16-bit) for
     # one ring of that.
     ring: bool | str = True
-    ring_times: int = 10  # how many times a timer rings
-    # An alarm rings until it is stopped, for at most this long, and then is said.
+    # How many times a timer rings. 0: until it is stopped, as an alarm does; ten rings
+    # are over before someone in another room comes.
+    ring_times: int = 0
+    # An alarm, and a timer with no `ring_times`, rings until it is stopped, for at most
+    # this long, and then is said.
     alarm_minutes: float = 5.0
     # The sound before a reminder is said, and anything else Hobo says unasked: true for
     # the two notes a bindle plays as it listens, false for none, or the path of a WAV

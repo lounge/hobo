@@ -645,8 +645,8 @@ class Session:
     async def announce(self, text: str, wanted: Callable[[], bool] = lambda: True,
                        sound: str = "chime") -> bool:
         """Say something nobody asked for, such as that a timer has run out: after the
-        `sound`, which is "chime", "ring" (a timer's, a number of times) or "alarm" (the
-        ring, until it is stopped).
+        `sound`, which is "chime", "ring" (a timer's: `[timers] ring_times` times, or as an
+        alarm's if that is 0) or "alarm" (the ring, until it is stopped).
 
         It waits until no command is being heard or answered and the bindle's speaker is
         quiet, so it can take a while; `wanted` is asked then whether it still is to be
@@ -733,9 +733,11 @@ class Session:
         t = self.engine.cfg.timers
         if sound not in ("ring", "alarm") or t.ring is False:
             return chime(rate, t.chime)
-        if sound == "ring":
+        if sound == "ring" and t.ring_times > 0:
             return ring(rate, t.ring, t.ring_times)
-        # An alarm rings until it is stopped, but not for ever: nobody may be there.
+        # An alarm rings until it is stopped, and so does a timer unless it is given a
+        # number of rings: ten are over before someone in another room comes. But not
+        # for ever: nobody may be there.
         once = ring(rate, t.ring, 1)
         return once * max(1, math.ceil(t.alarm_minutes * 60 * rate * 2 / max(1, len(once))))
 

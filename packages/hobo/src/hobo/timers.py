@@ -121,8 +121,8 @@ class Timer:
     @property
     def sound(self) -> str:
         """How it is rung, by `Session.announce`. An alarm rings until it is stopped, as
-        one by the bed does; a timer rings a number of times, as one on a stove does; a
-        reminder only chimes, as one on a phone does."""
+        one by the bed does; a timer too, unless `[timers] ring_times` gives it a number
+        of rings, as one on a stove has; a reminder only chimes, as one on a phone does."""
         return {"alarm": "alarm", "timer": "ring"}.get(self.kind, "chime")
 
     def announcement(self) -> str:

@@ -220,6 +220,7 @@ async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monke
     monkeypatch.setattr("hobo.pipeline.ring", lambda rate, sound, times: RING * times)
     timers = Timers()
     rig, assistant, ends = _rig([], timers=timers)
+    rig.engine.cfg.timers.ring_times = 10  # not until it is stopped: nobody is there
     rig.audio._frames.clear()  # nobody says a word
     ticking = asyncio.create_task(timers.run())
     rig.start()
