@@ -1123,12 +1123,15 @@ class Sonos:
                 },
                 self.sonos_volume,
             ),
+            # "The music playlist" is for qwen3.5-35b-a3b. qwen3-8b lost commands with it,
+            # and has the wording before it on feature/hobo-pc-qwen-8b.
             Tool(
                 "sonos_play_music",
                 "Start specific music by name: one of the user's playlists, or an artist, "
                 "album, song, radio station or genre. Use whenever the user names what to play "
                 "or says playlist, album, artist, song or station: 'start the playlist music' "
-                "is name='music', kind='playlist'. Pass the name as the user said it.",
+                "and 'the music playlist' are name='music', kind='playlist'. Pass the name as "
+                "the user said it.",
                 {
                     "type": "object",
                     "properties": {

@@ -776,10 +776,14 @@ class Timers:
                         "reminder": {"type": "string",
                                      "description": "For 'remind me to ...': what to remind "
                                                     "the user of, e.g. 'call mom'"},
+                        # Its example is for qwen3.5-35b-a3b. qwen3-8b lost commands with
+                        # it, and has the wording before it on feature/hobo-pc-qwen-8b.
                         "command": {"type": "string",
                                     "description": "What to do then, in the user's words "
                                                    "without the time: 'turn off the bedroom "
-                                                   "lights'"},
+                                                   "lights'. 'An alarm for 7 and turn on the "
+                                                   "lights' is one call, with the lights as "
+                                                   "its command"},
                         "repeat": {"type": "string",
                                    "description": "Only if the user said it comes back: "
                                                   "'daily', 'weekdays', 'weekends' or days, "
