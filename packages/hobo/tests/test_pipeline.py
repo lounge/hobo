@@ -137,7 +137,8 @@ async def test_the_next_command_is_waited_for_less_long_than_one_after_the_wake_
 
 
 async def test_keep_listening_takes_the_next_command_without_the_wake_word():
-    session, sent, assistant = _session("lights off", "Done.", ["end", "end", "end", "timeout"])
+    session, sent, assistant = _session("lights off", "Done.",
+                                        ["end", "end", "end", "end", "timeout"])
     session.engine.cfg.conversation.keep_listening = True
     await session.on_wake()
     await session.on_audio(b"a")
@@ -150,12 +151,15 @@ async def test_keep_listening_takes_the_next_command_without_the_wake_word():
     await session._turn
     assert assistant.asked == ["lights off", "and the kitchen"]
 
-    # Nothing was asked, so "okay" is no answer: it ends the exchange.
-    session.engine.stt.transcribe = lambda pcm: "Okay."
-    await session.on_wake(follow_up=True)
-    await session.on_audio(b"a")
-    await session._turn
-    assert assistant.asked == ["lights off", "and the kitchen"] and sent[-1] == {"type": "idle"}
+    # Nothing was asked, so "okay" is no answer: it ends the exchange. So does "yes",
+    # which music and talk in the room were heard as.
+    for heard in ("Okay.", "Yes."):
+        session.engine.stt.transcribe = lambda pcm, heard=heard: heard
+        await session.on_wake(follow_up=True)
+        await session.on_audio(b"a")
+        await session._turn
+        assert assistant.asked == ["lights off", "and the kitchen"]
+        assert sent[-1] == {"type": "idle"}
 
     # And so does saying nothing.
     await session.on_wake(follow_up=True)
@@ -303,6 +307,9 @@ async def _until(check, seconds=2.0):
     ("30", False, True), ("30%.", True, True), ("2.", True, True), ("Volume 20.", False, True),
     ("", False, False), ("...", True, False), ("Uh.", True, False), ("Thanks!", True, False),
     ("Okay.", False, False), ("Okay.", True, True),
+    # Music and talk heard as "Yes." are no command; to a question it is the answer.
+    ("Yes.", False, False), ("Yes.", True, True), ("Yeah!", True, True), ("Yep.", False, False),
+    ("Yes, the kitchen.", False, True),
 ])
 def test_a_spoken_number_is_a_command_but_a_filler_is_not(text, answering, command):
     assert is_command(text, answering) is command

@@ -57,12 +57,14 @@ LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it wa
 KEPT_RESULT = 2000
 
 
+# A lone "yes" too: with `keep_listening`, music and talk in the room were heard as "Yes."
+# and answered.
 FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
-           "thank you", "thanks", "bye", "yeah", "so", "well"}
+           "thank you", "thanks", "bye", "yes", "yeah", "yep", "yup", "so", "well"}
 
 
 # Not a command by itself, but a real answer to a question the assistant asked.
-ANSWERS = {"okay", "ok"}
+ANSWERS = {"okay", "ok", "yes", "yeah", "yep", "yup"}
 
 
 # Said to make the assistant stop talking, and nothing else: no answer is wanted.
