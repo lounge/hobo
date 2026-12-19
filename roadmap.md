@@ -36,7 +36,7 @@ run; the last full run was 119 of 121 with `qwen3-8b`.
 
 - [x] Timers, alarms and reminders: by length or time of day, named, recurring on chosen days, listed, cancelled by name, time or days, kept across restarts
 - [x] Something to do later ("turn off the lights in ten minutes"), and alarms that do something as they ring
-- [x] Timers beep, alarms ring until "stop", reminders chime; each sound can be a WAV file of one's own
+- [x] Timers and alarms ring until "stop" (a timer a number of times if `ring_times` says), reminders chime; each sound can be a WAV file of one's own
 - [x] Said on the bindle they were set from, once it is free, side by side with other bindles' timers
 - [x] Right across clock changes and a sleeping Mac
 - [x] The model's odd ways of passing a time (`at: Sunday`, 19 hours for "at seven") are taken as meant; commands it made up are dropped and it is told
@@ -94,7 +94,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Timers
 
-- [ ] A timer that rings until stopped, as an alarm does: ten rings are missed by someone out of the room
 - [ ] Skip one day of a recurring alarm ("no alarm tomorrow")
 - [ ] "Wake me at 7" said at noon is 7 pm, the next seven; only a recurring alarm is taken for the morning
 - [ ] Reminders beyond the coming week ("on the 3rd")

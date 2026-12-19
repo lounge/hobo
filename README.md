@@ -86,8 +86,9 @@ with 16384 and set `[llm] context` to match. Hobo warns at startup if it is shor
 
 ### Timers
 
-- They ring on the bindle they were set from. Alarms ring until "stop" (at
-  most `alarm_minutes`); reminders chime, then speak.
+- They ring on the bindle they were set from. Timers and alarms ring until
+  "stop" (at most `alarm_minutes`; `ring_times` gives a timer that many rings
+  instead); reminders chime, then speak.
 - "Every day", "weekdays", "weekends" or named days make one recurring, but
   only if you say so. Recurring alarms are in the morning unless you say "pm".
 - "At seven" is the next seven o'clock. Say "7 pm" or "in the morning" to pick.

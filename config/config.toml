@@ -98,8 +98,10 @@ model = "qwen/qwen3.5-9b"   # the model that looks at the picture, on the same s
 ring = true             # the sound a timer or an alarm rings with before it is said: two
                         # beeps. false: the chime in its place; or the path of a WAV file
                         # (16-bit) for one ring of your own
-ring_times = 10         # how many times a timer rings; "stop" or "hey hobo, stop" ends it
-alarm_minutes = 5       # an alarm rings until it is stopped, for at most this long
+ring_times = 0          # how many times a timer rings; 0: until it is stopped, as an alarm.
+                        # "stop" or "hey hobo, stop" ends it
+alarm_minutes = 5       # an alarm, and a timer with no ring_times, rings until it is
+                        # stopped, for at most this long
 chime = true            # the sound before a reminder is said: two soft notes. false: just
                         # the words; or the path of a WAV file (16-bit) to play in its place
 
