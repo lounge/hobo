@@ -62,7 +62,6 @@ function Fill({ talk }: { talk: Talk }) {
 function One({ bindle }: { bindle: Bindle }) {
   const more = [
     bindle.room && "in " + bindle.room,
-    bindle.speaks_in && "replies on Sonos",
     bindle.camera && "camera",
   ].filter(Boolean)
   return (
