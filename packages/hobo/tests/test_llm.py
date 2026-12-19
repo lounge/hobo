@@ -151,7 +151,7 @@ async def test_the_model_can_ask_for_the_time():
                             [_chunk("Five past seven.")])
     assistant, _ = _assistant(client)
     turn = await assistant.ask("what time is it")
-    assert turn.calls[0].result == "Sunday 6 December 2026, 07:05"
+    assert turn.calls[0].result == "Sunday 6 December 2026, 07:05. Say the time as written."
 
 
 async def test_a_long_conversation_loses_its_oldest_half_at_a_user_message():

@@ -309,7 +309,9 @@ class Assistant:
         # command changes how it reads some of them, and differently each minute.
         async def get_time() -> str:
             now = self.now()
-            return f"{now:%A} {now.day} {now:%B %Y}, {now:%H:%M}"
+            # Said as it is: a model that moved it to a 12-hour clock made 03:55 "3:55
+            # PM", even with "at night" after it.
+            return f"{now:%A} {now.day} {now:%B %Y}, {now:%H:%M}. Say the time as written."
 
         return Tool("get_time", "The current time, date and weekday.",
                     {"type": "object", "properties": {}}, get_time)
