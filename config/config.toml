@@ -13,8 +13,10 @@ model = "qwen/qwen3-8b"
 temperature = 0.0
 extra_body = { reasoning_effort = "none" }   # no "thinking" before answering; it costs seconds
 timeout_s = 30          # longest wait for the server to start or go on answering
-# context = 16384       # tokens the model is loaded with room for; the conversation is cut
-                        # back before it fills them. Not needed with LM Studio, which is asked
+# context = 16384       # tokens of context; the conversation is cut back before it fills
+                        # them. LM Studio is told to load the model with this many (16384
+                        # without), and Hobo keeps both models loaded there. Another server
+                        # must be told itself
 # api_key: only for a server that asks for one. It goes under [llm] in secrets.toml.
 
 [stt]
@@ -89,8 +91,8 @@ camera = 1              # the camera "what do you see?" looks through: its numbe
 [vision]
 model = "qwen/qwen3.5-9b"   # the model that looks at the picture, on the same server as
                             # the one that talks. Without it the assistant cannot see.
-                            # Have the server keep both loaded: swapping them in and out
-                            # takes seconds each time
+                            # Hobo keeps both loaded in LM Studio; have another server
+                            # do so: swapping them in and out takes seconds each time
 
 [timers]
 ring = true             # the sound a timer or an alarm rings with before it is said: two

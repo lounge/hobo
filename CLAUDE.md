@@ -74,6 +74,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     in `test_timers.py`.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by a
     second model (`[vision] model`).
+  - `lmstudio.py`: `Keeper` loads both models through LM Studio's API before the warm-up
+    (a model loaded just in time gets 4096 tokens and is evicted), and every minute
+    after. It reloads one only while `Engine.idle`; other servers are left alone.
   - `dashboard.py`: the page at `[server] dashboard_port`, this machine only and read only:
     `/state`, `/events` (server-sent events, changes only) and `/conversation/<bindle>`.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
@@ -112,7 +115,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `fakes.py` and cases to `CASES` in `evaluate.py`, and run `hobo-eval`. The score moves
   by a command from run to run; the roadmap lists rewordings that broke other cases.
 - **Context.** `_forget_old` drops the oldest half of a conversation when it is long or
-  past `FULL` of the context (`[llm] context`, asked of LM Studio at startup).
+  past `FULL` of the context (`cfg.llm.context`, shared by all assistants, which `Keeper`
+  sets to what LM Studio has loaded and changes when that does).
 - **Prompt order.** `Assistant.system` puts what rarely changes first, for the model
   server's prompt cache; the time is a tool, not a prompt line.
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan

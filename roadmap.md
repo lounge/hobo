@@ -61,6 +61,10 @@ run; the last full run was 119 of 121 with `qwen3-8b`.
 - [x] Live over server-sent events; React and shadcn/ui, with the built page in git
 - [x] The last 50 turns kept in `config/turns.jsonl`
 
+### LM Studio
+
+- [x] Hobo loads both models there itself, the one that talks with room for a conversation, and again if LM Studio restarts or the model is loaded anew with less; a change of context is followed without a restart
+
 ### Testing
 
 - [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
@@ -75,6 +79,7 @@ Most prompt rewordings that fixed one case broke another.
 - **Rude mode, insults in the system prompt:** three music commands lost once a speaker was called Living Room, and each rewording that mended one broke another. `qwen3-14b` with them did 37 of 80
 - **Rude mode, other tries:** the rude request at the end of the conversation (read aloud one time in four), a higher temperature (two commands lost), a sigh made of noise
 - **`set_timer`'s command as "only if the user said something to do":** two other cases then failed 10 in 10
+- **One model to talk and to look:** 68 of 74 against 72, three times slower
 
 ## Talking
 
@@ -112,7 +117,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Camera
 
-- [ ] Keep the vision model loaded without a hand: `lms load` lasts until LM Studio restarts. One model for both scored 68 of 74 against 72, three times slower
 - [ ] A look takes about 3 s: 1.3 s for the camera's exposure, 0.8 s for the model. Warming the camera at the wake word would save most, but light it every command
 - [ ] Choose the camera by name, not number
 - [ ] Act on a picture nobody asked for (motion, a doorbell)
@@ -137,5 +141,4 @@ Most prompt rewordings that fixed one case broke another.
 - [ ] The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - [ ] A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A command said over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room
-- [ ] Load the model with enough context without a hand (LM Studio gives 4096), and follow a change without a restart
 - [ ] Tidy the long parts, once a bindle has run on its own hardware for a while, least risky first: the music half of `sonos.py`, the camera out of `Session`, `Assistant._answer`, holding and overhearing out of `Session`, and `_say_unasked` with a reply's `speak`

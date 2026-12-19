@@ -77,8 +77,10 @@ in `config/secrets.toml`, which is not in git.
 | `[server] dashboard_port` | The [dashboard](#dashboard)'s port, 8767. `0` for none. |
 
 **Give the model room.** The prompt is about 2600 tokens and LM Studio
-defaults to a 4096 context. Load with more:
-`lms load <model> --context-length 16384`. Hobo warns at startup if it is short.
+defaults to a 4096 context. Hobo loads its models in LM Studio itself, the one
+that talks with 16384 tokens (`[llm] context` for another number), and loads
+them again if LM Studio restarts. Another server must be told: load the model
+with 16384 and set `[llm] context` to match. Hobo warns at startup if it is short.
 
 ## Features
 
@@ -99,8 +101,8 @@ Needs `camera` under `[bindle]` and a vision `model` under `[vision]`.
 
 - **Mac:** leave it at `1`. That is the iPhone while Continuity Camera offers
   it, and the Mac's own camera otherwise.
-- **Keep both models loaded** (`lms load <vision model>`), or a look takes ten
-  seconds, not three.
+- **Both models stay loaded**, or a look takes ten seconds, not three. Hobo sees
+  to that in LM Studio; another server must keep them loaded itself.
 - **Privacy:** a picture is taken only when asked for, goes only to Hobo and the
   vision model, and is not kept.
 
