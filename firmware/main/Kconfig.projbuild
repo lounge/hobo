@@ -1,0 +1,11 @@
+menu "Hobo's bindle"
+
+config BINDLE_RECORDED_COMMAND
+    bool "Send a recorded command once Hobo is ready"
+    default y
+    help
+        Until the board's microphone is read: "What time is it?" in Hobo's own voice
+        (command.pcm, 16 kHz 16-bit mono), sent once after `ready` as the microphone
+        would send it, to try the link, the protocol and Hobo end to end.
+
+endmenu

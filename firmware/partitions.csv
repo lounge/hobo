@@ -1,0 +1,11 @@
+# The board's flash, 16 MB. hobo-board-setup finds `bindle` and `chime` by name, and
+# writes the settings and the chime there (hobo/board.py has their layout). Two app
+# partitions, for updates over Wi-Fi later, each kept whole while the other is written.
+# Name,   Type, SubType,   Offset,   Size
+nvs,      data, nvs,       0x9000,   0x6000
+otadata,  data, ota,       0xf000,   0x2000
+phy_init, data, phy,       0x11000,  0x1000
+bindle,   data, nvs,       0x12000,  0x6000
+chime,    data, undefined, 0x18000,  0x3b000
+ota_0,    app,  ota_0,     0x60000,  0x300000
+ota_1,    app,  ota_1,     0x360000, 0x300000

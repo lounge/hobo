@@ -1,0 +1,6 @@
+# Under QEMU, which has Ethernet (OpenCores) and no Wi-Fi: see README.md.
+CONFIG_ETH_USE_OPENETH=y
+# Nor USB: the USB-serial port's monitor would wait at startup for ever, for a clock
+# calibration QEMU does not emulate. Its console is the UART.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+# CONFIG_USJ_ENABLE_USB_SERIAL_JTAG is not set
