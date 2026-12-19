@@ -19,7 +19,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["packages"]
+testpaths = ["packages", "firmware/tests"]
 
 [tool.ruff]
 line-length = 100
