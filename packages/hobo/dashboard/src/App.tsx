@@ -121,7 +121,11 @@ function Dashboard({ onRefused }: { onRefused: () => void }) {
           <div className="grid items-start gap-6 lg:grid-cols-3">
             <div className="grid min-w-0 gap-6">
               <Guard name="The bindles" data={state.bindles}>
-                <Bindles bindles={state.bindles} away={state.away} />
+                <Bindles
+                  bindles={state.bindles}
+                  away={state.away}
+                  now={state.now}
+                />
               </Guard>
               <Guard name="The timers" data={state.timers}>
                 <Timers timers={state.timers} now={state.now} />

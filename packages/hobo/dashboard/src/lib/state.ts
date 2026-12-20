@@ -25,6 +25,9 @@ export type Bindle = {
   room: string
   /** The file name of the model it wakes with; "" from a bindle that does not say. */
   wake_word: string
+  /** When it connected, in seconds since 1970: how long it has been up, as Hobo sees it.
+   * Missing from a Hobo started before it was sent, which serves the page built since. */
+  connected?: number
   saying: string
   talk: Talk
 }

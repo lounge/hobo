@@ -169,7 +169,8 @@ async def test_it_follows_a_bindle_through_a_command(shown):
     [bindle] = dashboard.state()["bindles"]
     assert bindle == {"name": "hall", "doing": "speaking", "light": "speaking", "camera": True,
                       "room": "Hallway", "wake_word": "hey_hobo.tflite", "saying": "Done.",
-                      "talk": {"rude": False, "messages": 2}}
+                      "connected": session.connected, "talk": {"rude": False, "messages": 2}}
+    assert time.time() - 5 < session.connected <= time.time()  # up since it connected
     session._quiet_at = time.monotonic()  # ...and has now played it out
     assert doing() == "idle"
 

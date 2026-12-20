@@ -269,6 +269,9 @@ class Session:
         self.room = room  # the room the bindle is in, if it has said
         self.wake_word = wake_word  # the model it wakes with, if it has said: for the dashboard
         self.camera = camera  # the bindle has one, and sends a picture when asked
+        # When it connected (time.time(), as the dashboard counts): how long it has been up,
+        # as Hobo sees it. A board that restarted, or lost its Wi-Fi, starts again from 0.
+        self.connected = time.time()
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
         self.assistant = engine.assistant_for(name)
         # What is asked for with no room named is meant for there. Said by the bindle at
@@ -332,6 +335,7 @@ class Session:
             doing = "idle"
         return {"name": self.name, "doing": doing, "light": self._light(doing),
                 "camera": self.camera, "room": self.room, "wake_word": self.wake_word,
+                "connected": self.connected,
                 "saying": self._saying if doing in ("speaking", "held") else "",
                 "talk": self.assistant.status()}
 

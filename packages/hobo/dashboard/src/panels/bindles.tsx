@@ -1,5 +1,6 @@
 import { Ring } from "@/components/ring"
 import { Badge } from "@/components/ui/badge"
+import { span } from "@/lib/format"
 import type { Away, Bindle, Doing, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -60,10 +61,13 @@ function Fill({ talk }: { talk: Talk }) {
   )
 }
 
-function One({ bindle }: { bindle: Bindle }) {
+function One({ bindle, now }: { bindle: Bindle; now: number }) {
   const more = [
     bindle.room && "in " + bindle.room,
     bindle.camera && "camera",
+    // Since it connected, as Hobo's own is since it started: a board that keeps
+    // restarting, or losing its Wi-Fi, is never up for long.
+    bindle.connected != null && "up " + span(now - bindle.connected),
   ].filter(Boolean)
   return (
     <li className="py-4 first:pt-0 last:pb-0">
@@ -81,7 +85,9 @@ function One({ bindle }: { bindle: Bindle }) {
         <Conversation bindle={bindle} />
       </div>
       {more.length > 0 && (
-        <div className="text-xs text-muted-foreground">{more.join(" · ")}</div>
+        <div className="text-xs text-muted-foreground tabular-nums">
+          {more.join(" · ")}
+        </div>
       )}
       {bindle.saying && (
         <p className="mt-2 wrap-anywhere text-muted-foreground">
@@ -125,16 +131,18 @@ function Gone({ away }: { away: Away }) {
 export function Bindles({
   bindles,
   away,
+  now,
 }: {
   bindles: Bindle[]
   away: Away[]
+  now: number
 }) {
   return (
     <Panel title="Bindles">
       {bindles.length || away.length ? (
         <ul className="divide-y">
           {bindles.map((b) => (
-            <One key={b.name} bindle={b} />
+            <One key={b.name} bindle={b} now={now} />
           ))}
           {away.map((a) => (
             <Gone key={a.name} away={a} />
