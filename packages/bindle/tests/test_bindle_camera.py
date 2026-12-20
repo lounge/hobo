@@ -96,6 +96,7 @@ def test_a_number_no_camera_has_now_means_the_last_one_there_is(monkeypatch, cap
 def test_the_camera_is_what_the_config_names(tmp_path):
     assert open_camera(None) is None and open_camera("") is None
     assert isinstance(open_camera(0), WebCamera) and open_camera(2).index == 2
+    assert open_camera(True).index == 0 and open_camera(False) is None  # "camera = true"
     picture = tmp_path / "door.jpg"
     picture.write_bytes(b"\xff\xd8 a file")
     camera = open_camera(str(picture))

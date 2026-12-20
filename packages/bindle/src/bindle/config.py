@@ -49,8 +49,8 @@ class BindleConfig:
     # is then meant for this room.
     room: str = ""
     # The camera Hobo may look through when asked what it sees: its number (0 is the
-    # first), or the path of a picture to send in its place. None: no camera.
-    camera: int | str | None = None
+    # first, as is true), or the path of a picture to send in its place. None: no camera.
+    camera: int | str | bool | None = None
     input_device: str | int | None = None  # None is the system default
     output_device: str | int | None = None
 

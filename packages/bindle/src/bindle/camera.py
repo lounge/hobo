@@ -96,11 +96,14 @@ class FileCamera:
         return self.path.read_bytes()
 
 
-def open_camera(setting: int | str | None) -> Camera | None:
+def open_camera(setting: int | str | bool | None) -> Camera | None:
     """The camera named by `camera` under `[bindle]`: its number, or the path of a
-    picture to send in its place. None, as when nothing is set, is no camera."""
+    picture to send in its place. None, as when nothing is set, is no camera, and `true`
+    the first: as a number it would have been the second (`int(True)`)."""
     if setting is None or setting is False or setting == "":
         return None
+    if setting is True:
+        return WebCamera(0)
     if isinstance(setting, str):
         return FileCamera(setting)
     return WebCamera(int(setting))
