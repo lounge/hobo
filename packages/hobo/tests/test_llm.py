@@ -441,6 +441,23 @@ async def test_wrong_argument_names_are_still_reported_as_such():
     assert turn.calls[0].result.startswith("Error: bad arguments") and actions == []
 
 
+@pytest.mark.parametrize("raw", ['{"minutes": Infinity}', '{"level": NaN}',
+                                 '"{\\"target\\": \\"kitchen\\"}"', "null", "[1]"])
+async def test_arguments_that_are_not_a_json_object_are_refused_and_not_kept(raw):
+    # The turn keeps the call's arguments, and the dashboard is sent them: NaN and Infinity,
+    # which Python reads, are not JSON to its page, and it shows the arguments by name.
+    ran = []
+
+    async def handler(**kwargs) -> str:
+        ran.append(kwargs)
+        return "OK"
+
+    assistant = Assistant(LLMConfig(model="m"), [Tool("tool", "", {}, handler)], "",
+                          client=ScriptedClient())
+    call = await assistant._run_tool("tool", raw)
+    assert not call.ok and call.arguments == {} and raw in call.result and ran == []
+
+
 async def test_how_long_a_tool_took_is_kept_whether_it_worked_or_not():
     async def slow():
         await asyncio.sleep(0.02)

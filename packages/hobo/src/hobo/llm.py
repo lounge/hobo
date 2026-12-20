@@ -369,10 +369,21 @@ class Assistant:
                         speak: Callable[[str], None] | None = None) -> ToolCall:
         """`speak` is given when the tool is the one thing asked for: if it is a tool
         that speaks, what it passes there is said, and its result is the reply."""
+
+        def not_json(constant: str) -> float:
+            # NaN and Infinity, which Python reads and JSON has not: kept in the turn,
+            # they made what the dashboard sends of the turns unreadable to its page.
+            raise ValueError(f"{constant} is not JSON")
+
         try:
-            args = json.loads(raw_args or "{}")
-        except json.JSONDecodeError:
+            args = json.loads(raw_args or "{}", parse_constant=not_json)
+        except ValueError:
             return ToolCall(name, {}, f"Error: arguments were not valid JSON: {raw_args}", False)
+        if not isinstance(args, dict):
+            # A string of JSON, or null: only an object names the arguments, for the tool
+            # and for the dashboard, which shows the turn's calls by them.
+            return ToolCall(name, {}, f"Error: arguments were not a JSON object: {raw_args}",
+                            False)
         tool = self.tools.get(name)
         if not tool:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
