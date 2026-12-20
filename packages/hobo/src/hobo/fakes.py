@@ -165,6 +165,8 @@ class FakeSpeaker:
         self.log.append(("join", self.player_name, other.player_name))
         # As a real one: it leaves the rooms it played with, and plays what the others do.
         leader = other.group.coordinator
+        if leader is self:  # told to follow itself, a real one says no
+            raise RuntimeError("UPnP Error 402 received: Invalid Args")
         if self in leader.group.members:
             return
         self._part()

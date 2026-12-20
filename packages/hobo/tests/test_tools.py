@@ -373,6 +373,88 @@ async def test_a_speaker_that_does_not_answer_does_not_hide_the_music_in_the_oth
         await sonos.sonos_status(room="bedroom")
 
 
+def _away(speaker) -> None:
+    """Unplug the speaker: from now on it answers nothing (`_Away`)."""
+    speaker._name = speaker._player_name = speaker.player_name
+    speaker.__class__ = type("AwaySpeaker", (type(speaker),),
+                             {"group": _Away(), "player_name": _Away()})
+
+
+async def test_what_is_done_in_every_room_is_said_beside_what_failed(sonos):
+    kitchen = sonos.speakers[1]
+    kitchen.can_pause = False  # and its stop fails too: a speaker that has just gone
+    kitchen.stop = lambda: (_ for _ in ()).throw(ConnectionError("Kitchen does not answer"))
+    sonos.speakers[2].state = "PLAYING"
+    answer = await sonos.sonos_control("pause", "everywhere")
+    assert answer == ("Done only in part: music paused in Living Room. "
+                      "NOT done in Kitchen (Kitchen does not answer).")
+    assert sonos.log == [("pause", "Living Room")]
+    sonos.speakers[2].state = "STOPPED"
+    with pytest.raises(ToolError, match="NOT done in any room") as failed:
+        await sonos.sonos_control("pause", "everywhere")
+    assert failed.value.final
+
+
+async def test_one_room_that_does_not_answer_does_not_stop_the_others_in_every_room(sonos):
+    _away(sonos.speakers[0])
+    assert await sonos.sonos_volume(room="all rooms", level=30) == (
+        "Done only in part: Kitchen volume 30, Living Room volume 30; Bedroom did not answer")
+    s, log = _link_sonos()
+    _away(s.speakers[0])  # the room the others joined, before
+    assert await s.sonos_play_music("musik", "playlist", room="all") == (
+        "OK: playing musik in all rooms but Bedroom, which did not answer")
+    assert log[0] == ("join", "Living Room", "Kitchen")
+
+
+class _NotOnTheLoop:
+    """A speaker's name, which SoCo may ask the network for: asked on the event loop, it
+    would hold up every bindle while one speaker is slow to answer. Noted, not raised:
+    `_name_of` takes an error for a speaker that is away."""
+
+    def __init__(self) -> None:
+        self.asked_on_the_loop: list[str] = []
+
+    def __get__(self, speaker, owner):
+        try:
+            asyncio.get_running_loop()
+            self.asked_on_the_loop.append(speaker._name)
+        except RuntimeError:
+            pass
+        return speaker._name
+
+    def __set__(self, speaker, value):
+        speaker._name = value
+
+
+async def test_the_speakers_are_not_asked_anything_on_the_event_loop(sonos):
+    name = _NotOnTheLoop()
+    for speaker in sonos.speakers:
+        speaker._name = speaker.player_name
+        speaker.__class__ = type("Slow", (type(speaker),), {"player_name": name})
+    room("kitchen", "Pause the music in the kitchen and turn it up.")
+    await sonos.sonos_control("pause", room="kitchen")
+    await sonos.sonos_control("next", room="everywhere")
+    await sonos.sonos_volume(room="kitchen", change=5)
+    await sonos.sonos_volume(room="all", change=5)
+    room("kitchen", "Play some music.")
+    await sonos.sonos_play_music("music")
+    assert ("pause", "Kitchen") in sonos.log and ("play", "Kitchen") in sonos.log
+    assert name.asked_on_the_loop == []
+
+
+@pytest.mark.parametrize("change, level, volume", [("+10", None, 30), ("-5", None, 15),
+                                                   (None, "40%", 40), (None, 55.0, 55)])
+async def test_a_volume_given_as_text_is_taken_as_the_number_it_is(sonos, change, level,
+                                                                   volume):
+    await sonos.sonos_volume(room="kitchen", change=change, level=level)
+    assert sonos.log == [("volume", "Kitchen", volume)]
+
+
+async def test_a_volume_that_is_no_number_is_said_to_the_model(sonos):
+    with pytest.raises(ToolError, match="change must be a number, not 'louder'"):
+        await sonos.sonos_volume(room="kitchen", change="louder")
+
+
 async def test_the_users_room_given_by_the_model_unsaid_is_not_taken_as_named(sonos):
     # The model knows where the user is, and may give that room for "pause the music".
     room("living room", "Pause the music.")

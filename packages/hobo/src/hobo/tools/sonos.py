@@ -18,7 +18,16 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 import requests
 
-from .base import Tool, ToolError, here, match_name, significant, utterance
+from .base import (
+    Tool,
+    ToolError,
+    here,
+    match_name,
+    significant,
+    squash,
+    utterance,
+    whole_number,
+)
 from .spotify import Item, SpotifyLibrary
 
 log = logging.getLogger(__name__)
@@ -104,13 +113,9 @@ def _name_of(speaker) -> str:
         return getattr(speaker, "_player_name", None) or str(speaker)
 
 
-def _squashed(text: str) -> str:
-    return re.sub(r"\W", "", text.lower())
-
-
 def _said(room: str | None) -> bool:
     """Whether the user said the room, and not only the model."""
-    return bool(room) and _squashed(significant(room) or room) in _squashed(utterance.get())
+    return bool(room) and squash(significant(room) or room) in squash(utterance.get())
 
 
 def _said_of_the_lights(room: str | None) -> bool:
@@ -119,8 +124,8 @@ def _said_of_the_lights(room: str | None) -> bool:
     music."""
     if not _said(room):
         return False
-    name = _squashed(significant(room) or room)
-    return not any(name in _squashed(part) for part in PARTS.split(utterance.get())
+    name = squash(significant(room) or room)
+    return not any(name in squash(part) for part in PARTS.split(utterance.get())
                    if not LIGHTS_SAID.search(part))
 
 
@@ -279,10 +284,10 @@ class Sonos:
         living room and pause the music"."""
         if _said_of_the_lights(room):
             return None
-        home, said = self._home(), re.sub(r"\W", "", utterance.get().lower())
+        home, said = self._home(), squash(utterance.get())
         if (room and home and said
                 and match_name(room, self.speakers, _name_of) is home
-                and re.sub(r"\W", "", home.player_name.lower()) not in said):
+                and squash(home.player_name) not in said):
             return None
         return room
 
@@ -345,8 +350,11 @@ class Sonos:
         """One speaker for each set of rooms playing together, of those that answer."""
         found = {}
         for s in self.speakers:
-            if (uid := self._group_of(s)) is not None:
-                found[uid] = s.group.coordinator
+            try:
+                leader = s.group.coordinator
+                found.setdefault(leader.uid, leader)
+            except Exception as e:  # noqa: BLE001 - as in `_group_of`
+                log.debug("%r does not answer: %s", s, e)
         return list(found.values())
 
     @staticmethod
@@ -387,42 +395,58 @@ class Sonos:
         if self._everywhere(room):
             if action == "play":
                 raise ToolError("Say which room to start the music in, or what to play.")
-            done = [await self._control(action, c.player_name) for c in self._coordinators()
-                    if action != "pause" or await asyncio.to_thread(self._state, c) == "PLAYING"]
-            # Said as done everywhere, or the model offers to go on to the other rooms.
-            return f"OK: done in every room ({'; '.join(d.removeprefix('OK: ') for d in done)})" \
-                if done else "OK: nothing was playing in any room"
-        room = self._named(room)
-        return await self._control(action, room, alone=_said(room))
-
-    async def _control(self, action: str, room: str | None, alone: bool = False) -> str:
-        """`alone`: the user named the room, and pausing is for it, not for all the rooms
-        it plays together with."""
+            return await self._call(lambda: self._control_everywhere(action))
 
         def run() -> str:
-            speaker = self._speaker(room, resume=action == "play")
-            if action in MODES and room:
+            named = self._named(room)  # asks the speakers their names: not on the event loop
+            speaker = self._speaker(named, resume=action == "play")
+            if action in MODES and named:
                 speaker = self._not_made_up(speaker)
-            coordinator = speaker.group.coordinator
-            where = _where(speaker.group)
-            if action in MODES:  # says nothing about whether music is to play
-                return self._set_mode(coordinator, action, where)
-            # Music still being loaded there must not start over this command later. It
-            # may keep filling the queue: "pause" is not "forget what was put on".
-            self._asked[coordinator.uid] = next(self._tickets)
-            if action == "pause":
-                if alone and len(_rooms(speaker.group)) > 1:
-                    return self._leave(speaker)
-                self._pause(coordinator)
-                return f"OK: music paused in {where}"
-            if action == "play" and (back := self._rejoin(speaker)):
-                return back
-            getattr(coordinator, action)()
-            if action == "play":
-                self._confirm_playing(coordinator, where)
-            return f"OK: {action} in {where}"
+            return self._control(action, speaker, alone=_said(named))
 
         return await self._call(run)
+
+    def _control_everywhere(self, action: str) -> str:
+        """`action` in every set of rooms that answers; pause only where music plays. One
+        that fails is said beside those done: the rest are still done, and the model is
+        not to think nothing was."""
+        done, failed = [], []
+        for leader in self._coordinators():
+            try:
+                if action != "pause" or self._state(leader) == "PLAYING":
+                    done.append(self._control(action, leader).removeprefix("OK: "))
+            except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
+                log.warning("%s in %s failed: %s", action, _name_of(leader), e)
+                failed.append(f"{_name_of(leader)} ({e})")
+        if failed and not done:
+            raise ToolError(f"NOT done in any room: {'; '.join(failed)}", final=True)
+        if failed:
+            return f"Done only in part: {'; '.join(done)}. NOT done in {'; '.join(failed)}."
+        # Said as done everywhere, or the model offers to go on to the other rooms.
+        return f"OK: done in every room ({'; '.join(done)})" if done \
+            else "OK: nothing was playing in any room"
+
+    def _control(self, action: str, speaker, alone: bool = False) -> str:
+        """`action` where `speaker` plays. `alone`: the user named its room, and pausing is
+        for it, not for all the rooms it plays together with."""
+        coordinator = speaker.group.coordinator
+        where = _where(speaker.group)
+        if action in MODES:  # says nothing about whether music is to play
+            return self._set_mode(coordinator, action, where)
+        # Music still being loaded there must not start over this command later. It
+        # may keep filling the queue: "pause" is not "forget what was put on".
+        self._asked[coordinator.uid] = next(self._tickets)
+        if action == "pause":
+            if alone and len(_rooms(speaker.group)) > 1:
+                return self._leave(speaker)
+            self._pause(coordinator)
+            return f"OK: music paused in {where}"
+        if action == "play" and (back := self._rejoin(speaker)):
+            return back
+        getattr(coordinator, action)()
+        if action == "play":
+            self._confirm_playing(coordinator, where)
+        return f"OK: {action} in {where}"
 
     def _not_made_up(self, speaker):
         """The speaker to set shuffle or repeat on, given the one in the room the model named.
@@ -431,8 +455,8 @@ class Sonos:
         and shuffle is then said to be on where nothing plays. A silent room
         that was not said gives way to where the music is.
         """
-        said = re.sub(r"\W", "", utterance.get().lower())
-        if (not said or re.sub(r"\W", "", speaker.player_name.lower()) in said
+        said = squash(utterance.get())
+        if (not said or squash(speaker.player_name) in said
                 or self._state(speaker) == "PLAYING"):
             return speaker
         try:
@@ -511,21 +535,35 @@ class Sonos:
     async def sonos_volume(
         self, room: str | None = None, level: int | None = None, change: int | None = None
     ) -> str:
+        level, change = whole_number(level, "level"), whole_number(change, "change")
         if level is None and change is None:
             raise ToolError("Give either level (0-100) or change (e.g. +10 or -10).")
-        everywhere, room = self._everywhere(room), self._named(room)
+        everywhere = self._everywhere(room)
+
+        def set_on(s) -> str:
+            new = level if level is not None else s.volume + change
+            s.volume = max(0, min(100, new))
+            return f"{s.player_name} volume {s.volume}"
 
         def run() -> str:
-            if everywhere:
-                members = self.speakers
-            else:
-                speaker = self._speaker(room)
+            if not everywhere:
+                named = self._named(room)  # asks the speakers their names
+                speaker = self._speaker(named)
                 # No room named: apply to every speaker playing together.
-                members = [speaker] if room else _rooms(speaker.group)
-            for s in members:
-                new = level if level is not None else s.volume + change
-                s.volume = max(0, min(100, int(new)))
-            return "OK: " + ", ".join(f"{s.player_name} volume {s.volume}" for s in members)
+                return "OK: " + ", ".join(
+                    set_on(s) for s in ([speaker] if named else _rooms(speaker.group)))
+            # Every room: one that does not answer is said, and the others still are set.
+            done, away = [], []
+            for s in self.speakers:
+                try:
+                    done.append(set_on(s))
+                except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
+                    log.warning("could not set the volume in %s: %s", _name_of(s), e)
+                    away.append(_name_of(s))
+            if not done:
+                raise ToolError("NOT done: no Sonos speaker answers.", final=True)
+            return ("OK: " if not away else "Done only in part: ") + ", ".join(done) + (
+                f"; {' and '.join(away)} did not answer" if away else "")
 
         return await self._call(run)
 
@@ -550,14 +588,16 @@ class Sonos:
     async def sonos_play_music(
         self, name: str, kind: str | None = None, room: str | None = None
     ) -> str:
-        name = self._without_kind(name)
+        # The saved names may be asked of Spotify and the speakers: not on the event loop.
+        name = await asyncio.to_thread(self._without_kind, name)
         if self._is_generic(name):
             # Just "play music": carry on with what was on. Only if nothing can
             # resume, fall back to saved music with a matching name.
             try:
                 return await self.sonos_control("play", room)
             except ToolError as e:
-                if not e.final or not match_name(name, self._saved_names(), str):
+                if not e.final or not await asyncio.to_thread(
+                        lambda: match_name(name, self._saved_names(), str)):
                     raise
         earlier, mine = self._together(name, room)
         first = await asyncio.shield(earlier) if earlier else None
@@ -583,12 +623,10 @@ class Sonos:
             tracks = self._first_tracks(found) if isinstance(found, Item) else None
             alone = ""
             if self._everywhere(room):
-                # Everywhere is one set of rooms: the others join the first.
-                speaker = self.speakers[0].group.coordinator
-                for other in self.speakers:
-                    if other.group.coordinator.uid != speaker.uid:
-                        other.join(speaker)
-                alone = "all rooms"  # the speaker may not report its new rooms yet
+                speaker, away = self._group_everywhere()
+                # The speaker may not report its new rooms yet.
+                alone = "all rooms" + (f" but {' and '.join(away)}, which did not answer"
+                                       if away else "")
                 self._left.clear()
             else:
                 speaker = self._speaker(room, start=True)
@@ -649,6 +687,24 @@ class Sonos:
         if mine and not mine.done():
             mine.set_result(started[0] if started else None)
         return answer
+
+    def _group_everywhere(self) -> tuple[object, list[str]]:
+        """Every room in one set, which the others join the first that answers in, and the
+        rooms that did not answer. An unplugged one must not keep the music from the rest:
+        it kept it from every room."""
+        leader, away = None, []
+        for s in self.speakers:
+            try:
+                if leader is None:
+                    leader = s.group.coordinator
+                elif s.group.coordinator.uid != leader.uid:
+                    s.join(leader)
+            except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
+                log.warning("%s left out of all rooms: %s", _name_of(s), e)
+                away.append(_name_of(s))
+        if leader is None:
+            raise ToolError("NOT started: no Sonos speaker answers.", final=True)
+        return leader, away
 
     def _together(self, name: str, room: str | None
                   ) -> tuple[asyncio.Future | None, asyncio.Future | None]:
