@@ -82,17 +82,18 @@ brew install libgcrypt glib pixman sdl2 libslirp
 python ~/esp/esp-idf-v5.5.7/tools/idf_tools.py install qemu-xtensa
 ```
 
-Then, with Hobo listening beyond its machine (`host = "0.0.0.0"` and a token), from the
-repo root:
+Then, with Hobo listening beyond its machine (`host = "0.0.0.0"` and a token, under
+`[server]` in `config.toml` or `secrets.toml`, and Hobo started again), from the repo root:
 
 ```sh
-uv run firmware/qemu.py qemu-bindle --hobo-url wss://192.168.0.29:8765
+uv run firmware/qemu.py qemu-bindle
 ```
 
 This builds the firmware for QEMU in `build-qemu/`. It sets up an emulated board with
 `hobo-board-setup --firmware`, from Hobo's `config/` (or `HOBO_CONFIG_DIR`), and runs it.
-Hobo is named by its address: QEMU's network has no mDNS, and Hobo's certificate covers
-its addresses. Ctrl-A, then X, ends it.
+The board reaches Hobo by this machine's address on the network, which Hobo's certificate
+covers: to the board, `127.0.0.1` is the board itself, and QEMU's network has no mDNS for
+`.local` names. `--hobo-url` names a Hobo elsewhere. Ctrl-A, then X, ends it.
 
 Its console is the board's microphone. Type `wake` and Enter for the wake word and the
 recorded command, said in one breath, or `say` for the command alone: an answer to Hobo's

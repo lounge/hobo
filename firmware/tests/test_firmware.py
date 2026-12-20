@@ -308,3 +308,15 @@ async def _early(firmware, flash, folder):
         await on_board.until("not connected to Hobo: trying again")
     return on_board.log
 
+
+def test_qemu_reaches_hobo_here_by_this_machines_address():
+    here = "192.168.0.29"
+    assert qemu.hobo_url("", 8765, here) == "wss://192.168.0.29:8765"
+    # To the board, these are the board itself, or a name it cannot look up.
+    for name in ("127.0.0.1", "localhost", "[::1]", tls.local_name()):
+        assert qemu.hobo_url(f"wss://{name}:9000", 8765, here) == "wss://192.168.0.29:9000"
+    assert qemu.hobo_url("wss://localhost", 8765, here) == "wss://192.168.0.29:8765"
+    # Another machine is as given.
+    for url in ("wss://192.168.0.40:8765", "wss://hobo.lan:8765"):
+        assert qemu.hobo_url(url, 8765, here) == url
+

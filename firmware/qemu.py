@@ -1,11 +1,13 @@
 """The firmware under ESP-IDF's QEMU, as far as it goes without the board: its settings and
 chime, the link to Hobo over TLS, and its turns, with stand-ins for the microphone, the
-speaker and the wake word. QEMU has Ethernet in place of Wi-Fi, and no mDNS: Hobo is given
-by its address. From the repo root, with Hobo listening beyond this machine:
+speaker and the wake word. QEMU has Ethernet in place of Wi-Fi. From the repo root, with
+Hobo listening beyond this machine (`[server] host = "0.0.0.0"`):
 
-    uv run firmware/qemu.py qemu-bindle --hobo-url wss://192.168.0.29:8765
+    uv run firmware/qemu.py qemu-bindle
 
-The arguments are hobo-board-setup's, but --wifi, --open and --firmware. Typed on its
+The arguments are hobo-board-setup's, but --wifi, --open and --firmware. Hobo is on this
+machine unless --hobo-url says otherwise, and is reached by this machine's address on the
+network (`hobo_url`). Typed on its
 console, `wake` is the wake word and the recorded command, `say` the command alone
 (`main/stand_in.c`). Ctrl-A, then X, ends it. `tests/test_firmware.py` runs the firmware
 the same way, against a Hobo of its own.
@@ -13,12 +15,16 @@ the same way, against a Hobo of its own.
 
 from __future__ import annotations
 
+import argparse
+import ipaddress
 import os
+import socket
 import subprocess
 import sys
 import tempfile
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 IDF = Path(os.environ.get("IDF_PATH", Path.home() / "esp" / "esp-idf-v5.5.7"))
@@ -95,14 +101,54 @@ def machine(flash: bytes, folder: Path) -> list[str]:
             "-nic", "user,model=open_eth"]
 
 
+def hobo_url(url: str, port: int, address: str) -> str:
+    """Hobo's address as a board under QEMU reaches it: `url`, or by default Hobo on this
+    machine at `port`, with a name this machine goes by swapped for `address`, its address
+    on the network. To the board, 127.0.0.1 and localhost are the board itself, and QEMU's
+    network looks up no .local name: it has no mDNS."""
+    from hobo import tls
+
+    if not url:
+        return f"wss://{address}:{port}"
+    parts = urlsplit(url)
+    if parts.hostname not in {*tls.LOCAL, tls.local_name(), socket.gethostname().lower()}:
+        return url
+    return parts._replace(netloc=f"{address}:{parts.port or port}").geturl()
+
+
+def this_machine() -> str:
+    """This machine's address on the network: one Hobo's certificate covers, as it covers
+    all it had when Hobo started, and that QEMU's network reaches it by."""
+    from hobo import tls
+
+    for name in tls.machine_names():
+        try:
+            address = ipaddress.ip_address(name)
+        except ValueError:
+            continue
+        if address.version == 4 and not address.is_loopback and not address.is_link_local:
+            return name
+    sys.exit("This machine is on no network, so a board under QEMU cannot reach Hobo here. "
+             "Join one, or give --hobo-url for a Hobo elsewhere.")
+
+
 def main() -> None:
     from hobo import board  # the workspace's, as `uv run` gives it
+    from hobo.config import load_config
 
     if why := missing():
         sys.exit(f"Cannot run the firmware: {why}.")
+    given = argparse.ArgumentParser(add_help=False)  # --help is hobo-board-setup's
+    given.add_argument("--hobo-url", default="")
+    args, rest = given.parse_known_args()
+    url = hobo_url(args.hobo_url, load_config().server.port, this_machine())
+    if url != args.hobo_url:
+        print(f"Hobo is at {url}, this machine's address on the network: to a board under "
+              "QEMU, 127.0.0.1 is the board itself, and it cannot look up .local names.",
+              file=sys.stderr)
     firmware = build()
     with tempfile.TemporaryDirectory() as folder:  # its owner's alone, and gone with QEMU
-        board.main([*sys.argv[1:], "--wifi", "QEMU's Ethernet", "--open",
+        board.main([*rest, "--hobo-url", url, "--wifi", "QEMU's Ethernet", "--open",
                     "--firmware", str(firmware), "--out", folder])
         flash = (Path(folder) / "flash.bin").read_bytes()
         subprocess.run(machine(flash, Path(folder)), check=False)

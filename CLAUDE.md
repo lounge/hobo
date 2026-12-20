@@ -27,7 +27,7 @@ installs it):
 ```sh
 . ~/esp/esp-idf-v5.5.7/export.sh
 (cd firmware && idf.py build merge-bin)              # for hobo-board-setup --firmware
-uv run firmware/qemu.py qemu-bindle --hobo-url wss://<this machine's address>:8765  # type wake or say
+uv run firmware/qemu.py qemu-bindle                  # Hobo at host = "0.0.0.0"; type wake or say
 ```
 
 `uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
