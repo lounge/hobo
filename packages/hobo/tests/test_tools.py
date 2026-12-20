@@ -277,7 +277,7 @@ async def test_source_that_cannot_pause_is_stopped(sonos):
 
 
 async def test_play_that_does_not_start_is_reported(sonos, monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.PLAY_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr("hobo.tools.sonos_queue.PLAY_CHECK_SECONDS", 0.0)
     speaker = sonos.speakers[2]
     speaker.can_resume = False
     speaker.track_uri = "x-sonos-vli:RINCON_1:2,spotify:abc"
@@ -571,7 +571,7 @@ def test_a_name_of_the_users_own_with_the_kind_in_it_is_kept():
 
 
 async def test_plain_play_music_starts_the_playlist_when_nothing_can_resume(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.PLAY_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr("hobo.tools.sonos_queue.PLAY_CHECK_SECONDS", 0.0)
     s, _ = _link_sonos()
     s.speakers[0].can_resume = False
     token = utterance.set("play music in the bedroom")
@@ -603,7 +603,7 @@ async def test_same_link_again_does_not_reload_the_queue():
 
 
 async def test_long_playlist_answers_before_it_has_loaded(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.LOAD_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr("hobo.tools.sonos_queue.LOAD_WAIT_SECONDS", 0.01)
     queued = threading.Event()
     s, log = _link_sonos(gate=queued)
     result = await s.sonos_play_music("musik", room="bedroom")
@@ -808,7 +808,7 @@ async def test_new_music_is_jumped_to_and_the_earlier_queue_removed_afterwards()
 
 
 async def test_a_refused_track_is_replaced_by_the_next_one(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.START_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr("hobo.tools.sonos_queue.START_CHECK_SECONDS", 0.0)
     s, log = _spotify_sonos()
     s.speakers[0].refuse = 1
     assert "the playlist musik" in await s.sonos_play_music("musik", room="bedroom")
@@ -819,7 +819,7 @@ async def test_a_refused_track_is_replaced_by_the_next_one(monkeypatch):
 
 
 async def test_gives_up_honestly_when_the_speaker_refuses_everything(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.START_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr("hobo.tools.sonos_queue.START_CHECK_SECONDS", 0.0)
     s, log = _spotify_sonos()
     s.speakers[0].refuse = 99
     with pytest.raises(ToolError, match="refused 3 tracks in a row") as e:
@@ -979,8 +979,8 @@ async def test_any_new_music_stops_an_earlier_queue_fill():
 
 
 async def test_new_music_stops_a_queue_fill_running_in_the_background(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.QUEUE_BATCH", 1)
-    monkeypatch.setattr("hobo.tools.sonos.TOP_UP_PAUSE_SECONDS", 0.2)
+    monkeypatch.setattr("hobo.tools.sonos_queue.QUEUE_BATCH", 1)
+    monkeypatch.setattr("hobo.tools.sonos_queue.TOP_UP_PAUSE_SECONDS", 0.2)
     log: list = []
     s = fake_sonos(log, ["Radio Swiss Jazz"], spotify=FakeSpotify(), background=True)
     await s.sonos_play_music("musik", room="bedroom")  # one track, four more one by one
@@ -1025,8 +1025,8 @@ async def _until(log: list, entry: tuple) -> None:
 
 @pytest.fixture
 def quick_loads(monkeypatch):
-    monkeypatch.setattr("hobo.tools.sonos.LOAD_WAIT_SECONDS", 0.01)
-    monkeypatch.setattr("hobo.tools.sonos.QUEUE_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr("hobo.tools.sonos_queue.LOAD_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr("hobo.tools.sonos_queue.QUEUE_WAIT_SECONDS", 0.05)
 
 
 async def test_stop_while_a_long_playlist_loads_means_it_does_not_start(quick_loads):
