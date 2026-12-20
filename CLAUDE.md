@@ -105,7 +105,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `dashboard.py`: the page at `[server] dashboard_port`, read only: `/state`, `/events`
     (server-sent events, changes only) and `/conversation/<bindle>`. To this machine
     alone, or with `dashboard_host` beyond it over HTTPS, where those need the token,
-    given once at `/login` for a cookie made from it (`src/login.tsx`).
+    given once at `/login` for a cookie made from it (`src/login.tsx`). `away` lists the
+    bindles under `[bindles]` not connected, red if `Door` last turned one away.
   - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
     trust), and signs a certificate for this machine at each start with
     `hobo-signer.pem`, limited to home names. The authority's own key is never kept. No
@@ -148,7 +149,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   both: into the firmware where it already does that part, and into the roadmap's ESP32
   item where it does not yet. A new field in a message is optional, so a board keeps
   working until it is flashed again. What Hobo can decide, Hobo decides, so that there is
-  less to port. `test_firmware.py` runs the firmware against the real server.
+  less to port. `test_firmware.py` runs the firmware against the real server. A board's
+  lights (`light_up` in `bindle.c`) and the dashboard's ring of each bindle
+  (`Session._light`) are worked out alike: a change to one goes into the other
+  (`test_dashboard.py` holds the names to `lights.c`).
 - **Not the model's to decide.** Code handles what the model got wrong time after time:
   a bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
   do you see" (`asks_to_look`), genres (`_genre`), which room the music is in
@@ -192,7 +196,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `src/panels/` sits in a `Guard`. `src/components/ui/` is shadcn's: add with
   `npx shadcn@latest add <name>`, never edit by hand. What is shown goes in as text, never HTML
   (`test_dashboard.py` checks). Black and white, cyan (`--highlight`) for what is alive or
-  lit, amber and red for what is wrong. The content policy (`POLICY`) blocks anything not
+  lit, violet (`--answer`) for a bindle listening for an answer, as a board's lights, and
+  for the chart's second part beside cyan, amber and red for what is wrong. The content policy (`POLICY`) blocks anything not
   served by Hobo, so fonts and icons come from npm.
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.

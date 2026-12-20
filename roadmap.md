@@ -79,6 +79,7 @@ are timer cases that fail every time, listed with what is still to come for time
 - [x] Login takes one token at a time and answers a wrong one slowly; its cookie is `__Host-` (this host, HTTPS, every path), and every answer, refusals too, carries the page's content policy
 - [x] For a screen reader and without colour: the log's warnings and errors say so in words, Hobo going away and a wrong token are read out, each turn's button is named by what was heard, a timer tabbed to shows it
 - [x] What Hobo sends and what the page reads are checked against each other (`test_dashboard.py` reads `state.ts`)
+- [x] Each bindle's ring of lights, as a board shows it, worked out by Hobo (`Session._light`, as `light_up` in `bindle.c`), for the Mac's bindle too: seven dots, moving as a board's do, and still for a browser that asks for less motion. Violet (`--answer`) joins the palette for a bindle listening for an answer, and takes the place of blue for "hearing it" in the chart and each turn's bar. The bindles with a token of their own that are not connected are listed, offline, or red when the last try was turned away for a wrong token (`Engine.turned_away`). What only a board knows, a certificate it refused or a turn it gave up on, the page cannot show
 - [x] A tool call that failed, shown on its turn in red, is a warning in the log too, where it was an info line that the warnings and errors filters left out. A tool that broke is an error, as before
 
 ### ESP32-S3 bindle

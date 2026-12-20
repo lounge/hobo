@@ -30,7 +30,9 @@ Its ring of seven lights shows what it is doing, in the dashboard's colours:
 
 Whether a reply asked something, and whether something was not done, Hobo says with the
 reply (`asked` and `failed` in `speak_end`). A turn in which nothing was taken for a
-command, as after a false wake, is no trouble: the lights only go out.
+command, as after a false wake, is no trouble: the lights only go out. The dashboard shows
+the same ring beside each bindle, worked out by Hobo, and a board that is away as offline,
+or red when Hobo turned it away for a wrong token.
 
 It wakes to "Hey hobo" with the Mac bindle's own microWakeWord model,
 `packages/bindle/src/bindle/hey_hobo.tflite`, built into the firmware with the manifest

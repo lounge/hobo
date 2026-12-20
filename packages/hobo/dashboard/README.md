@@ -30,6 +30,9 @@ Served so, it asks other machines for Hobo's token first (`src/login.tsx`).
   it arrives by (`/events`: everything once, then each part as it changes). A
   field added to `Dashboard.state` in `dashboard.py` is added there too.
 - `src/panels/` has one file for each part of the page.
+- `src/components/` has the page's own parts: `ring.tsx` is a bindle's ring of
+  lights, as a board's (`firmware/main/lights.c`), and `guard.tsx` keeps a part
+  that fails from taking the page with it.
 - `src/components/ui/` are shadcn's components, added with
   `npx shadcn@latest add <name>` and not edited by hand.
 

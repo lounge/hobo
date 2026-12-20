@@ -155,7 +155,11 @@ phone too: see [Hobo on the network](#hobo-on-the-network). It shows, live:
 - the models, uptime and whether the page still hears Hobo, and a warning if
   the model thinks before it answers
 - a chart of each turn's time to its first word (the last 25 on a phone)
-- each bindle, how full its conversation is, and the conversation itself
+- each bindle, how full its conversation is, and the conversation itself, with a
+  ring of lights that shows what it is doing as a board's own ring does (see
+  [the board's lights](firmware/README.md)), for the Mac's bindle too; and the
+  bindles with a token of their own that are not connected, amber, or red when
+  one was turned away for a wrong token and must be set up again
 - the rooms, their lights and what the speakers play
 - timers, alarms and reminders; point at one to see what it does
 - the last turns, each opening to its timings and tool calls
