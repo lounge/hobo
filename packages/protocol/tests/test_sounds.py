@@ -60,3 +60,11 @@ def test_neither_clicks_at_its_ends():
         assert abs(samples[0]) < 500 and abs(samples[-1]) < 500
         beeps = np.flatnonzero(samples)
         assert abs(samples[beeps[-1]]) < 2000  # the last sound fades out
+
+
+def test_the_chime_does_not_click_where_a_note_ends():
+    # Each note rings down for 0.16 s and is cut there: still sounding, it clicked.
+    notes = np.frombuffer(chime(24000), "<i2").astype(int)
+    note, peak = int(24000 * 0.16), np.abs(notes).max()
+    for end in (note, 2 * note):
+        assert np.abs(notes[end - 24:end]).max() < 0.03 * peak  # its last millisecond

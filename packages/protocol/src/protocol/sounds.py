@@ -50,10 +50,12 @@ def _sound(sound: bool | str, rate: int, usual: Callable[[int], bytes]) -> bytes
 
 def _notes(rate: int) -> bytes:
     notes = []
+    length = 0.16
     for pitch in (880.0, 1318.5):
-        t = np.arange(int(rate * 0.16)) / rate
-        # Each note fades in fast and rings out, so that neither end of it clicks.
-        fade = np.minimum(t / 0.01, 1.0) * np.exp(-t / 0.07)
+        t = np.arange(int(rate * length)) / rate
+        # Each note fades in fast and rings out, and fades to nothing in its last 10 ms,
+        # so that neither end of it clicks: rung out alone it was still at a tenth there.
+        fade = np.minimum(np.minimum(t, length - t) / 0.01, 1.0) * np.exp(-t / 0.07)
         notes.append(0.3 * np.sin(2 * np.pi * pitch * t) * fade)
     notes.append(np.zeros(int(rate * 0.15)))  # a breath before the words
     return _pcm(np.concatenate(notes))
