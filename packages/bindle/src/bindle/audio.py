@@ -23,6 +23,9 @@ FRAME_SECONDS = MIC_FRAME_SAMPLES / MIC_RATE
 # hangs cannot keep the bindle from listening again.
 DRAIN_SPARE_SECONDS = 2.0
 CLOSE_SECONDS = 1.0  # close() lets the player finish the chunk it is writing, no longer
+# A speaker that failed is tried again once nothing has come for it this long: the rest of
+# a reply it failed on comes faster than that, the next sound after it does not.
+RETRY_SECONDS = 1.0
 
 
 class Audio(Protocol):
@@ -80,7 +83,10 @@ class SoundDeviceAudio:
         self._echo = echo  # an EchoCanceller, or None
         self.cancels_echo = echo is not None
         self._playback: queue.Queue = queue.Queue()
-        self._queued_seconds = 0.0  # audio put in since the last drain()
+        # Seconds of audio put in, in all, and how many of them drain() has seen played or
+        # dropped: what a drain() cut short was waiting for, the next one waits for too.
+        self._put_seconds = 0.0
+        self._done_seconds = 0.0
         self._go = threading.Event()  # cleared while paused: the player waits on it
         self._go.set()
         self._paused_at: float | None = None
@@ -116,20 +122,24 @@ class SoundDeviceAudio:
                 yield await frames.get()
 
     def play(self, pcm: bytes, rate: int) -> None:
-        self._queued_seconds += len(pcm) / 2 / rate
+        self._put_seconds += len(pcm) / 2 / rate
         self._playback.put((pcm, rate))
 
     async def drain(self) -> None:
         drained = _Drained()
         self._playback.put(drained)
-        limit = self._queued_seconds + DRAIN_SPARE_SECONDS
-        self._queued_seconds = 0.0
+        put = self._put_seconds
+        # Not from when the last drain() began: one cut short, as when the connection is
+        # lost while a reply plays out, left all it waited for still to play, and the
+        # next one gave up on the reply two seconds in.
+        limit = put - self._done_seconds + DRAIN_SPARE_SECONDS
         paused = self._paused()
         # The player wakes a future, not a waiting thread, so that Ctrl-C ends the wait
         # at once instead of after the reply.
         while True:
             try:
                 await asyncio.wait_for(asyncio.shield(drained.future), limit)
+                self._done_seconds = max(self._done_seconds, put)
                 return
             except TimeoutError:
                 # Time spent paused is not time the speaker had to play in: wait that
@@ -163,7 +173,6 @@ class SoundDeviceAudio:
         self._stops += 1  # before the player is let go, so it drops what it holds
         self.resume()
         self._discard()
-        self._queued_seconds = 0.0
         self._playback.put(_Cut())
 
     def close(self) -> None:
@@ -175,6 +184,7 @@ class SoundDeviceAudio:
 
     def _discard(self) -> None:
         """Drop all queued audio, waking any drain() waiting behind it."""
+        self._done_seconds = self._put_seconds
         while True:
             try:
                 item = self._playback.get_nowait()
@@ -187,7 +197,14 @@ class SoundDeviceAudio:
         stream, stream_rate, broken = None, None, False
         while True:
             stops = self._stops
-            if (item := self._playback.get()) is None:
+            try:
+                # Not for ever: the chime goes with no drain() after it, and a chime the
+                # speaker failed on lost the whole reply that followed.
+                item = self._playback.get(timeout=RETRY_SECONDS if broken else None)
+            except queue.Empty:
+                broken = False
+                continue
+            if item is None:
                 break
             if isinstance(item, _Drained):
                 # Stopping returns once the device has played what it holds, so the

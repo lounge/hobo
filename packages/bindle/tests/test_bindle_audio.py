@@ -237,6 +237,29 @@ async def test_a_pause_is_not_counted_against_a_speaker_that_is_waited_for(
     assert _written(sd) == len(STEP) * 2 and "did not finish playing" not in caplog.text
 
 
+async def test_a_wait_cut_short_leaves_the_next_one_all_there_is_to_play(
+        sd, speaker, monkeypatch, caplog):
+    monkeypatch.setattr("bindle.audio.DRAIN_SPARE_SECONDS", 0.3)
+    sd.write_seconds = 0.01  # a step of 10 ms takes 10 ms to play
+    for _ in range(50):  # half a second of reply, in pieces as Hobo sends it
+        speaker.play(STEP, 24000)
+    playing_out = asyncio.create_task(speaker.drain())
+    await asyncio.sleep(0.05)
+    playing_out.cancel()  # the connection is lost as the reply plays out
+    await asyncio.wait_for(speaker.drain(), 2)  # and what had come is played all the same
+    assert _written(sd) == len(STEP) * 50 and "did not finish playing" not in caplog.text
+
+
+async def test_a_sound_the_speaker_failed_on_does_not_lose_the_next(sd, speaker, monkeypatch):
+    monkeypatch.setattr("bindle.audio.RETRY_SECONDS", 0.05)
+    sd.refusals = 1
+    speaker.play(b"chime", 24000)  # as the bindle starts listening: no drain() after it
+    await asyncio.sleep(0.2)  # the command is said
+    speaker.play(b"reply", 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    assert [stream.written for stream in sd.outputs] == [[b"reply"]]
+
+
 async def test_stopping_a_paused_speaker_drops_what_it_kept(sd, speaker):
     sd.write_seconds = 0.01
     speaker.play(STEP * 10, 24000)
