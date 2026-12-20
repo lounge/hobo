@@ -149,6 +149,16 @@ async def test_a_bindle_is_asked_for_a_picture_and_waited_for():
     assert await again == PNG and len(sent) == 2
 
 
+async def test_a_bindle_that_goes_away_is_not_waited_for_to_send_a_picture(monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.LOOK_SECONDS", 5)
+    session, _ = _session()
+    looking = asyncio.create_task(session.look())
+    await asyncio.sleep(0.01)
+    await session.close()
+    with pytest.raises(LookError, match="went away"):
+        await asyncio.wait_for(looking, 1)
+
+
 async def test_a_bindle_that_cannot_look_says_why(monkeypatch, caplog):
     session, sent = _session(camera=False)
     with pytest.raises(LookError, match="no camera"):

@@ -746,6 +746,10 @@ class Session:
         self._closed = True
         self._let_go()
         self._free.set()
+        if self._looking is not None and not self._looking.done():
+            # Not waited for until `LOOK_SECONDS` are up: no picture is coming.
+            self._looking.set_exception(LookError("the bindle went away"))
+            self._looking.exception()  # seen, should nobody be waiting for it
         for task in (self._turn, self._warm, *self._overheard):
             if task and not task.done():
                 task.cancel()
