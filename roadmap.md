@@ -85,6 +85,8 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] Its wake word: the Mac bindle's `hey_hobo.tflite`, built in with its manifest, on TensorFlow Lite Micro (esp-tflite-micro) and microWakeWord's front end (ESPHome's esp-micro-speech-features). Its features are the Mac's value for value, and under QEMU it wakes to "Hey Hobo" in Hobo's voice on the frame the Mac wakes on, or the next, and not to the command alone. 6 ms of each 80 ms frame under QEMU; 26 KB for the model and 0.8 KB for its state
 - [x] A Hobo not yet started is no longer taken for a certificate the board refused: the WebSocket client's first error carries whatever was on the stack where TLS's verdict goes
 - [x] A long reply ("tell me about Africa") fits: Hobo sends a reply at most 20 s ahead of the bindle's speaker (`REPLY_AHEAD_SECONDS`), where it sent all of it as fast as it was made, which could fill a board's 87 s queue and lose the rest
+- [x] A board comes back after Hobo restarts: the WebSocket client stopped for good once Hobo closed the connection, as it does when it stops, until `enable_close_reconnect`. Found under QEMU, by a test that takes Hobo away half-way through a reply
+- [x] Its memory, logged each time it falls idle and measured under QEMU through turns and Hobo restarting: nothing kept from one turn or connection to the next, 146 KB of internal RAM free at the least (189 KB when idle), and every stack at least 700 bytes short of full (ESP-IDF's event task the closest; TLS leaves 4 KB of its 8 KB)
 
 ### LM Studio
 
@@ -150,7 +152,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Bindles
 
-- [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), ESP-SR's echo cancelling, the LEDs, in place of the stand-ins (`sound.h`). Its octal PSRAM, which QEMU cannot start, is untried, and so are the wake word's speed with ESP-NN and its false wakes with the board's own microphones. With certificate dates checked, the clock must be set by SNTP before it connects
+- [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), ESP-SR's echo cancelling, the LEDs, in place of the stand-ins (`sound.h`). Its octal PSRAM, which QEMU cannot start, is untried, and so are the wake word's speed with ESP-NN, its false wakes with the board's own microphones, and the stacks with Wi-Fi (its log says what each left unused). With certificate dates checked, the clock must be set by SNTP before it connects
 - [ ] ESP32-S3 bindle updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo already serves HTTPS, so it could offer the firmware to the boards itself. The cable only for the first flash
 - [ ] ESP32-S3 camera for "what do you see?", bought once the microphone and speaker work on the board. It takes an ESP32 camera on a 24-pin DVP ribbon, through the slot in the case's top. The firmware says `camera` in `hello` and answers `look` with a JPEG under 1000 pixels, so the sensor's quality counts, not its size. The choices:
   - OV2640: 2 MP (1600 × 1200), fixed focus, the cheapest; dull colours, weak in dim light

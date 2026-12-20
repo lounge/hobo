@@ -20,7 +20,8 @@ it on, and ESP-IDF keeps what it says. Delete it and build again."
 static const char *TAG = "audio";
 
 // What the speaker's queue holds, in PSRAM: about 87 s of Hobo's voice at 24 kHz. Hobo sends
-// a reply as fast as it is made, sentence by sentence, and it waits here to be said. A power
+// a reply sentence by sentence as it is made, but no more than 20 s ahead of the speaker
+// (REPLY_AHEAD_SECONDS in its pipeline.py), and a long one fits with room to spare. A power
 // of two, so that the positions in it, counted from the start, wrap around with it.
 #define QUEUED_BYTES (4 * 1024 * 1024)
 // The speaker is given its audio in steps this long: a pause or a stop takes hold between two.
@@ -54,6 +55,7 @@ static int s_rate;      // and its rate
 static bool s_paused;
 static bool s_sounding;  // the speaker has been given audio since it last played out
 static bool s_overflowed;  // and some was lost: said once
+static size_t s_most;      // the most it held meanwhile, in bytes
 static uint8_t s_half;  // the first byte of a sample whose second has not come yet
 static bool s_has_half;
 static int16_t s_step[MOST_RATE * STEP_MS / 1000];  // the player's
@@ -107,11 +109,18 @@ static void play(void *arg) {
         } else if (ran_dry) {
             sound_played_out();
             xSemaphoreTake(s_lock, portMAX_DELAY);
+            size_t most = 0;
             if (s_in == s_out && !s_left) {  // and nothing came meanwhile
+                most = s_most;
                 s_sounding = false;
                 s_overflowed = false;
+                s_most = 0;
             }
             xSemaphoreGive(s_lock);
+            if (most) {
+                ESP_LOGI(TAG, "at most %.1f s of it waited to be played, of %.0f s the queue "
+                         "holds", (double)most / 2 / rate, (double)QUEUED_BYTES / 2 / rate);
+            }
         } else {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // until there is more, or a resume
         }
@@ -179,6 +188,9 @@ void audio_play(const void *pcm, size_t bytes, int rate) {
             put(&s_half, 1);
         }
         put(data, whole - s_has_half);
+        if (s_in - s_out > s_most) {
+            s_most = s_in - s_out;
+        }
     }
     s_has_half = total & 1;
     if (s_has_half) {

@@ -45,8 +45,11 @@ FRAME_BYTES = MIC_FRAME_SAMPLES * 2
 SILENCE = bytes(FRAME_BYTES)
 VOICE = b"\x01\x00" * 2400  # what the stand-in for the voice says for any sentence: 0.1 s
 LONG = b"\x01\x00" * 24000 * 3  # or, for a reply to talk over, 3 s
+LONGER = b"\x01\x00" * 24000 * 6  # or, for one longer than Hobo sends ahead, 6 s
 TOKEN = "the test Hobo's token"
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
+MEMORY = re.compile(r"memory free: (\d+) bytes inside, \d+ at the least, and (\d+) in PSRAM; "
+                    r"stacks never used:(.*)")
 # QEMU's network reaches this machine's 127.0.0.1 at 10.0.2.2, so Hobo listens on this
 # machine alone, with a certificate for that address.
 HOBO_AT = "10.0.2.2"
@@ -327,6 +330,34 @@ async def _early(firmware, flash, folder):
     return on_board.log
 
 
+async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, tmp_path,
+                                                                     authority, monkeypatch):
+    # A reply longer than what Hobo sends ahead, without a test minutes long.
+    monkeypatch.setattr("hobo.pipeline.REPLY_AHEAD_SECONDS", 1.0)
+    (long, long_hobo), (away, memory) = await asyncio.gather(
+        _with_hobo(firmware, tmp_path, authority, "qemu-long", _a_long_reply,
+                   ["tell me about africa"], voice=LONGER),
+        _hobo_going_away(firmware, tmp_path, authority, times=3))
+
+    # All of the reply was said, and no more of it waited on the board than Hobo sends
+    # ahead: Hobo kept pace with the board's speaker.
+    assert float(re.search(r"at most (\S+) s", long_hobo.queued).group(1)) <= 1.5, long.log
+    assert "queue is full" not in long.log
+
+    # Hobo went away three times half-way through a reply, and each time the board gave up
+    # the turn, came back to the next Hobo, and at the end took a turn whole.
+    assert away.count("the connection to Hobo was lost") == 3
+    # It kept nothing of what it allocated for a turn or a connection: what was free once
+    # it had first reconnected is free after three more turns and two more connections.
+    free = [MEMORY.search(line).groups() for line in memory]
+    inside, psram = [int(f[0]) for f in free], [int(f[1]) for f in free]
+    assert inside[1] - inside[-1] < 512 and psram[1] - psram[-1] < 512, "\n".join(memory)
+    # And no task's stack came within half a kilobyte of overflowing.
+    stacks = {task: int(left) for task, left in re.findall(r" (\S+) (\d+)", free[-1][2])}
+    assert {"main", "websocket_task", "speaker", "microphone"} <= stacks.keys()
+    assert min(stacks.values()) >= 512, stacks
+
+
 def test_qemu_reaches_hobo_here_by_this_machines_address():
     here = "192.168.0.29"
     assert qemu.hobo_url("", 8765, here) == "wss://192.168.0.29:8765"
@@ -337,6 +368,39 @@ def test_qemu_reaches_hobo_here_by_this_machines_address():
     # Another machine is as given.
     for url in ("wss://192.168.0.40:8765", "wss://hobo.lan:8765"):
         assert qemu.hobo_url(url, 8765, here) == url
+
+
+async def _a_long_reply(on_board, hobo):
+    await on_board.type("wake")
+    await on_board.until("bindle: speaking")
+    await on_board.until("the speaker played 6.00 s")  # all of it
+    hobo.queued = await on_board.until("waited to be played")
+    if "bindle: idle" not in on_board.since("bindle: speaking"):
+        await on_board.until("bindle: idle")
+
+
+async def _hobo_going_away(firmware, tmp_path, authority, times):
+    """A board whose Hobo goes away half-way through a reply, `times` over, and comes back
+    each time: its log, and what it said of its memory each time it fell idle."""
+    with socket.socket() as free:  # one port for each Hobo after another
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    flash = _flash(firmware, "qemu-away", authority.folder, f"wss://{HOBO_AT}:{port}")
+    memory = []
+    async with _board(flash, tmp_path / "qemu-away") as on_board:
+        for time in range(times + 1):
+            hobo = _hobo(["what time is it"], voice=LONG)
+            async with listen(hobo.engine, "127.0.0.1", port, authority.tls):
+                memory.append(await on_board.until("memory free"))  # idle, Hobo is there
+                await on_board.type("wake")
+                await on_board.until("bindle: speaking")
+                if time == times:  # the last, which it hears out
+                    await on_board.until("the speaker played 3.00 s")
+                    memory.append(await on_board.until("memory free"))
+            if time < times:
+                await on_board.until("Hobo closed the connection: trying again")
+                await on_board.until("the connection to Hobo was lost")
+    return on_board.log, memory
 
 
 def _mac_wakes_on(said: bytes) -> int:

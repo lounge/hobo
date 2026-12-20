@@ -88,6 +88,10 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
         ESP_LOGW(TAG, "not connected to Hobo: trying again");
         hand_on(LINK_LOST, NULL, 0);
         break;
+    case WEBSOCKET_EVENT_CLOSED:  // by Hobo, which closes as it stops or starts again
+        ESP_LOGW(TAG, "Hobo closed the connection: trying again");
+        hand_on(LINK_LOST, NULL, 0);
+        break;
     case WEBSOCKET_EVENT_ERROR:
         check_certificate(data);
         break;
@@ -128,6 +132,9 @@ void link_start(const settings_t *s, TaskHandle_t listener) {
         .buffer_size = LINK_MOST,
         .task_stack = 8192,  // the TLS handshake runs in its task
         .reconnect_timeout_ms = 5000,
+        // Also once Hobo has closed the connection, as it does when it stops or starts again,
+        // or the client stops for good, and the board with it until it is started again.
+        .enable_close_reconnect = true,
         .network_timeout_ms = 10000,
     };
     s_client = esp_websocket_client_init(&config);

@@ -104,8 +104,9 @@ Its console is the board's microphone. Type `wake` and Enter for "Hey Hobo" and 
 recorded command, which its wake word is to hear, or `say` for the command alone: an
 answer to Hobo's question, or words over a reply, which Hobo hears as "What time is it?".
 The log says what the bindle does (`listening`, `waiting`, `speaking`, `idle`, what Hobo
-heard), how sure the wake word was and how long it takes a frame, and how long the
-speaker played.
+heard), how sure the wake word was and how long it takes a frame, how long the speaker
+played and the most of it that waited in its queue, and each time it falls idle, the
+memory free and how much of each task's stack was never used.
 
 The QEMU build differs from the board's only in `sdkconfig.qemu`. It swaps Wi-Fi for
 QEMU's Ethernet and leaves USB out: QEMU emulates no USB, and its USB-serial port would
@@ -126,7 +127,12 @@ microphone, against a Hobo of its own:
 - one holds a reply while someone talks over it, and then plays it to its end;
 - one with a wrong token must stop;
 - one that trusts another authority must refuse to connect;
-- one that starts before Hobo must try again, and blame no certificate.
+- one that starts before Hobo must try again, and blame no certificate;
+- one is given a reply longer than Hobo sends ahead (made 1 s for it), and must hold no
+  more than that;
+- one loses its Hobo half-way through a reply three times, and must come back to the next
+  each time, keep no memory from one time to the next, and leave half a kilobyte of every
+  stack unused.
 
 And the wake word's features of sound, `main/features.c` built for this machine
 (`tests/features_on_host.c`), must be the Mac bindle's value for value.

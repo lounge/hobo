@@ -16,6 +16,7 @@
 
 #include "audio.h"
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -95,9 +96,34 @@ static void load_chime(void) {
     ESP_LOGI(TAG, "a chime of %.2f s", s_chime_bytes / 2.0 / s_chime_rate);
 }
 
+// What is left of its memory, each time it falls idle: a board left on for weeks runs out if
+// a turn or a lost connection keeps any. Each stack is sized by hand, and was never more than
+// this short of overflowing, which restarts the board.
+static void log_memory(void) {
+    // Ours, the WebSocket client's, where TLS runs, and lwIP's and ESP-IDF's own.
+    static const char *const TASKS[] = {"main", "websocket_task", "speaker", "microphone",
+                                        "console", "tiT", "sys_evt", "esp_timer", "wifi"};
+    char stacks[192];
+    size_t at = 0;
+    for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]) && at < sizeof(stacks); i++) {
+        TaskHandle_t task = xTaskGetHandle(TASKS[i]);
+        if (task) {  // each is there only where it is needed
+            at += snprintf(stacks + at, sizeof(stacks) - at, " %s %u", TASKS[i],
+                           (unsigned)uxTaskGetStackHighWaterMark(task));
+        }
+    }
+    ESP_LOGI(TAG, "memory free: %u bytes inside, %u at the least, and %u in PSRAM; stacks "
+             "never used:%s", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), stacks);
+}
+
 static void set_state(state_t state) {
     if (state != s_state) {
         ESP_LOGI(TAG, "%s", STATES[state]);
+        if (state == IDLE) {
+            log_memory();
+        }
     }
     s_state = state;
     s_since = now();
