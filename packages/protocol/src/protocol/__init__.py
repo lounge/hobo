@@ -24,7 +24,10 @@ to hold that much, and more if its speaker may start late.
 A `speak_end` with `listen` set means the reply asked the person something, or
 that Hobo keeps listening for the next command. The
 bindle then plays the reply out and sends `wake` with `follow_up` set and
-audio again, as if the wake word had been said.
+audio again, as if the wake word had been said. `asked` set as well says it was a
+question, and what is listened for is its answer; `failed` set says that some of what
+was asked was not done, as the reply tells. Neither changes what the bindle does: one
+with lights shows them. Each is left out when unset.
 
 The assistant can be interrupted while Hobo is working or the reply is playing.
 After `listening_end` the bindle goes on sending audio (while the reply plays, only
@@ -67,7 +70,8 @@ one starts; the bindle drops any message whose number is not the current turn's.
 
 Hobo also speaks without having been asked, when a timer runs out: `speak_start`,
 audio and `speak_end` as for a reply, but with no `turn`, as they answer no command,
-and with `listen` unset. It does so only once no command is being heard or answered
+and with `listen` unset (`failed` is set when it says what the timer was to do and could
+not). It does so only once no command is being heard or answered
 and the bindle has had time to play the last reply out, so a bindle waiting for the
 wake word plays it at once, and can be interrupted over it as over a reply. A bindle
 that is hearing a command when it arrives ignores it, as it does the rest of an
@@ -103,7 +107,7 @@ class Msg(StrEnum):
     LISTENING_END = "listening_end"  # the command is complete
     TRANSCRIPT = "transcript"  # text
     SPEAK_START = "speak_start"  # rate; without `turn` if nobody asked (a timer)
-    SPEAK_END = "speak_end"  # listen
+    SPEAK_END = "speak_end"  # listen; asked, failed: only when set
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
     LOOK = "look"  # take a picture and send it as `image`
     PAUSE = "pause"  # hold the reply: someone is talking over it

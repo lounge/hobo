@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in
-from hobo.llm import Turn
+from hobo.llm import ToolCall, Turn
 from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Session
 from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
@@ -22,6 +22,7 @@ class FakeAssistant:
     def __init__(self, reply):
         self.reply, self.asked, self.warmed, self.turned_down = reply, [], 0, []
         self.kept = ""  # the reply before rude mode worded it, if it did
+        self.calls = []  # the tools it called, each with whether it worked
 
     async def warm_up(self):
         self.warmed += 1
@@ -33,7 +34,7 @@ class FakeAssistant:
         self.asked.append(text)
         for word in self.reply.split(" "):
             on_text(word + " ")
-        return Turn(reply=self.reply, kept=self.kept)
+        return Turn(reply=self.reply, kept=self.kept, calls=list(self.calls))
 
 
 def _session(heard, reply, results):
@@ -82,7 +83,8 @@ async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
     await session.on_wake()
     await session.on_audio(b"a")
     await session._turn
-    assert sent[-1] == {"type": "speak_end", "listen": True}
+    # Said to be a question: a board shows that it listens for the answer.
+    assert sent[-1] == {"type": "speak_end", "listen": True, "asked": True}
 
     assistant.reply = "Done."
     session.engine.stt.transcribe = lambda pcm: "Okay."
@@ -101,7 +103,8 @@ async def test_a_question_is_recognised_by_how_the_reply_ends():
         await session.on_wake()
         await session.on_audio(b"a")
         await session._turn
-        assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
+        asked = {"asked": True} if asks else {}
+        assert sent[-1] == {"type": "speak_end", "listen": asks, **asked}, reply
 
 
 async def test_in_rude_mode_a_question_is_recognised_by_the_reply_and_not_the_insult():
@@ -113,7 +116,8 @@ async def test_in_rude_mode_a_question_is_recognised_by_the_reply_and_not_the_in
         await session.on_wake()
         await session.on_audio(b"a")
         await session._turn
-        assert sent[-1] == {"type": "speak_end", "listen": asks}, reply
+        asked = {"asked": True} if asks else {}
+        assert sent[-1] == {"type": "speak_end", "listen": asks, **asked}, reply
 
 
 async def test_the_next_command_is_waited_for_less_long_than_one_after_the_wake_word():
@@ -136,7 +140,7 @@ async def test_keep_listening_takes_the_next_command_without_the_wake_word():
     await session.on_wake()
     await session.on_audio(b"a")
     await session._turn
-    assert sent[-1] == {"type": "speak_end", "listen": True}
+    assert sent[-1] == {"type": "speak_end", "listen": True}  # listened on, not asked
 
     session.engine.stt.transcribe = lambda pcm: "and the kitchen"
     await session.on_wake(follow_up=True)
@@ -167,6 +171,17 @@ async def test_follow_up_listening_can_be_switched_off():
     await session.on_audio(b"a")
     await session._turn
     assert sent[-1] == {"type": "speak_end", "listen": False}
+
+
+async def test_a_reply_after_a_call_that_failed_tells_the_bindle_so():
+    for worked, failed in [((True,), {}), ((True, False), {"failed": True})]:
+        session, sent, assistant = _session("lights off", "The kitchen did not answer.",
+                                            ["end"])
+        assistant.calls = [ToolCall("set_lights", {}, "", ok=ok) for ok in worked]
+        await session.on_wake()
+        await session.on_audio(b"a")
+        await session._turn
+        assert sent[-1] == {"type": "speak_end", "listen": False, **failed}, worked
 
 
 async def test_nothing_heard_goes_idle_without_asking():
@@ -728,6 +743,12 @@ async def test_what_is_said_unasked_goes_out_as_a_reply_to_no_command(unasked):
     assert sent == [{"type": "speak_start", "rate": 24000}, b"ding Your pasta timer is done.",
                     {"type": "speak_end", "listen": False}]
     assert assistant.asked == []  # said as it is: the model has no part in it
+
+
+async def test_what_is_said_unasked_of_what_was_not_done_tells_the_bindle_so(unasked):
+    session, sent, _ = _session("unused", "unused", [])
+    assert await session.announce("I could not turn off the lights.", failed=True)
+    assert sent[-1] == {"type": "speak_end", "listen": False, "failed": True}
 
 
 async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_over(unasked):

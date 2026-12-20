@@ -349,11 +349,12 @@ class Bindle:
     """Stands in for a bindle's session: notes what it is asked to say."""
 
     def __init__(self):
-        self.said, self.sounds = [], []
+        self.said, self.sounds, self.failed = [], [], []
 
-    async def announce(self, text, wanted, sound="chime"):
+    async def announce(self, text, wanted, sound="chime", failed=False):
         self.said.append((text, wanted()))
         self.sounds.append(sound)
+        self.failed.append(failed)
         return True
 
 
@@ -425,11 +426,14 @@ def _doing(reply="Done.", calls=None, error=None):
                     or assistants[-1], timers=Timers())
     engine.assistants = assistants
 
-    async def announce(text, wanted, sound="chime"):
+    async def announce(text, wanted, sound="chime", failed=False):
         announced.append(text)
+        session.failed.append(failed)
         return True
 
-    return engine, asked, announced, NS(announce=announce, room="")
+    session = NS(announce=announce, room="", failed=[])
+
+    return engine, asked, announced, session
 
 
 async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_bindle():
@@ -465,6 +469,7 @@ async def test_what_could_not_be_done_is_said_and_not_tried_again(how):
     engine.sessions["kitchen"] = session
     assert await engine._ring(Timer(0, "kitchen", command="turn off the bedroom lights")) is True
     assert announced == ["I could not turn off the bedroom lights, as you asked me to do now."]
+    assert session.failed == [True]  # a board shows that something was not done
 
 
 async def test_a_command_the_user_did_not_give_is_not_kept():
@@ -985,7 +990,7 @@ async def test_an_alarm_with_something_to_do_does_it_then_rings():
     engine.sessions["kitchen"] = session
     assert await engine._ring(timer) is True
     assert asked == [("turn on the bedroom lights", "kitchen")]
-    assert announced == ["This is your wake up alarm."]
+    assert announced == ["This is your wake up alarm."] and session.failed == [False]
 
 
 async def test_what_an_alarm_could_not_do_is_said_after_it():
@@ -994,6 +999,7 @@ async def test_what_an_alarm_could_not_do_is_said_after_it():
     await engine._ring(Timer(0, "kitchen", command="turn on the lights", kind="alarm"))
     assert announced == [
         "This is your alarm. I could not turn on the lights, as you asked me to do now."]
+    assert session.failed == [True]
 
 
 @pytest.mark.parametrize("said", ["the wake up alarm", "wake up", "Wake-up alarm",
@@ -1149,7 +1155,7 @@ async def test_an_alarm_rung_again_does_what_it_was_set_to_do_once():
     engine.timers.timers.append(timer)
     said = []
 
-    async def away(text, wanted, sound="chime"):
+    async def away(text, wanted, sound="chime", failed=False):
         said.append(text)
         return False
 

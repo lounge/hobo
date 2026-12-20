@@ -68,6 +68,12 @@ TELL_LOOK_EVERY_SECONDS = 0.5
 KEPT_RESULT = 2000
 
 
+def _those_set(**flags: bool) -> dict[str, bool]:
+    """The flags of a message that are set, and no others: a bindle takes one left out as
+    unset, and one older than the flag knows nothing of it either way."""
+    return {name: True for name, value in flags.items() if value}
+
+
 async def exclusive(lock: asyncio.Lock, work: Callable, *args):
     """Run a blocking model call in a worker thread, one call at a time.
 
@@ -191,7 +197,7 @@ class Engine:
             # Done whether a bindle is there or not, and without a word: the lights
             # going out says it. Only what could not be done is said.
             if (failed := await self._do_once(timer)) and session:
-                await session.announce(failed, lambda: True)
+                await session.announce(failed, lambda: True, failed=True)
             return True
         if session is None:
             return False
@@ -203,7 +209,7 @@ class Engine:
         timers = self.timers
         return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
                                       lambda: timers is not None and timers.has(timer),
-                                      sound=timer.sound)
+                                      sound=timer.sound, failed=bool(failed))
 
     async def _do_once(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, if it has not been for this time it
@@ -614,10 +620,11 @@ class Session:
                 task.cancel()
 
     async def announce(self, text: str, wanted: Callable[[], bool] = lambda: True,
-                       sound: str = "chime") -> bool:
+                       sound: str = "chime", failed: bool = False) -> bool:
         """Say something nobody asked for, such as that a timer has run out: after the
         `sound`, which is "chime", "ring" (a timer's: `[timers] ring_times` times, or as an
-        alarm's if that is 0) or "alarm" (the ring, until it is stopped).
+        alarm's if that is 0) or "alarm" (the ring, until it is stopped). `failed`: it says
+        that something to be done was not, as a reply does after a call that failed.
 
         It waits until no command is being heard or answered and the bindle's speaker is
         quiet, so it can take a while; `wanted` is asked then whether it still is to be
@@ -639,7 +646,8 @@ class Session:
                 if not wanted():
                     return True
                 before = sound if cut is None else "chime"
-                self._turn = saying = asyncio.create_task(self._say_unasked(text, before))
+                self._turn = saying = asyncio.create_task(
+                    self._say_unasked(text, before, failed))
                 saying.add_done_callback(lambda _: self._free.set())
                 try:
                     await asyncio.wait([saying])
@@ -672,7 +680,7 @@ class Session:
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._free.wait(), wait)
 
-    async def _say_unasked(self, text: str, sound: str = "chime") -> None:
+    async def _say_unasked(self, text: str, sound: str = "chime", failed: bool = False) -> None:
         """Speak `text` as a reply is spoken, but with no `turn` on the messages: it
         answers no command. Runs as the turn, so that the wake word and "stop" cut it
         off as they do a reply, until the bindle has played all of it."""
@@ -685,7 +693,7 @@ class Session:
         log.info("[%s] unasked: %r", self.name, text)
         await self._tell(Msg.SPEAK_START, None, rate=rate)
         await self._send(pcm, rate, AHEAD_SECONDS)
-        await self._tell(Msg.SPEAK_END, None, listen=False)
+        await self._tell(Msg.SPEAK_END, None, listen=False, **_those_set(failed=failed))
         # Sent in a moment, but it takes its length to play, and longer if it is held
         # for someone who talks over it.
         while (left := self._quiet_at - time.monotonic()) > 0:
@@ -842,7 +850,11 @@ class Session:
             # By the reply itself, not by the insult rude mode ends it with.
             self._asked = e.cfg.conversation.follow_up and bool(
                 ASKS.search(turn.kept or turn.reply))
-            await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on())
+            # A board shows which it listens for, and that something was not done, as the
+            # dashboard does: by any call that failed.
+            await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on(),
+                             **_those_set(asked=self._asked,
+                                          failed=any(not c.ok for c in turn.calls)))
 
         def f(ms: float | None) -> str:
             return "-" if ms is None else f"{ms:.0f}ms"
