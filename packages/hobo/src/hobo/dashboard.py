@@ -51,10 +51,17 @@ LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # What a browser on another machine is given once it has given Hobo's token, to show
 # with every request after: made from the token, which it does not give away, and of no
 # more use once the token is changed. As long as a browser keeps a cookie, 400 days.
-COOKIE = "hobo"
+# `__Host-`: a browser takes it only over HTTPS and from this name itself, so a page on
+# another machine of the home cannot set one of its own for Hobo's.
+COOKIE = "__Host-hobo"
 COOKIE_DAYS = 400
-# A wrong token is answered after this, one at a time, so they can only be tried slowly.
+# A wrong token is answered after this, and no other is taken meanwhile: one at a time,
+# and slowly. One given while another is tried is answered at once, and not looked at, or
+# tokens tried side by side would each be told at once whether they were right, and those
+# waiting their turn be kept, each with what it sent, without end.
 WRONG_S = 1.0
+# The most a request may send: the token, in a line of JSON.
+MOST_SENT = 4096
 # What anyone may have without the token: the page, which then asks for it, and
 # the certificate to trust Hobo by.
 OPEN = {"/", "/login", "/hobo-ca.crt"}
@@ -102,7 +109,11 @@ def _this_machine(request: web.Request) -> bool:
     long as the browser takes it for another site's. A name of the page's own that is
     pointed here (DNS rebinding) gets round that, and is turned away by this. The name
     alone would not do once the dashboard is served beyond this machine: another one
-    can send any."""
+    can send any.
+
+    So whatever reaches it from this machine sees it all. A program here that passes on
+    what others ask (a reverse proxy, an SSH tunnel) lets them in as this machine: reach
+    the dashboard from elsewhere with `dashboard_host` and the token instead."""
     host = request.host.rsplit(":", 1)[0] if not request.host.endswith("]") else request.host
     return host in LOCAL and _loopback(request.remote)
 
@@ -123,7 +134,7 @@ class Dashboard:
         # What the cookie holds: no token, no way in but this machine.
         self._pass = hmac.new(token.encode("utf-8", "surrogatepass"), b"hobo dashboard",
                               hashlib.sha256).hexdigest() if token else ""
-        self._wrong = asyncio.Lock()
+        self._trying = False  # a token given is being looked at, or a wrong one answered
         self.recent = Recent()
         self.started = time.time()
         self._runner: web.AppRunner | None = None
@@ -133,7 +144,7 @@ class Dashboard:
         self._streams: set[asyncio.Task] = set()  # the pages being sent to
 
     async def start(self) -> None:
-        app = web.Application(middlewares=[self._guard])
+        app = web.Application(middlewares=[self._guard], client_max_size=MOST_SENT)
         app.router.add_get("/", self._page)
         app.router.add_get("/assets/{name}", self._asset)
         app.router.add_get("/login", self._may_see)
@@ -293,13 +304,18 @@ class Dashboard:
     @web.middleware
     async def _guard(self, request: web.Request, handler):
         """This machine sees all; served beyond it, a browser that has given the token
-        does too, and any other the page alone, which asks for the token."""
-        if not self._may(request):
-            if not self.tls:
-                raise web.HTTPForbidden(text="The dashboard is only for this machine.")
-            if request.path not in OPEN and not request.path.startswith("/assets/"):
-                raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
-        response = await handler(request)
+        does too, and any other the page alone, which asks for the token. Every answer
+        has `HEADERS`, a refusal too: it is a page of Hobo's as much as any."""
+        try:
+            if not self._may(request):
+                if not self.tls:
+                    raise web.HTTPForbidden(text="The dashboard is only for this machine.")
+                if request.path not in OPEN and not request.path.startswith("/assets/"):
+                    raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
+            response = await handler(request)
+        except web.HTTPException as refused:
+            refused.headers.update(HEADERS)
+            raise
         if not response.prepared:  # the stream sent its own with its first line
             response.headers.update(HEADERS)
         return response
@@ -316,11 +332,8 @@ class Dashboard:
             raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
         return web.Response(status=204)
 
-    async def _login(self, request: web.Request) -> web.Response:
-        """Takes Hobo's token from a browser on another machine, and gives it the cookie
-        that lets it see the rest. Changes nothing of Hobo's."""
-        if not self.tls:
-            raise web.HTTPNotFound  # this machine sees it without
+    async def _check_token(self, request: web.Request) -> None:
+        """Raises unless the request gives Hobo's token; slowly, if it gives another."""
         try:
             given = (await request.json())["token"]
         except (ValueError, KeyError, TypeError):
@@ -328,9 +341,22 @@ class Dashboard:
         token = self.engine.cfg.server.token.encode("utf-8", "surrogatepass")
         if not (token and isinstance(given, str) and hmac.compare_digest(
                 given.encode("utf-8", "surrogatepass"), token)):
-            async with self._wrong:
-                await asyncio.sleep(WRONG_S)
+            await asyncio.sleep(WRONG_S)
             raise web.HTTPUnauthorized(text="That is not Hobo's token.")
+
+    async def _login(self, request: web.Request) -> web.Response:
+        """Takes Hobo's token from a browser on another machine, and gives it the cookie
+        that lets it see the rest. Changes nothing of Hobo's."""
+        if not self.tls:
+            raise web.HTTPNotFound  # this machine sees it without
+        if self._trying:
+            raise web.HTTPTooManyRequests(text="Another token is being tried: try again in a "
+                                               "moment.")
+        self._trying = True
+        try:
+            await self._check_token(request)
+        finally:
+            self._trying = False
         response = web.Response(status=204)
         # Never sent but over HTTPS, nor with a request another site's page makes, and
         # not for the page's script to read.

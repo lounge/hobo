@@ -450,7 +450,7 @@ async def secured(shown, tmp_path):
         async def ask(path, method="GET", cookie=None, host="hobo.local", **more):
             headers = {"Host": f"{host}:{dashboard.port}"}
             if cookie:
-                headers["Cookie"] = f"hobo={cookie}"
+                headers["Cookie"] = f"{dashboard_module.COOKIE}={cookie}"
             # Cookies sent only as written here, as the browser would have kept them.
             async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as http, \
                     http.request(method, f"https://127.0.0.1:{dashboard.port}{path}",
@@ -478,8 +478,11 @@ async def test_another_machine_sees_the_page_but_what_it_shows_only_with_the_tok
     script = re.search(rb'src="\./(assets/[^"]+\.js)"', page)[1].decode()
     assert (await ask("/" + script))[0] == 200
     for path in ("/state", "/events", "/conversation/kitchen", "/login"):
-        status, _, body = await ask(path)
+        status, headers, body = await ask(path)
         assert status == 401 and b"kitchen" not in body, path
+        # A refusal is a page of Hobo's too, with what keeps a page of its safe.
+        assert headers["Content-Security-Policy"] == dashboard_module.POLICY, path
+        assert headers["X-Content-Type-Options"] == "nosniff", path
 
 
 async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
@@ -490,7 +493,9 @@ async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
     assert "not-for-a-screen" not in cookie
     for flag in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=34560000"):
         assert flag in cookie, flag
-    kept = re.match(r"hobo=([^;]+);", cookie)[1]
+    # Taken by a browser only over HTTPS, from this name: no other machine can set it.
+    kept = re.match(r"__Host-hobo=([^;]+);", cookie)[1]
+    assert "Domain" not in cookie
     assert (await ask("/login", cookie=kept))[0] == 204
     status, _, body = await ask("/state", cookie=kept)
     assert status == 200 and b"turn on the kitchen lights" in body
@@ -501,15 +506,33 @@ async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
 async def test_a_wrong_token_lets_nothing_in_and_is_answered_slowly(secured, monkeypatch):
     monkeypatch.setattr(dashboard_module, "WRONG_S", 0.1)
     _, ask = await secured(_engine(FakeAssistant("")))
-    started = time.monotonic()
-    answers = await asyncio.gather(*(ask("/login", "POST", json={"token": guess})
-                                      for guess in ("guess", "not-for-a-screen ", "åäö")))
-    assert time.monotonic() - started >= 0.3  # one after another
-    for status, headers, _ in answers:
+    for guess in ("guess", "not-for-a-screen ", "åäö"):
+        started = time.monotonic()
+        status, headers, _ = await ask("/login", "POST", json={"token": guess})
         assert status == 401 and "Set-Cookie" not in headers
+        assert time.monotonic() - started >= 0.1
     for body in ({"word": "x"}, ["not-for-a-screen"], "not-for-a-screen"):
         assert (await ask("/login", "POST", json=body))[0] == 400
     assert (await ask("/login", "POST", json={"token": 7}))[0] == 401
+
+
+async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secured,
+                                                                            monkeypatch):
+    # Each would otherwise be told at once whether it was right, and wait its turn for the
+    # wrong answer with all it sent kept meanwhile: any machine on the network could fill
+    # Hobo's memory with them.
+    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.2)
+    _, ask = await secured(_engine(FakeAssistant("")))
+    started = time.monotonic()
+    answers = await asyncio.gather(*(ask("/login", "POST", json={"token": guess})
+                                     for guess in ("guess", "not-for-a-screen ", "åäö")))
+    assert sorted(status for status, _, _ in answers) == [401, 429, 429]
+    assert time.monotonic() - started < 0.4  # none waited behind another
+    assert all("Set-Cookie" not in headers for _, headers, _ in answers)
+    assert (await ask("/login", "POST", json={"token": "not-for-a-screen"}))[0] == 204
+    # Nor is more taken in than a token needs.
+    status, _, _ = await ask("/login", "POST", json={"token": "x" * 10_000})
+    assert status == 413
 
 
 async def test_this_machine_needs_no_token_but_another_cannot_pass_for_it(secured, monkeypatch):
