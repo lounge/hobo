@@ -36,18 +36,8 @@ are installed (it builds the firmware first), and skips it elsewhere.
 `hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server at
 `[llm] base_url`; the tests do not.
 
-The dashboard's page is React, Tailwind and shadcn/ui on Node 24 (`fnm exec -- npm ...`
-where the shell's Node is older):
-
-```sh
-cd packages/hobo/dashboard
-npm install
-npm run dev        # live reload over a running Hobo
-npm run build      # into packages/hobo/src/hobo/dashboard_dist/
-npm run lint
-npm run typecheck
-```
-
+The dashboard's page (`packages/hobo/dashboard/`, its README) is on Node 24
+(`fnm exec -- npm ...` where the shell's Node is older): `npm run dev|build|lint|typecheck`.
 The built page is in git, so Hobo runs without Node: after changing the page, build it
 and commit `dashboard_dist/` with the change.
 
@@ -118,20 +108,15 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     too. Its docstring is the layout the firmware reads; keep the two in step (`MOST` and
     `LIGHTS` are tested against `settings.h`). The token it writes is the board's own
     (`config.bindle_token`).
-- **`firmware/`**: the bindle on an ESP32-S3 board, in C. `settings.c` reads what
-  `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
-  `link.c` keeps the link over `wss://`. `bindle.c` takes the turns as `client.py` does,
-  step for step, in one task that what Hobo sends and what the microphone hears are handed
-  to in order; `audio.c` queues the reply in PSRAM. `lights.c` draws the ring of lights,
-  which `bindle.c` decides (`light_up`), with `asked` and `failed` from Hobo's `speak_end`
-  (the Python bindle has no lights); under QEMU only logged. `wake_word.cc` runs the Mac
-  bindle's `hey_hobo.tflite` as its manifest says, built in from `packages/bindle`, on
-  TensorFlow Lite Micro, with the Mac's features (`features.c`, checked value for value on
-  the Mac).
-  Until the board's microphone and speaker are read, `stand_in.c` stands in for them
-  (`sound.h`): under QEMU it hears `wake` ("Hey Hobo", `wake.pcm`, and the command) and
-  `say` typed on the console, and on a board it says both once Hobo is ready. `qemu.py`
-  runs it under QEMU.
+- **`firmware/`**: the bindle on an ESP32-S3 board, in C; its README says what is where.
+  `bindle.c` takes the turns as `client.py` does, step for step, in one task. `settings.c`
+  reads what `board.py` writes. `lights.c` draws the ring that `bindle.c` decides
+  (`light_up`, from Hobo's `asked` and `failed` in `speak_end`; the Python bindle has no
+  lights). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`, built in from
+  `packages/bindle`, with the Mac's features (`features.c`). Until the board's microphone
+  and speaker are read, `stand_in.c` stands in (`sound.h`): under QEMU (`qemu.py`) it
+  hears `wake` and `say` typed on the console, and on a board it says both once Hobo is
+  ready.
 
 ## Things that span files
 
@@ -192,34 +177,29 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   conversation keeps the reply as first given (`Turn.kept`), and starts afresh from the
   turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
   numbers.
-- **The dashboard's page.** `src/lib/state.ts` mirrors `Dashboard.state` (add a new field
-  there too: `test_dashboard.py` compares the two) and listens to `/events`. Each panel in
-  `src/panels/` sits in a `Guard`. `src/components/ui/` is shadcn's: add with
-  `npx shadcn@latest add <name>`, never edit by hand. What is shown goes in as text, never HTML
-  (`test_dashboard.py` checks). Black and white, cyan (`--highlight`) for what is alive or
-  lit, violet (`--answer`) for a bindle listening for an answer, as a board's lights, and
-  for the chart's second part beside cyan, amber and red for what is wrong. The content policy (`POLICY`) blocks anything not
-  served by Hobo, so fonts and icons come from npm.
+- **The dashboard's page** keeps the rules in its README (read it before changing the
+  page): `src/lib/state.ts` mirrors `Dashboard.state` (`test_dashboard.py` compares the
+  two), shadcn's `src/components/ui/` is never edited by hand, what is shown goes in as
+  text, never HTML, and the palette.
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
   `test_bindle_with_hobo.py` runs the real bindle against the real server in memory, and
   `firmware/tests/test_firmware.py` the firmware under QEMU against it over TLS.
-- **One model, on the Mac.** master runs Qwen3.5 35B A3B (MLX), and Hobo runs on the Mac.
-  `feature/hobo-pc-qwen-8b` (`qwen3-8b` and `qwen3.5-9b`, for a 16 GB card) is kept as it
-  was on 19 December 2026: changes no longer go to it, though the code stays
-  cross-platform. Two tool descriptions there are worded for `qwen3-8b`, each with a
-  comment on master.
+- **One model, on the Mac.** master runs Qwen3.5 35B A3B (MLX) on the Mac.
+  `feature/hobo-pc-qwen-8b` (for a 16 GB card) is kept as it was on 19 December 2026:
+  changes no longer go to it, though the code stays cross-platform. Two tool descriptions
+  there are worded for `qwen3-8b`, each with a comment on master.
 
 ## Configuration and files
 
 - `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
   token), `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`,
-  `turns.jsonl`, `hobo-ca.pem` and `hobo-signer.pem` are not. `HOBO_CONFIG_DIR` moves the
-  folder, which is `config/` in the current directory: run commands from the repo root.
+  `turns.jsonl`, `hobo-ca.pem`, `hobo-signer.pem`, `models/` and `rec/` are not.
+  `HOBO_CONFIG_DIR` moves the folder, which is `config/` in the current directory: run
+  commands from the repo root.
 - `load_config` refuses a key that is not a field of its section's dataclass, or a value
   of another type: a new setting is a field there, with its type.
-- `models/` and `rec/` are not in git.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
   scripts that download about 28 GB and run for hours: do not run them casually.
 - Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket
@@ -252,5 +232,6 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   true when behaviour changes. That is where the detail goes.
 - After a feature or fix, update `README.md` (what a user can say or set), `roadmap.md`
   (done, tried and dropped, the open item moved to Done), and this file when the
-  architecture or a rule that spans files changes, in a line or two.
+  architecture or a rule that spans files changes: a line or two each, said in one doc
+  and linked from the others. The detail goes in the code's comments.
 - Conventional Commits with the package as scope (`feat(bindle): ...`).
