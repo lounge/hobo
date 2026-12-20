@@ -31,6 +31,7 @@ STUCK_SECONDS = 30
 SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
 # The chime's rate is the voice's: the speaker goes on to the reply without opening anew.
 CHIME_RATE = 24000
+MOST_RATE = 48000  # the highest a reply is played at, as on a board (firmware/main/audio.c)
 
 
 def encryption(cfg: BindleConfig) -> dict:
@@ -331,7 +332,7 @@ class Bindle:
 
     async def _on_message(self, message: str | bytes) -> None:
         if isinstance(message, bytes):
-            if self.state is State.SPEAKING:
+            if self.state is State.SPEAKING and self._rate:
                 self.audio.play(message, self._rate)
             return
         try:
@@ -363,7 +364,14 @@ class Bindle:
                 # new command from being heard.
                 log.debug("ignoring the rest of an earlier reply")
                 return
-            self._rate = int(data.get("rate", 24000))
+            rate = data.get("rate", 24000)
+            # As on a board: a reply at a rate that cannot be played is not, and the turn
+            # goes on. Taken as a lost link (int("fast")) it was asked again, and at
+            # nought it divided by it.
+            playable = type(rate) is int and 0 < rate <= MOST_RATE
+            self._rate = rate if playable else 0
+            if not playable:
+                log.warning("Hobo sent a reply at %r Hz, which cannot be played", rate)
             self._set(State.SPEAKING)
         elif kind in (Msg.SPEAK_END, Msg.IDLE):
             if self.state is State.SPEAKING:

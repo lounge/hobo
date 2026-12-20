@@ -174,6 +174,21 @@ async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
     await rig.stop()
 
 
+@pytest.mark.parametrize("rate", [0, "fast", None, 10**6, True])
+async def test_a_reply_at_a_rate_that_cannot_be_played_is_not_and_the_link_is_kept(rate):
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        link.say(encode(Msg.LISTENING_END), encode(Msg.SPEAK_START, rate=rate),
+                 b"noise", encode(Msg.SPEAK_END))
+
+    rig = Rig([WAKE, SPEECH], [hobo])
+    await rig.turn()
+    assert rig.audio.played == [] and rig.bindle.state is State.IDLE
+    assert len(rig.links) == 1  # not taken for a lost link, and connected again
+    await rig.stop()
+
+
 @pytest.mark.parametrize("then", [(), (encode(Msg.LISTENING_END),)], ids=["listening", "waiting"])
 async def test_a_hobo_that_goes_quiet_does_not_leave_the_bindle_stuck(monkeypatch, then):
     monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
