@@ -11,9 +11,9 @@ import numpy as np
 # new one wakes without training anything.
 OWN = Path(__file__).with_name("hey_hobo.onnx")
 # The same phrase as a microWakeWord model, trained with tools/train_micro_wake_word.py
-# on the same clips: what a bindle on a microcontroller would wake to. It is here to be
-# compared with the one above, on this machine's microphone, and is asked for by its
-# file name.
+# on the same clips: what the ESP32 bindle wakes to, built into its firmware with the
+# manifest beside it (firmware/main/wake_word.cc). Here to be compared with the one above,
+# on this machine's microphone, and asked for by its file name.
 MICRO = Path(__file__).with_name("hey_hobo.tflite")
 
 

@@ -1,14 +1,15 @@
-// Stand-ins for the board's microphone, speaker and wake word (sound.h, wake_word.h): QEMU
-// has none of them, and the board's own are not read yet. What bindle --wav-in, and the
-// rig in packages/bindle/tests, are to the Python bindle.
+// Stand-ins for the board's microphone and speaker (sound.h): QEMU has neither, and the
+// board's own are not read yet. What bindle --wav-in, and the rig in packages/bindle/tests,
+// are to the Python bindle.
 //
 // The microphone hears what is typed on the console, a line at a time, and quiet otherwise:
-//   wake  the wake word, and then the recorded command (command.pcm), said in one breath
+//   wake  "Hey Hobo" (wake.pcm), and then the recorded command (command.pcm)
 //   say   the recorded command alone: the answer to a question, or words over a reply
-// The command is "What time is it?" in Hobo's voice; what Hobo makes of it is up to Hobo, so
-// a test can have it heard as anything. The speaker plays nothing, but takes as long as it
-// would to play it, and says how much it played. Its microphone never hears it: it cancels
-// echo, as the board is to.
+// Both are in Hobo's voice, and the real wake word (wake_word.cc) is to hear the first. The
+// command is "What time is it?"; what Hobo makes of it is up to Hobo, so a test can have it
+// heard as anything. The speaker plays nothing, but takes as long as it would to play it,
+// and says how much it played. Its microphone never hears it: it cancels echo, as the board
+// is to.
 
 #include <string.h>
 
@@ -21,24 +22,25 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "sound.h"
-#include "wake_word.h"
 
 static const char *TAG = "stand-in";
 
-// What the wake word sounds like to the stand-ins: a frame of nothing but this.
-#define WAKE_LEVEL 0x2000
 #define FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))
 
 typedef enum { SAY_WAKE, SAY_COMMAND } said_t;
 
+extern const uint8_t wake_start[] asm("_binary_wake_pcm_start");
+extern const uint8_t wake_end[] asm("_binary_wake_pcm_end");
 extern const uint8_t command_start[] asm("_binary_command_pcm_start");
 extern const uint8_t command_end[] asm("_binary_command_pcm_end");
 
 static QueueHandle_t s_to_say;  // what was typed, to be said in turn
 static StaticQueue_t s_to_say_queue;
 static uint8_t s_to_say_storage[4 * sizeof(said_t)];
-static bool s_waking;            // the wake word is the next frame, then the command
-static const uint8_t *s_saying;  // what is left of the command; NULL when nothing is said
+// What is left to say: of "Hey Hobo" and then the command, or the command alone, as one
+// stream of samples, as a person says them. NULL when nothing is said.
+static const uint8_t *s_saying;
+static const uint8_t *s_said;    // the end of what s_saying is in
 static TickType_t s_heard_at;    // when the microphone's last frame was due
 static int64_t s_played_at;      // when the speaker will have played what it was given, µs
 static size_t s_played;          // samples it has played since it last played out
@@ -103,29 +105,29 @@ void sound_listen(int16_t frame[MIC_FRAME_SAMPLES]) {
     }
     vTaskDelayUntil(&s_heard_at, pdMS_TO_TICKS(80));  // a microphone's pace
     said_t said;
-    if (!s_waking && !s_saying && xQueueReceive(s_to_say, &said, 0) == pdTRUE) {
-        ESP_LOGI(TAG, "heard %s", said == SAY_WAKE ? "the wake word and the command"
+    if (!s_saying && xQueueReceive(s_to_say, &said, 0) == pdTRUE) {
+        ESP_LOGI(TAG, "hears %s", said == SAY_WAKE ? "\"Hey Hobo\" and the command"
                                                    : "the command");
-        s_waking = said == SAY_WAKE;
-        s_saying = command_start;
-    }
-    if (s_waking) {
-        for (size_t i = 0; i < MIC_FRAME_SAMPLES; i++) {
-            frame[i] = WAKE_LEVEL;
-        }
-        s_waking = false;
-        return;
+        s_saying = said == SAY_WAKE ? wake_start : command_start;
+        s_said = said == SAY_WAKE ? wake_end : command_end;
     }
     // Every frame a whole one, as the microphone's are, the last filled out with quiet:
     // Hobo hears a command end by the quiet after it, counted in samples, and a short frame
     // would leave it a frame behind.
     memset(frame, 0, FRAME_BYTES);
-    if (s_saying) {
-        size_t left = command_end - s_saying;
-        size_t taken = left < FRAME_BYTES ? left : FRAME_BYTES;
-        memcpy(frame, s_saying, taken);
+    for (size_t filled = 0; s_saying && filled < FRAME_BYTES;) {
+        size_t left = s_said - s_saying;
+        size_t taken = left < FRAME_BYTES - filled ? left : FRAME_BYTES - filled;
+        memcpy((uint8_t *)frame + filled, s_saying, taken);
+        filled += taken;
         s_saying += taken;
-        if (s_saying == command_end) {
+        if (s_saying < s_said) {
+            continue;
+        }
+        if (s_said == wake_end) {
+            s_saying = command_start;  // straight on, as one breath
+            s_said = command_end;
+        } else {
             ESP_LOGI(TAG, "said the command");
             s_saying = NULL;
         }
@@ -160,17 +162,4 @@ void sound_played_out(void) {
 
 bool sound_cancels_echo(void) {
     return true;  // it hears nothing of its speaker
-}
-
-bool wake_word_heard(const int16_t frame[MIC_FRAME_SAMPLES]) {
-    for (size_t i = 0; i < MIC_FRAME_SAMPLES; i++) {
-        if (frame[i] != WAKE_LEVEL) {
-            return false;
-        }
-    }
-    return true;
-}
-
-void wake_word_reset(void) {
-    // It keeps nothing of what it heard.
 }

@@ -1,6 +1,6 @@
 """The firmware under ESP-IDF's QEMU, as far as it goes without the board: its settings and
-chime, the link to Hobo over TLS, and its turns, with stand-ins for the microphone, the
-speaker and the wake word. QEMU has Ethernet in place of Wi-Fi. From the repo root, with
+chime, the link to Hobo over TLS, its turns and its wake word, with stand-ins for the
+microphone and the speaker. QEMU has Ethernet in place of Wi-Fi. From the repo root, with
 Hobo listening beyond this machine (`[server] host = "0.0.0.0"`):
 
     uv run firmware/qemu.py qemu-bindle
@@ -8,7 +8,7 @@ Hobo listening beyond this machine (`[server] host = "0.0.0.0"`):
 The arguments are hobo-board-setup's, but --wifi, --open and --firmware. Hobo is on this
 machine unless --hobo-url says otherwise, and is reached by this machine's address on the
 network (`hobo_url`). Typed on its
-console, `wake` is the wake word and the recorded command, `say` the command alone
+console, `wake` is "Hey Hobo" and the recorded command, `say` the command alone
 (`main/stand_in.c`). Ctrl-A, then X, ends it. `tests/test_firmware.py` runs the firmware
 the same way, against a Hobo of its own.
 """

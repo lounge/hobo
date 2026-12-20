@@ -14,10 +14,15 @@ It holds a reply while someone talks over it, as Hobo tells it, and plays what H
 unasked, such as a timer. A wrong token, or a certificate the settings do not vouch for,
 stops it with a word on what to do.
 
-What it hears and plays are stand-ins so far (`main/stand_in.c`): the board's microphone,
-speaker and wake word are not read yet (see `roadmap.md`). On a board it says a recorded
-"What time is it?" (`main/command.pcm`) once Hobo is ready; under QEMU, whatever is typed
-on its console.
+It wakes to "Hey hobo" with the Mac bindle's own microWakeWord model,
+`packages/bindle/src/bindle/hey_hobo.tflite`, built into the firmware with the manifest
+beside it and run as the Mac runs it (`main/wake_word.cc`): a model trained again goes
+onto a board with the firmware.
+
+What it hears and plays are stand-ins so far (`main/stand_in.c`): the board's microphone
+and speaker are not read yet (see `roadmap.md`). On a board it says a recorded "Hey Hobo,
+what time is it?" (`main/wake.pcm` and `main/command.pcm`) once Hobo is ready; under QEMU,
+whatever is typed on its console.
 
 ## ESP-IDF
 
@@ -95,11 +100,12 @@ The board reaches Hobo by this machine's address on the network, which Hobo's ce
 covers: to the board, `127.0.0.1` is the board itself, and QEMU's network has no mDNS for
 `.local` names. `--hobo-url` names a Hobo elsewhere. Ctrl-A, then X, ends it.
 
-Its console is the board's microphone. Type `wake` and Enter for the wake word and the
-recorded command, said in one breath, or `say` for the command alone: an answer to Hobo's
-question, or words over a reply, which Hobo hears as "What time is it?". The log says what
-the bindle does (`listening`, `waiting`, `speaking`, `idle`, what Hobo heard) and how long
-its speaker played.
+Its console is the board's microphone. Type `wake` and Enter for "Hey Hobo" and the
+recorded command, which its wake word is to hear, or `say` for the command alone: an
+answer to Hobo's question, or words over a reply, which Hobo hears as "What time is it?".
+The log says what the bindle does (`listening`, `waiting`, `speaking`, `idle`, what Hobo
+heard), how sure the wake word was and how long it takes a frame, and how long the
+speaker played.
 
 The QEMU build differs from the board's only in `sdkconfig.qemu`. It swaps Wi-Fi for
 QEMU's Ethernet and leaves USB out: QEMU emulates no USB, and its USB-serial port would
@@ -112,14 +118,18 @@ starting. And it says no recorded command by itself, as its console can be typed
 `tests/test_firmware.py` runs the firmware under QEMU against Hobo's own server, with
 stand-ins for the speech models and the LLM. Boards run side by side, each typed on as its
 microphone, against a Hobo of its own:
-- one takes a turn, whose command must reach Hobo byte for byte, and then plays a timer
-  Hobo says unasked;
+- one is not woken by the command alone, but by "Hey Hobo" on the frame the Mac's bindle
+  wakes on or the next, and takes a turn, whose command must reach Hobo byte for byte;
+  then it plays a timer Hobo says unasked;
 - one answers Hobo's question without the wake word;
 - one is stopped over a reply, and cut off by the wake word over the next;
 - one holds a reply while someone talks over it, and then plays it to its end;
 - one with a wrong token must stop;
 - one that trusts another authority must refuse to connect;
 - one that starts before Hobo must try again, and blame no certificate.
+
+And the wake word's features of sound, `main/features.c` built for this machine
+(`tests/features_on_host.c`), must be the Mac bindle's value for value.
 
 `uv run pytest` runs it with the rest where ESP-IDF and its QEMU are installed, and skips
 it elsewhere. It builds the firmware first: a second or two once built, minutes the first
@@ -145,23 +155,30 @@ one protocol, so what the firmware already does is kept in step with the Python 
   sends and what the microphone hears.
 - `main/audio.c`: the microphone's frames, and the speaker's queue, where a reply waits in
   PSRAM to be played. Each in a task of its own.
-- `main/sound.h`, `main/wake_word.h`: the microphone, the speaker and the wake word, as the
-  rest uses them, and `main/stand_in.c`, which stands in for all three until the board's
-  are read.
+- `main/wake_word.cc`: the wake word, on TensorFlow Lite Micro, in C++ as it is, behind
+  `main/wake_word.h`. `main/features.c`: what it hears in sound, microWakeWord's
+  features, as the Mac makes them.
+- `main/sound.h`: the microphone and the speaker, as the rest uses them, and
+  `main/stand_in.c`, which stands in for both until the board's are read.
 - `qemu.py`: builds the firmware for QEMU and runs it, for you or for the test.
-- `main/command.pcm`: the recorded command, in Hobo's voice at 16 kHz. It is 16-bit mono
-  with no header: what the stand-in microphone says, once per start on a board
-  (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle" in `idf.py menuconfig`) and when
-  typed for under QEMU. To record another, from the repo root:
+- `main/wake.pcm` and `main/command.pcm`: "Hey Hobo", with a quarter of a second of quiet
+  after it as one waits for the chime, and the recorded command, in Hobo's voice at
+  16 kHz. They are 16-bit mono with no header: what the stand-in microphone says, once per
+  start on a board (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle" in `idf.py
+  menuconfig`) and when typed for under QEMU. To record them again, from the repo root:
 
   ```sh
   uv run --with scipy python -c '
   import numpy as np, scipy.signal as s
   from hobo.config import load_config; from hobo.tts import KokoroTTS
-  voice = KokoroTTS(load_config().tts).synthesize("What time is it?")
-  pcm = s.resample_poly(np.frombuffer(voice, np.int16), 2, 3)
-  open("firmware/main/command.pcm", "wb").write(pcm.round().astype(np.int16).tobytes())'
+  tts = KokoroTTS(load_config().tts)
+  for name, text, quiet in (("wake", "Hey Hobo.", 4000), ("command", "What time is it?", 0)):
+      pcm = s.resample_poly(np.frombuffer(tts.synthesize(text), np.int16), 2, 3)
+      pcm = np.concatenate([pcm.round(), np.zeros(quiet)]).astype(np.int16)
+      open(f"firmware/main/{name}.pcm", "wb").write(pcm.tobytes())'
   ```
 
 - `dependencies.lock`: the versions of the components from Espressif's registry
-  (`main/idf_component.yml`), which ESP-IDF fetches into `managed_components/`.
+  (`main/idf_component.yml`), which ESP-IDF fetches into `managed_components/`: the
+  WebSocket client, TensorFlow Lite Micro with ESP-NN, and ESPHome's
+  esp-micro-speech-features, microWakeWord's front end.

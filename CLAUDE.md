@@ -110,10 +110,13 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
   `link.c` keeps the link over `wss://`. `bindle.c` takes the turns as `client.py` does,
   step for step, in one task that what Hobo sends and what the microphone hears are handed
-  to in order; `audio.c` queues the reply in PSRAM. Until the board's microphone, speaker
-  and wake word are read, `stand_in.c` stands in for them (`sound.h`, `wake_word.h`): under
-  QEMU it hears `wake` and `say` typed on the console, and on a board it says a recorded
-  command (`command.pcm`) once Hobo is ready. `qemu.py` runs it under QEMU.
+  to in order; `audio.c` queues the reply in PSRAM. `wake_word.cc` runs the Mac bindle's
+  `hey_hobo.tflite` as its manifest says, built in from `packages/bindle`, on TensorFlow
+  Lite Micro, with the Mac's features (`features.c`, checked value for value on the Mac).
+  Until the board's microphone and speaker are read, `stand_in.c` stands in for them
+  (`sound.h`): under QEMU it hears `wake` ("Hey Hobo", `wake.pcm`, and the command) and
+  `say` typed on the console, and on a board it says both once Hobo is ready. `qemu.py`
+  runs it under QEMU.
 
 ## Things that span files
 
@@ -207,7 +210,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   only runs in a current browser on Hobo's machine. Raise them when TypeScript adds the
   next edition.
 - The firmware is C on ESP-IDF, in ESP-IDF's style: 4 spaces, braces on the same line
-  and always, lines up to 100 characters as in Python. A module's public functions take
+  and always, lines up to 100 characters as in Python. C++ only where a library is
+  (`wake_word.cc`), behind a C header. A module's public functions take
   its file's name (`link_run`, `settings_load`), its file-level variables `s_`, and each
   file logs with `ESP_LOGx` and a `TAG` of its own, never `printf`.
 - `ESP_ERROR_CHECK` stops and restarts the board: only at startup, for what it cannot run

@@ -386,6 +386,7 @@ static void look_at_the_time(void) {
 
 void bindle_run(const settings_t *s) {
     load_chime();
+    wake_word_start();
     audio_start();
     link_start(s, xTaskGetCurrentTaskHandle());
     for (;;) {

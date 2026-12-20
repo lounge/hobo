@@ -3,8 +3,9 @@ for the speech models and the LLM: for the board, what `test_bindle_with_hobo.py
 the Python bindle. A change to the protocol, or to what Hobo asks of a bindle, that the
 firmware does not follow fails here rather than on a board.
 
-Each board is typed on as its stand-in microphone hears it (`main/stand_in.c`): `wake` is the
-wake word and the recorded command, `say` the command alone. Its log says what it did. The
+Each board is typed on as its stand-in microphone hears it (`main/stand_in.c`): `wake` is
+"Hey Hobo" and the recorded command, `say` the command alone. The board's own wake word,
+the Mac bindle's microWakeWord model, is to hear the first. Its log says what it did. The
 boards of a test run side by side, each against a Hobo of its own.
 
 Skipped without ESP-IDF and its QEMU (`firmware/README.md`). It builds the firmware first,
@@ -13,7 +14,9 @@ which takes minutes the first time and a second or two after."""
 import asyncio
 import logging
 import re
+import shutil
 import socket
+import subprocess
 import sys
 from contextlib import asynccontextmanager
 from functools import partial
@@ -21,6 +24,7 @@ from pathlib import Path
 from subprocess import PIPE, STDOUT
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 from hobo import board, tls
 from hobo.config import Config
@@ -36,7 +40,9 @@ import qemu  # firmware/qemu.py, beside the firmware it runs
 pytestmark = pytest.mark.skipif(bool(qemu.missing()), reason=qemu.missing())
 
 COMMAND = (qemu.HERE / "main" / "command.pcm").read_bytes()
-SILENCE = bytes(MIC_FRAME_SAMPLES * 2)
+HEY_HOBO = (qemu.HERE / "main" / "wake.pcm").read_bytes()
+FRAME_BYTES = MIC_FRAME_SAMPLES * 2
+SILENCE = bytes(FRAME_BYTES)
 VOICE = b"\x01\x00" * 2400  # what the stand-in for the voice says for any sentence: 0.1 s
 LONG = b"\x01\x00" * 24000 * 3  # or, for a reply to talk over, 3 s
 TOKEN = "the test Hobo's token"
@@ -169,8 +175,11 @@ async def _with_hobo(firmware, tmp_path, authority, name, scenario, hears, **hob
 
 
 async def _a_turn_and_a_timer(on_board, hobo):
+    await on_board.type("say")  # the command without "Hey Hobo": not for the bindle
+    await on_board.until("stand-in: said the command")
     await on_board.type("wake")
-    await on_board.until("stand-in: heard the wake word and the command")
+    await on_board.until('stand-in: hears "Hey Hobo" and the command')
+    await on_board.until("wake_word: heard")
     await on_board.until("bindle: listening")
     await on_board.until("bindle: waiting")
     await on_board.until("bindle: speaking")
@@ -178,6 +187,7 @@ async def _a_turn_and_a_timer(on_board, hobo):
     await on_board.until("bindle: idle")
     # A timer runs out, and Hobo says so unasked.
     [session] = hobo.engine.sessions.values()
+    hobo.wake_word = session.wake_word  # from its hello
     assert await asyncio.wait_for(session.announce("Your egg timer is done."), 30)
     await on_board.until("bindle: speaking")
     await on_board.until("bindle: idle")
@@ -238,11 +248,19 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
             run("qemu-held", _a_reply_held_while_the_room_talks,
                 ["what time is it", "Not now, darling."], voice=LONG, pause_on_speech=True)))
 
-    # Its hello carried its name and room, and Hobo let it in.
+    # Its hello carried its name, room and wake word, and Hobo let it in.
     assert "[qemu-turn] connected, in Kitchen" in caplog.text, turn.log
-    # The command reached Hobo whole and in order, frame by frame, and Hobo heard it out;
-    # the wake word, which the board heard itself, did not.
-    assert len(turn_hobo.heard) == 1 and COMMAND in turn_hobo.heard[0], turn.log
+    assert turn_hobo.wake_word == "hey_hobo.tflite"
+    # It woke to "Hey Hobo", not to the command alone, and on the frame the Mac's bindle
+    # wakes on, or the next: the model takes three slices of features at a time, and the
+    # board's threes began elsewhere. It sent what was said after it woke, the end of "Hey
+    # Hobo" and the command, whole and in order, frame by frame, and Hobo heard it out.
+    [heard] = turn_hobo.heard
+    assert COMMAND in heard, turn.log
+    before = heard[:heard.index(COMMAND)]
+    assert HEY_HOBO.endswith(before)
+    woke_on = (len(HEY_HOBO) - len(before)) // FRAME_BYTES - 1
+    assert woke_on - _mac_wakes_on(HEY_HOBO + COMMAND) in (-1, 0, 1), turn.log
     assert turn_hobo.asked == ["what time is it"]
     assert "bindle: heard: what time is it" in turn.log
     # The timer was said without a command, and nothing was listened for after it.
@@ -251,7 +269,7 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
 
     # The answer was heard without the wake word, and Hobo took it as the next command.
     assert asks_hobo.asked == ["what time is it", "lights off"], asks.log
-    assert asks.log.count("stand-in: heard") == 2
+    assert asks.log.count("stand-in: hears") == 2
 
     # "Stop" was obeyed, not answered, and cut the reply short; the wake word over the
     # next reply cut that one off for the command that followed it.
@@ -320,3 +338,42 @@ def test_qemu_reaches_hobo_here_by_this_machines_address():
     for url in ("wss://192.168.0.40:8765", "wss://hobo.lan:8765"):
         assert qemu.hobo_url(url, 8765, here) == url
 
+
+def _mac_wakes_on(said: bytes) -> int:
+    """The frame of `said` the Mac's bindle wakes on, with its micro model, after quiet."""
+    from bindle.wakeword import load
+
+    model = load("hey_hobo.tflite")
+    for _ in range(12):
+        assert not model.detect(SILENCE)
+    frames = [said[at:at + FRAME_BYTES] for at in range(0, len(said), FRAME_BYTES)]
+    return next(i for i, frame in enumerate(frames)
+                if model.detect(frame.ljust(FRAME_BYTES, b"\0")))
+
+
+def test_the_board_hears_in_sound_what_the_mac_hears(firmware, tmp_path):
+    """The wake word's features of sound, the firmware's own (`main/features.c`) built for
+    this machine, are the Mac bindle's (pymicro_features) value for value: what the model
+    was trained on. The rest of the wake word is TensorFlow Lite Micro's, and the boards
+    above wake to "Hey Hobo"."""
+    from pymicro_features import MicroFrontend
+
+    if not (cc := shutil.which("cc")):
+        pytest.skip("no C compiler for this machine")
+    front = qemu.HERE / "managed_components" / "esphome__esp-micro-speech-features"
+    on_host = tmp_path / "features_on_host"
+    subprocess.run([cc, "-std=c11", "-O2", "-w", f"-I{qemu.HERE / 'main'}",
+                    f"-I{front / 'include'}", f"-I{front / 'src'}",
+                    str(qemu.HERE / "tests" / "features_on_host.c"),
+                    str(qemu.HERE / "main" / "features.c"), *map(str, front.glob("src/*.c")),
+                    "-lm", "-o", str(on_host)], check=True)
+    # Quiet, as a room is before anyone speaks, and then someone wakes the bindle.
+    said = bytes(16000 * 2) + HEY_HOBO + COMMAND
+    (tmp_path / "said.pcm").write_bytes(said)
+    ours = np.frombuffer(subprocess.run([on_host, tmp_path / "said.pcm", "10"],
+                                        capture_output=True, check=True).stdout, np.uint16)
+    mac, mac_front = [], MicroFrontend()
+    for at in range(0, len(said) - 319, 320):  # 10 ms at a time, as the Mac's bindle does
+        mac += mac_front.process_samples(said[at:at + 320]).features
+    assert len(ours) == len(mac) > 10000
+    assert np.array_equal(ours / 25.6, np.array(mac))

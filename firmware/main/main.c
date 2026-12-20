@@ -1,5 +1,5 @@
 // Hobo's bindle on an ESP32-S3 board: its settings, the network, and its turns with Hobo,
-// with stand-ins for the microphone, speaker and wake word so far. See ../README.md.
+// with stand-ins for the microphone and speaker so far. See ../README.md.
 
 #include "bindle.h"
 #include "esp_app_desc.h"

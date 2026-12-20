@@ -1,4 +1,38 @@
 dependencies:
+  esphome/esp-micro-speech-features:
+    component_hash: 2b720b4ed49fa9df14b24f35fd3ec8a012eddde1c8dd4709448e36a581eebd3e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.3
+  espressif/esp-nn:
+    component_hash: 8fbf80c68542745b9fe5b83f50f10c724b319fbb1e06becb78be7810ef54952a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.6.0
+  espressif/esp-tflite-micro:
+    component_hash: 32d270adbc2b824c37c913e0ffc08f2ff965871cd403ab2be001e809e2069f41
+    dependencies:
+    - name: espressif/esp-nn
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.5.0
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.4.4
   espressif/esp_websocket_client:
     component_hash: 5a1afd42ebf82269a50245fcc163c69e1b71b3c9d920836d8ddcc47cbadac398
     dependencies:
@@ -14,8 +48,10 @@ dependencies:
       type: idf
     version: 5.5.7
 direct_dependencies:
+- esphome/esp-micro-speech-features
+- espressif/esp-tflite-micro
 - espressif/esp_websocket_client
 - idf
-manifest_hash: b05e5a246617a68c7e449f64eb0801e4ac0d01a04068eda8c4b1cb1d2cf2dbb9
+manifest_hash: b85c2f0ce8827ec672fb35658d5ac0f8ff59269df908fa3192a12d0c15422078
 target: esp32s3
 version: 2.0.0

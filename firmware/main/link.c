@@ -8,6 +8,7 @@
 #include "esp_websocket_client.h"
 #include "freertos/message_buffer.h"
 #include "sdkconfig.h"
+#include "wake_word.h"
 
 #if !CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK
 #error "The WebSocket's own lock for sending is off: firmware/sdkconfig was made before \
@@ -53,6 +54,7 @@ static void hello(void) {
     if (s_settings->room[0]) {
         cJSON_AddStringToObject(m, "room", s_settings->room);
     }
+    cJSON_AddStringToObject(m, "wake_word", wake_word_name());  // for Hobo's dashboard
     char *text = cJSON_PrintUnformatted(m);
     esp_websocket_client_send_text(s_client, text, strlen(text), WAIT);
     cJSON_free(text);

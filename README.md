@@ -193,8 +193,9 @@ given a `ws://` address of another machine refuses to send the token.
 **A bindle on an ESP32-S3 board**
 
 Its firmware, in `firmware/`, takes turns with Hobo as the Mac's bindle does,
-but does not read the board's microphone or play its speaker yet: it joins the
-Wi-Fi, connects to Hobo and says a recorded command. With `host = "0.0.0.0"`
+and wakes to "Hey hobo" with `hey_hobo.tflite`, but does not read the board's
+microphone or play its speaker yet: it joins the Wi-Fi, connects to Hobo and
+says a recorded "Hey Hobo, what time is it?". With `host = "0.0.0.0"`
 as above, `hobo-board-setup` puts it on a board over USB with its settings:
 see [firmware/README.md](firmware/README.md).
 
@@ -241,8 +242,8 @@ device. Run `hobo-plejd-setup` again after adding or renaming devices.
 ### Wake word
 
 "Hey hobo" comes with the bindle as two models: `hey_hobo.onnx`
-(openWakeWord) and `hey_hobo.tflite` (microWakeWord, as an ESP32-S3 would run
-it, kept to compare). To train them again:
+(openWakeWord) and `hey_hobo.tflite` (microWakeWord, what the ESP32-S3 bindle
+wakes to; on the Mac, to compare). To train them again:
 
 ```sh
 # About 28 GB downloaded, an hour or two
@@ -253,6 +254,9 @@ uv run tools/train_wake_word.py all --recordings me.m4a \
 uv run tools/train_micro_wake_word.py all \
     --out packages/bindle/src/bindle/hey_hobo.tflite
 ```
+
+A board takes a new `hey_hobo.tflite` with its firmware: build it again and set
+the board up with `--firmware`.
 
 - `--recordings` helps a lot: you saying the phrase fifty times, with pauses.
   One file per person.
