@@ -420,6 +420,7 @@ class Session:
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
         self._heard_at = 0.0  # when the bindle last sent audio
+        self._hold_watch: asyncio.TimerHandle | None = None  # `_watch_hold`
         # A command heard whole over a held reply. The bindle is told to stop and
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
@@ -435,7 +436,7 @@ class Session:
         answering = self._turn is not None and not self._turn.done()
         if self._endpointer is not None:
             doing = "listening"
-        elif self._held and not self._hold_lost():
+        elif self._held:  # a hold the bindle is not keeping is let go of (`_watch_hold`)
             doing = "held"
         elif answering:
             doing = "speaking" if self._saying else "thinking"
@@ -458,7 +459,7 @@ class Session:
         self._turn_no = turn
         self._answering_now, self._overhear = False, None
         carry, self._carry = self._carry, None
-        self._held = False  # the bindle gave up any hold when it began to listen
+        self._drop_hold()  # the bindle gave up any hold when it began to listen
         # However the bindle came to listen, its speaker is quiet now: it has played
         # the reply out, or was cut off.
         self._quiet_at = time.monotonic()
@@ -595,7 +596,7 @@ class Session:
         self._after_stop = listen
         if self._held and rest and not unfinished:
             self._carry = rest  # heard whole, the reply having been held: not asked for again
-        self._held = False
+        self._drop_hold()
         self._quiet_at = time.monotonic()  # the bindle drops what it had left to play
         self._free.set()
         await self._tell(Msg.STOP, no, listen=listen)
@@ -613,8 +614,31 @@ class Session:
         self._held = True
         self._hear_out()
         self._left, self._quiet_at = max(0.0, self._quiet_at - time.monotonic()), math.inf
+        self._watch_hold()
         log.debug("[%s] holding the reply", self.name)
         await self._tell(Msg.PAUSE, self._turn_no)
+
+    def _watch_hold(self) -> None:
+        """Look at the hold again once the bindle could have sent no audio for long
+        enough not to be keeping it (`HOLD_LOST_SECONDS`), and let go of it then: whatever
+        Hobo is doing, as a hold is the bindle's state, not a turn's. Looked at only by
+        what was to be said unasked, a hold that was lost kept `_quiet_at` at infinity
+        once the turn was over: the bindle "speaking" for ever, Hobo never idle, and what
+        was said unasked into the hold never ended."""
+        if self._hold_watch is not None:
+            self._hold_watch.cancel()
+        wait = max(0.01, self._heard_at + HOLD_LOST_SECONDS - time.monotonic())
+        self._hold_watch = asyncio.get_running_loop().call_later(wait, self._look_at_hold)
+
+    def _look_at_hold(self) -> None:
+        self._hold_watch = None
+        if not self._held:
+            return
+        if self._hold_lost():
+            log.debug("[%s] the bindle is not keeping the hold", self.name)
+            self._let_go()
+        else:
+            self._watch_hold()
 
     def _hear_out(self) -> None:
         """Give the person the reply is held for longer to go on after a pause, before
@@ -634,9 +658,16 @@ class Session:
         """Give up a hold, if there is one: the bindle plays out what it kept. Anything
         that ends the turn ends the hold there too, without a `resume` (see protocol)."""
         if self._held:
-            self._held = False
+            self._drop_hold()
             self._quiet_at = time.monotonic() + self._left
             self._free.set()
+
+    def _drop_hold(self) -> None:
+        """No hold, nor a watch on one: the bindle plays what it kept, or has dropped it."""
+        self._held = False
+        if self._hold_watch is not None:
+            self._hold_watch.cancel()
+            self._hold_watch = None
 
     def _hold_lost(self) -> bool:
         """True for a hold the bindle is not keeping (see `HOLD_LOST_SECONDS`)."""
@@ -703,6 +734,7 @@ class Session:
 
     async def close(self) -> None:
         self._closed = True
+        self._let_go()
         self._free.set()
         for task in (self._turn, self._warm, *self._overheard):
             if task and not task.done():
@@ -755,15 +787,10 @@ class Session:
     async def _until_free(self) -> None:
         while not self._closed:
             busy = self._endpointer is not None or (self._turn and not self._turn.done())
-            if not busy and self._hold_lost():
-                self._let_go()
-            # A command and its answer end with an event; the speaker just falls quiet.
-            # A hold ends with an event too, or is found not to be kept: looked at again
-            # once the bindle could have been silent for long enough.
-            if busy:
+            # A command and its answer end with an event, and so does a hold, also one
+            # the bindle is not keeping (`_watch_hold`); the speaker just falls quiet.
+            if busy or self._held:
                 wait = None
-            elif self._held:
-                wait = max(0.01, self._heard_at + HOLD_LOST_SECONDS - time.monotonic())
             else:
                 wait = self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic()
                 if wait <= 0:

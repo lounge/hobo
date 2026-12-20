@@ -4,6 +4,7 @@ is made of: sentences, what is said aloud, and what counts as "stop" or a comman
 import asyncio
 import json
 import logging
+import math
 import threading
 import time
 from types import SimpleNamespace as NS
@@ -1172,3 +1173,44 @@ async def test_a_command_after_the_assistants_name_over_a_reply_is_done():
     await session.on_wake(follow_up=True, turn=2)
     await session._turn
     assert asked == ["what is stockholm", "turn on the kitchen lights."]
+
+
+async def test_a_hold_the_bindle_is_not_keeping_is_let_go_of_with_nothing_waiting(
+        unasked, monkeypatch):
+    # The `pause` reached the bindle after it had played the reply out and gone quiet, and
+    # nothing is to be said unasked: Hobo is to be idle again all the same, or the bindle
+    # shows as speaking for ever and the models are never reloaded (`Engine.idle`).
+    monkeypatch.setattr("hobo.pipeline.HOLD_LOST_SECONDS", 0.1)
+    session, _, _, begin, _ = _talked_over("unused", so_far="No")
+    session.engine.sessions["kitchen"] = session
+    session.assistant.status = dict  # for the dashboard, which is not here
+    await begin()
+    assert session.status()["doing"] == "held" and not session.engine.idle()
+    await asyncio.sleep(0.3)  # and no more audio came
+    assert session.status()["doing"] == "idle" and session.engine.idle()
+    assert session._quiet_at < math.inf
+
+
+async def test_something_said_unasked_that_is_held_and_not_kept_held_ends(
+        unasked, monkeypatch):
+    # Held at a "no" said as it ended: the bindle had played it out, let the `pause` pass,
+    # and sends no more audio. It ended, and the next waited behind it, for ever.
+    monkeypatch.setattr("hobo.pipeline.HOLD_LOST_SECONDS", 0.1)
+    session, sent, _ = _session("unused", "unused", [])
+    session.engine.cfg.conversation.pause_on_speech = True
+    session.engine.tts.synthesize = lambda text: bytes(4800)  # 0.1 s
+    endpointer = session.engine.new_endpointer()
+    endpointer.feed = lambda pcm: None
+    saying = asyncio.create_task(session.announce("Your timer is done."))
+    while not any(m == {"type": "speak_start", "rate": 24000} for m in _dicts(sent)):
+        await asyncio.sleep(0.01)
+    endpointer.started = True
+    session.engine.stt.transcribe = lambda pcm: "No"
+    for _ in range(3):
+        endpointer.audio += bytes(16000)
+        await session.on_audio(b"no")
+        await asyncio.gather(*session._overheard)
+    assert _dicts(sent)[-1] == {"type": "pause"}
+    assert await asyncio.wait_for(saying, 2)
+    assert await asyncio.wait_for(session.announce("Another timer."), 2)
+
