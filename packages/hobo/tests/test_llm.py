@@ -1,6 +1,7 @@
 """The tool loop, driven by a scripted stand-in for the model server."""
 
 import asyncio
+import logging
 from datetime import datetime
 from types import SimpleNamespace as NS
 
@@ -407,6 +408,27 @@ async def test_a_bug_inside_a_tool_is_not_blamed_on_the_arguments(caplog):
     turn = await assistant.ask("kitchen on")
     assert "bad arguments" not in turn.calls[0].result
     assert "tool set_lights failed" in caplog.text  # with its traceback, for the log
+
+
+async def test_a_call_that_failed_is_logged_as_a_warning_and_one_that_worked_is_not(caplog):
+    # The dashboard shows the turn as failed; its log's warnings showed nothing of it.
+    async def cancel(name: str) -> str:
+        raise ToolError(f"Two timers are called {name}: which?")
+
+    async def other() -> str:
+        return "OK"
+
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "cancel", '{"name": "go sleep"}', "a"),
+                            _tool(1, "other", "{}", "b")])],
+        [_chunk("Which one?")],
+    )
+    tools = [Tool("cancel", "", {}, cancel), Tool("other", "", {}, other)]
+    with caplog.at_level(logging.INFO, logger="hobo"):
+        await Assistant(LLMConfig(model="m"), tools, "", client=client).ask("cancel go sleep")
+    logged = {r.getMessage().split("(")[0]: r.levelno for r in caplog.records
+              if r.getMessage().startswith("tool ")}
+    assert logged == {"tool cancel": logging.WARNING, "tool other": logging.INFO}
 
 
 async def test_wrong_argument_names_are_still_reported_as_such():

@@ -216,6 +216,14 @@ class ToolCall:
     ended: float = 0.0  # time.perf_counter() as it finished, for `Turn.done_at`
 
 
+def _level(call: ToolCall) -> int:
+    """How a call's result is logged. One that failed did nothing, or only part, and the
+    dashboard shows its turn as failed: a warning, so that the log's warnings show it too.
+    Not an error, which is for a tool that broke (`_run_tool`): the model was told why,
+    and it may only have asked which ("two timers are called that")."""
+    return logging.INFO if call.ok else logging.WARNING
+
+
 @dataclass
 class Turn:
     reply: str = ""
@@ -557,7 +565,8 @@ class Assistant:
             {"role": "tool", "tool_call_id": made, "content": call.result},
         ]
         turn.add(call, start)
-        log.info("tool %s(%s) -> %s (not asked of the model)", name, call.arguments, call.result)
+        log.log(_level(call), "tool %s(%s) -> %s (not asked of the model)", name,
+                call.arguments, call.result)
         return call
 
     def _said_as_it_is(self, turn: Turn, start: float, reply: str) -> Turn:
@@ -803,7 +812,8 @@ class Assistant:
                     turn.add(result, start)
                     if result.final:
                         allow_tools = False  # only an explanation may follow
-                    log.info("tool %s(%s) -> %s", result.name, result.arguments, result.result)
+                    log.log(_level(result), "tool %s(%s) -> %s", result.name,
+                            result.arguments, result.result)
                     self.history.append(
                         {"role": "tool", "tool_call_id": call["id"], "content": result.result}
                     )
