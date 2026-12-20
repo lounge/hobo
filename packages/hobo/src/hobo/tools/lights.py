@@ -61,7 +61,8 @@ class Unsupported(ToolError):
 
 
 class PartlyDone(ToolError):
-    """The change was made by one light system and failed in another: some lights changed."""
+    """Some lights changed and others did not: those of another light system, or some of
+    one system's own (Plejd's, which are switched one at a time)."""
 
 
 class LightClient(Protocol):

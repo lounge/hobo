@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from hobo.fakes import FakeHue
 from hobo.tools.base import ToolError
-from hobo.tools.lights import Combined, Lights
+from hobo.tools.lights import Combined, Lights, PartlyDone
 from hobo.tools.plejd import PlejdClient
 
 
@@ -88,6 +88,18 @@ async def test_a_light_that_does_not_confirm_is_reported(quick_confirm):
     with pytest.raises(ToolError, match="Taklampa did NOT confirm") as e:
         await Lights(_plejd(deaf=True)).set_lights("taklampa", on=False)
     assert e.value.final
+
+
+async def test_a_room_some_of_whose_lights_changed_is_said_so_and_can_be_undone(quick_confirm):
+    # Said as nothing done, it was not remembered, and "undo" put back the change before it.
+    plejd = _plejd(deaf=True)
+    lights = Lights(plejd)
+    await lights.set_lights("spotlights", brightness=50)
+    with pytest.raises(PartlyDone, match="Taklampa did NOT confirm the change; the other") as e:
+        await lights.set_lights("kitchen", on=False)
+    assert e.value.final
+    assert "Kitchen restored" in await lights.undo_lights()
+    assert plejd._lights[1]._state == {"state": True, "dim": 128}  # as it was before "off"
 
 
 async def test_one_request_to_the_mesh_at_a_time(quick_confirm):

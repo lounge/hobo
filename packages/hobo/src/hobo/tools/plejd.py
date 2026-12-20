@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from .base import ToolError
-from .lights import COLOUR_KEYS, LightState, Scene, Target, Unsupported
+from .lights import COLOUR_KEYS, LightState, PartlyDone, Scene, Target, Unsupported
 
 log = logging.getLogger(__name__)
 # It warns on every connection that this system cannot tune the connection speed.
@@ -242,7 +242,13 @@ class PlejdClient:
                     if unconfirmed():  # reported, but not there yet: give it a moment
                         await asyncio.sleep(0.05)
         except TimeoutError:
-            names = ", ".join(d.name for d in unconfirmed()) or "The lights"
+            missing = unconfirmed()
+            names = ", ".join(d.name for d in missing) or "The lights"
+            if len(missing) < len(wanted):
+                # The others did change: "undo" is to put them back, not undo the change
+                # before this one, as it did when this was said as nothing done.
+                raise PartlyDone(f"{names} did NOT confirm the change; the other lights did.",
+                                 final=True) from None
             raise ToolError(f"{names} did NOT confirm the change.", final=True) from None
         finally:
             for stop_listening in listeners:
