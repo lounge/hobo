@@ -16,6 +16,7 @@ from hobo.llm import (
     THINKING_SHOWS,
     Assistant,
     Thinking,
+    Turn,
     asks_to_look,
     awaits_answer,
     leaves_rude,
@@ -1117,3 +1118,11 @@ async def test_two_turns_asked_at_once_are_taken_one_after_the_other():
     assert (first.reply, second.reply) == ("One.", "Two.")
     assert [m["content"] for m in assistant.history] == ["first", "One.", "second", "Two."]
 
+
+async def test_each_call_made_without_the_model_has_an_id_of_its_own():
+    assistant, _ = _assistant(ScriptedClient())
+    turn = Turn()
+    for _ in range(2):
+        await assistant._call(turn, 0.0, "get_time", {})
+    ids = [m["tool_call_id"] for m in assistant.history if m["role"] == "tool"]
+    assert len(ids) == len(set(ids)) == 2

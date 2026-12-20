@@ -356,6 +356,7 @@ class Assistant:
         self._last_turn = time.monotonic()
         self._said = ""  # what the user has said in the exchange so far, for the tools
         self._asking = asyncio.Lock()  # one turn at a time: see `ask`
+        self._calls = 0  # tool calls made here and not by the model, for their ids (`_call`)
 
     @property
     def system(self) -> str:
@@ -629,11 +630,15 @@ class Assistant:
         # In a task of its own, as when the model calls it: what a tool that speaks is
         # given to speak through (`say`) is then gone with the call, not left for the next.
         call = await asyncio.create_task(self._run_tool(name, raw, speak))
+        # An id of its own, as the model's are: a server that matches a result to its call
+        # by id finds one, not each "look" there has been.
+        self._calls += 1
+        made = f"call_{name}_{self._calls}"
         self.history += [
             {"role": "assistant", "content": None, "tool_calls": [
-                {"id": f"call_{name}", "type": "function",
+                {"id": made, "type": "function",
                  "function": {"name": name, "arguments": raw}}]},
-            {"role": "tool", "tool_call_id": f"call_{name}", "content": call.result},
+            {"role": "tool", "tool_call_id": made, "content": call.result},
         ]
         turn.add(call, start)
         log.info("tool %s(%s) -> %s (not asked of the model)", name, call.arguments, call.result)
