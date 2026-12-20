@@ -24,6 +24,8 @@ class EchoCanceller:
         # Steps of played audio the canceller has been told of and the microphone has
         # not yet caught up with. See clean().
         self._ahead = 0
+        # The player's thread and the microphone's both call the canceller: one at a
+        # time, with `_ahead` kept in step with what it has been told.
         self._lock = threading.Lock()
 
     def played(self, pcm: bytes, rate: int) -> None:
@@ -41,12 +43,17 @@ class EchoCanceller:
     def _tell(self, step: bytes) -> None:
         with self._lock:
             self._ahead += 1
-            self._apm.process_reverse_stream(self._frame(step, MIC_RATE, 1, MIC_STEP // 2))
+            self._reverse(step)
+
+    def _reverse(self, step: bytes) -> None:
+        """Tell the canceller of one step played, holding the lock."""
+        self._apm.process_reverse_stream(self._frame(step, MIC_RATE, 1, MIC_STEP // 2))
 
     def delay(self, seconds: float) -> None:
         """How long after `played` the sound is back at the microphone, roughly. The
         canceller finds the exact figure itself, starting from this."""
-        self._apm.set_stream_delay_ms(max(0, min(500, round(seconds * 1000))))
+        with self._lock:
+            self._apm.set_stream_delay_ms(max(0, min(500, round(seconds * 1000))))
 
     def clean(self, frame: bytes) -> bytes:
         """Microphone audio, a whole number of steps of it, without the echo."""
@@ -55,17 +62,15 @@ class EchoCanceller:
         # after a reply cut off in the middle of a word it took the room for full of
         # that word, and muted whoever spoke next. So silence is told as silence.
         steps = len(frame) // MIC_STEP
-        with self._lock:
-            quiet, self._ahead = max(0, steps - self._ahead), max(0, self._ahead - steps)
-        for _ in range(quiet):
-            self._tell(bytes(MIC_STEP))
-        with self._lock:
-            self._ahead = max(0, self._ahead - quiet)  # those were not the player's
         out = bytearray()
-        for i in range(0, len(frame), MIC_STEP):
-            step = self._frame(frame[i:i + MIC_STEP], MIC_RATE, 1, MIC_STEP // 2)
-            self._apm.process_stream(step)
-            out += bytes(step.data)
+        with self._lock:  # no step played may come between the silence and the frame
+            quiet, self._ahead = max(0, steps - self._ahead), max(0, self._ahead - steps)
+            for _ in range(quiet):
+                self._reverse(bytes(MIC_STEP))
+            for i in range(0, len(frame), MIC_STEP):
+                step = self._frame(frame[i:i + MIC_STEP], MIC_RATE, 1, MIC_STEP // 2)
+                self._apm.process_stream(step)
+                out += bytes(step.data)
         return bytes(out)
 
 

@@ -88,6 +88,33 @@ def test_silence_is_told_for_what_the_player_did_not_cover(told):
     assert apm.reverse.count(bytes(MIC_STEP)) == 6  # two of the player's were left over
 
 
+def test_the_player_and_the_microphone_never_call_the_canceller_at_once(told):
+    import threading
+    import time
+
+    canceller, apm = told
+    inside, overlaps = [], []
+
+    def one_at_a_time(record):
+        def call(frame):
+            if inside:
+                overlaps.append(record)
+            inside.append(record)
+            time.sleep(0.001)  # long enough for the other thread to come in, if it may
+            inside.pop()
+        return call
+
+    apm.process_reverse_stream = one_at_a_time("played")
+    apm.process_stream = one_at_a_time("heard")
+    player = threading.Thread(target=lambda: [canceller.played(bytes(MIC_STEP), 16000)
+                                              for _ in range(60)])
+    player.start()
+    for _ in range(20):
+        canceller.clean(bytes(MIC_STEP * 3))
+    player.join()
+    assert overlaps == []
+
+
 def test_the_delay_it_starts_from_is_kept_to_what_it_can_take(told):
     canceller, apm = told
     for seconds in (0.0423, 2.0, -0.5):
