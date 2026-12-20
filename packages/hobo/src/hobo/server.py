@@ -8,7 +8,7 @@ import hmac
 import logging
 import ssl
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
@@ -33,6 +33,8 @@ WRONG_S = 1.0
 # long as a picture (`listen`'s max_size) before it does: whoever reaches the port could
 # fill Hobo's memory with them.
 MOST_UNKNOWN = 8
+# Before a job that runs for as long as Hobo does is started again, once it has failed.
+RESTART_S = 10.0
 
 
 def _same(given: str, token: str) -> bool:
@@ -241,12 +243,29 @@ def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None =
                             origins=[None], ssl=secure)
 
 
+async def supervised(what: str, job: Callable[[], Awaitable[None]]) -> None:
+    """Run `job`, which is to run for as long as Hobo does, and start it again should it
+    fail. Left to itself, a job that failed was gone without a word but a line at exit:
+    the timers rang no more, or the models were no longer kept loaded, and Hobo went on
+    as if they were."""
+    while True:
+        try:
+            await job()
+            return  # it has done all it had to: as `Keeper.keep` with another server
+        except Exception:
+            log.exception("%s failed; starting it again in %.0f s", what, RESTART_S)
+        await asyncio.sleep(RESTART_S)
+
+
 async def _models(engine: Engine, keeper: Keeper) -> None:
     """Load the models, warm up the one that talks, and keep them loaded."""
     # First: the warm-up would have LM Studio load the model its own way.
-    await keeper.check()
+    try:
+        await keeper.check()
+    except Exception:
+        log.exception("could not see to the models")
     await _warm_up(engine)
-    await keeper.keep()
+    await supervised("keeping the models loaded", keeper.keep)
 
 
 async def _warm_up(engine: Engine) -> None:
@@ -320,7 +339,8 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             # In the background: a model that is still loading must not keep the
             # bindles out, and their first command waits for it anyway.
             models = asyncio.create_task(_models(engine, Keeper(cfg, quiet=engine.idle)))
-            ticking = asyncio.create_task(engine.timers.run()) if engine.timers else None
+            ticking = (asyncio.create_task(supervised("ringing the timers", engine.timers.run))
+                       if engine.timers else None)
             try:
                 await asyncio.Future()
             finally:

@@ -376,3 +376,18 @@ def test_the_engine_is_idle_while_no_bindle_is_heard_answered_or_spoken_to():
     for doing in ("listening", "thinking", "speaking", "held"):
         engine.sessions["b"] = NS(status=lambda doing=doing: {"doing": doing})
         assert not engine.idle()
+
+
+async def test_a_job_that_fails_is_started_again_and_said(monkeypatch, caplog):
+    # Timers that stopped at a failure rang no more, with Hobo running on as if they did.
+    monkeypatch.setattr(server, "RESTART_S", 0)
+    runs = []
+
+    async def ring():
+        runs.append(len(runs))
+        if len(runs) < 3:
+            raise ValueError("a date it could not work out")
+
+    await asyncio.wait_for(server.supervised("ringing the timers", ring), 1)
+    assert runs == [0, 1, 2]
+    assert caplog.text.count("ringing the timers failed; starting it again") == 2
