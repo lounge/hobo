@@ -31,7 +31,7 @@ Plans and progress: [roadmap.md](roadmap.md).
 | Say | What happens |
 | --- | --- |
 | "Hey hobo, ..." | Chimes and listens; you can talk over the chime. Over a reply, drops it for the new command. |
-| "Stop", "never mind", "be quiet" | Silent until the wake word. |
+| "Stop", "never mind", "be quiet" | Silent until the wake word. "Stop the music" over a reply is that command. |
 | An answer to Hobo's question | No wake word needed. |
 | "Thanks", "no thanks", "nothing else" | Stops listening. |
 | "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
@@ -50,7 +50,9 @@ Plans and progress: [roadmap.md](roadmap.md).
 
 `config/config.toml` has every setting, each commented. Keys and tokens go in
 `config/secrets.toml` (not in git). A setting misspelt or of the wrong type
-(`port = "8765"`) stops Hobo, naming the file and what was meant.
+(`port = "8765"`) stops Hobo, naming the file and what was meant. The setup commands
+(`hobo-hue-setup`, `hobo-bindle-token`, `hobo-board-setup`) write `secrets.toml` anew: its
+values are kept, its comments and blank lines are not.
 
 ### The model
 
@@ -82,7 +84,10 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
 - A 24-hour clock: "at seven" is 07:00, "at nineteen" 19:00; "7 pm" and "seven in the
   evening" work too. With `[timers] clock = 12`, "at seven" is the next seven o'clock, and
   a recurring alarm is in the morning unless you say "pm".
-- An alarm at the same time on the same days replaces the old one.
+- An alarm at the same time on the same days replaces the old one; one set once for when a
+  recurring alarm already rings that day is not set.
+- "12 tonight" and "12 midnight" are 00:00. One that rings once on another day is listed
+  with its day, and can be cancelled by it ("cancel the Sunday reminder").
 - They survive a restart and a sleeping Mac: a missed one-off rings late, a recurring one
   missed by over an hour waits for its next day.
 
@@ -191,9 +196,11 @@ certificate holds the machine's addresses when Hobo started: if they change, res
 or use the `.local` name.
 
 The authority's own key is thrown away once it has signed `hobo-signer.pem`, which vouches
-only for home names (`.local`, `.lan`, `.home.arpa`) and private addresses: stolen, it could
-not pass for your bank. To start over, delete both files, give every device the new
-`hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the day it was made>").
+only for home names (`localhost`, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`) and
+private addresses, Tailscale's (100.64.0.0/10) among them: stolen, it could not pass for your
+bank, but could for another machine on your tailnet. To start over, delete both files, give
+every device the new `hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the
+day it was made>").
 
 ### Wake word
 

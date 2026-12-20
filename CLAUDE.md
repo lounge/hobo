@@ -126,9 +126,11 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   conversation (`_keep_started`, `_cut_short`): a call left without a result makes the
   model server refuse every later request.
 - **Holding** (`pause_on_speech`): `_hold` pauses a reply on "no", "wait" or "hobo"
-  (`may_cut_in`), then sends `stop` or `resume`, or lets go of a hold the bindle stopped
-  keeping (`_watch_hold`). A command heard whole over a held reply is answered at the next
-  `wake` (`_carry`). Every way a turn ends lets go of a hold on both sides.
+  (`may_cut_in`), or on a "stop" that may go on ("stop the music", `may_take_an_object`),
+  then sends `stop` or `resume`, or lets go of a hold the bindle stopped keeping
+  (`_watch_hold`). A command heard whole over a held reply is answered at the next `wake`
+  (`_carry`). Every way a turn ends lets go of a hold on both sides, a check of what was
+  said over it that breaks too (`_on_overheard`).
 - **Two bindles.** The Python bindle and `firmware/` are two clients of one protocol. A
   change to the protocol, or to what a bindle does (not how the Mac does it), goes into
   both: into the firmware where it already does that part, and into the roadmap's ESP32

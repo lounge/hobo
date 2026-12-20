@@ -59,9 +59,10 @@ keep_listening_limit = 8  # at most this many commands in a row that way, so a T
                           # keep it answering; then the wake word again (0: no limit)
 keep_listening_s = 2.5  # how long it listens for that next command to begin; after the
                         # wake word or a question it is [vad] no_speech_timeout_s
-pause_on_speech = true  # hold a reply when someone says "no", "wait" or "hobo" over it,
-                        # so that the rest ("no, the kitchen lights") is heard in the
-                        # clear; it plays on if they were not talking to it
+pause_on_speech = true  # hold a reply when someone says "no", "wait", "hobo" or "stop"
+                        # over it, so that the rest ("no, the kitchen lights", "stop the
+                        # music") is heard in the clear; it plays on if they were not
+                        # talking to it
 
 [server]
 host = "127.0.0.1"      # "0.0.0.0" accepts bindles on the LAN, over TLS (wss://), with

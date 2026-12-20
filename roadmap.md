@@ -15,7 +15,8 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - Follow-up questions answered without the wake word; "no", "not now" or "nothing else" ends them without the model
 - `keep_listening` (off by default): no wake word after any reply, up to `keep_listening_limit` in a row. A lone "yes", as music and talk are heard, is no command; to a question it is the answer
 - Interrupt with "stop" or the wake word, over a reply or while working; "stop the music" over a reply is that whole command
-- `pause_on_speech`: a reply held on "no", "wait" or "hobo" over it, played on if it was not for Hobo; a command said over it is done without repeating it
+- `pause_on_speech`: a reply held on "no", "wait", "hobo" or a "stop" that may go on ("stop the music") over it, played on if it was not for Hobo; a command said over it is done without repeating it
+- What is said over a reply is cut at its words, not its spaces: "no, make it 7:30" or "stop, play AC/DC" broke the turn, or left the reply held for good
 - Echo cancelling on the bindle (44 dB, its reference resampled as one stream)
 - Turn numbers in the protocol, so an interrupted turn's leftovers are dropped
 - Conversation: the last 40 messages, fresh after 3 minutes of quiet, oldest half dropped near the context limit
@@ -30,9 +31,9 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 
 ### Home
 
-- Lights (Hue and Plejd): on/off, brightness, colour, warmth, scenes, by room, zone or home; which are on; undo; "partly done" when one system fails
+- Lights (Hue and Plejd): on/off, brightness, colour, warmth, scenes, by room, zone or home; which are on; undo; "partly done" when one system fails, or some of one system's lights, and undo puts back what changed
 - Music (Spotify on Sonos): artist, album, song, playlist, radio or genre; pause, skip, volume, shuffle, repeat; what's playing. "Free Bird by Lynyrd Skynyrd" is that artist's; "playlist" passed in a name is left out
-- Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background with retries; a speaker that does not answer is left out
+- Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background with retries; a speaker that does not answer is left out, also for the favourites and on the dashboard
 - A room named only for the lights is not the music's ("dim the living room and pause the music")
 - The same music in several rooms in one breath plays in step: the rooms after the first join it
 - A room leading others that play: Spotify's first tracks are fetched while it leaves them, as Sonos takes 1 to 10 s to hand over
@@ -49,6 +50,7 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - A 24-hour clock (`[timers] clock`): "wake me at 7" said at noon is the morning
 - What was said, where the model passes on less: "cancel the 8 o'clock alarm" passed as "alarm" with two set, a reminder passed as a timer's name, days in an alarm's name ("weekend alarm")
 - A timer's name loses the word "timer" (no "Kitchen timer timer"); the dashboard shows named timers and reminders by name alone
+- "12 tonight" and "12 midnight" are 00:00, also when the model passes "00:00" (both were noon). A one-off on another day is listed with its day and cancelled by it; one set where a recurring alarm already rings is not set twice; none is named after its own time ("For 12 midnight")
 
 ### Information
 
@@ -74,6 +76,7 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - Each bindle's ring of lights as a board shows it (`Session._light`, as `light_up`), for the Mac's bindle too, still for a browser that asks for less motion. Violet (`--answer`) for listening for an answer, in the chart too. Bindles with their own token that are away listed, red when turned away (`Engine.turned_away`). What only a board knows (a refused certificate, a turn given up) it cannot show
 - A failed tool call is a warning in the log, as it is red on its turn; a tool that broke an error
 - Each bindle's time up, since it connected, as Hobo's since it started: a board that restarts or loses its Wi-Fi starts again from 0
+- A message the page cannot read opens the stream anew, not taking the next for the whole; tool arguments that are not a JSON object, or hold NaN, are refused as not JSON. Only what counts time is drawn again each second
 
 ### ESP32-S3 bindle
 
@@ -87,6 +90,7 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - Back after Hobo restarts (`enable_close_reconnect`); a Hobo not yet started is not taken for a refused certificate
 - Memory under QEMU through turns and Hobo restarting: nothing kept between turns or connections, at least 146 KB internal RAM free (189 KB idle), every stack at least 700 bytes from full (TLS leaves 4 KB of its 8)
 - Its ring of lights (`lights.c`, `led_strip`), told by `asked` and `failed` in `speak_end` (optional, for older boards and Hobos); `--lights` 0 to 100, 30 by default. Decided once per loop, so messages arriving together do not flicker; kept through a restart. Under QEMU only logged: its RMT never finishes a frame
+- A link that stalls mid-reply no longer hangs the board for good, as a send that failed and the WebSocket's task each waited on the other (`put_in`; forced under QEMU). A 32-byte network name and a 64-hex-digit key are taken whole; an address of Hobo's it cannot use stops it, red, saying what to do; a rate it cannot play is warned of once; a reply held before it begins shows held, as on the dashboard. `esp_websocket_client` pinned to 1.9
 
 ### Security and keeping going
 
@@ -98,12 +102,16 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - A held reply the bindle never resumes or stops is let go after `HOLD_LOST_SECONDS`
 - Music "everywhere" and lights in several systems say what failed, room by room; a speaker that does not answer no longer stops the rest; "40%" taken for volume and brightness
 - Pages linked from Wikipedia or the news are fetched only from public addresses, checked on the connection itself
+- `secrets.toml` saved with a mistake while Hobo runs: bindles are let in by the tokens it last read, not turned away. A login that never sends its token keeps no one else out
+- `hobo-board-setup` checks the chime, the firmware, the password and `--hobo-url` before it keeps or replaces a token, and never writes Hobo's own token on a board. `[music]` and `[news]` are type-checked
+- The Mac bindle plays to the end a reply playing out as the link drops, and what Hobo says unasked as a reply plays out, which can be stopped; a chime the speaker failed on no longer loses the reply after it. The chime's notes no longer click
 
 ### LM Studio
 
 - Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Thinking off by a line in its chat template, as it ignores `reasoning_effort`
 - Hobo loads its models there, the one that talks with room for a conversation, and again if LM Studio restarts or loads one with less; a change of context is followed without a restart
 - The log and dashboard say when the model thinks before answering: an update may bring its chat template back, a second slower each reply
+- Only LM Studio's own no to a context is kept for the run; a load cut off (LM Studio quitting, a timeout) is tried again with the context asked for
 
 ### Testing
 

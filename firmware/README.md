@@ -26,11 +26,11 @@ for each bindle):
 | listens to a command | cyan |
 | waits while Hobo works on it | one cyan light going round |
 | speaks a reply, or a timer | white, breathing |
-| holds a reply while someone talks over it | white, dim |
+| holds a reply while someone talks over it, or before it has begun | white, dim |
 | listens for the answer to its question | violet |
 | says what was not done, or the turn went wrong | amber, and for 3 s after |
 | cannot reach the Wi-Fi or Hobo, and tries again | amber, slowly pulsing |
-| must be set up again (a wrong token, a certificate it does not trust, no settings) | red |
+| must be set up again (a wrong token, a certificate it does not trust, no settings, an address of Hobo's it cannot use) | red |
 
 Hobo says whether a reply asked something or says what was not done (`asked` and `failed`
 in `speak_end`). A turn with no command, as after a false wake, only puts the lights out.
@@ -149,7 +149,8 @@ here, not on a board.
 - `main/settings.c`: reads the settings `board.py` writes.
 - `main/network.c`: Wi-Fi, or Ethernet under QEMU.
 - `main/link.c`: the WebSocket to Hobo, handing what Hobo sends on in order, through a
-  PSRAM buffer, to the bindle's task.
+  PSRAM buffer, to the bindle's task. Neither task waits for the other for longer than a
+  send is given: a send that fails takes the lock the WebSocket's task receives under.
 - `main/bindle.c`: the turns, in that one task, from what Hobo sends and the microphone hears.
 - `main/audio.c`: the microphone's frames and the speaker's queue in PSRAM, each in a task
   of its own.
