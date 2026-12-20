@@ -14,10 +14,10 @@ import aiohttp
 import pytest
 from hobo import dashboard as dashboard_module
 from hobo import tls
-from hobo.config import Config
+from hobo.config import Config, LLMConfig
 from hobo.dashboard import QUIET_S, Dashboard
 from hobo.devices import Home, fake_home
-from hobo.llm import ToolCall, Turn
+from hobo.llm import Assistant, ToolCall, Turn
 from hobo.pipeline import Engine, Session
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
@@ -557,3 +557,77 @@ async def test_on_this_machine_alone_there_is_no_token_to_give(shown):
     async with aiohttp.ClientSession() as http, http.post(
             url + "/login", json={"token": "not-for-a-screen"}) as answer:
         assert answer.status == 404 and "Set-Cookie" not in answer.headers
+
+
+def _fields(source: str) -> dict:
+    """The types `state.ts` declares, each as its fields: name -> (optional, nested fields
+    or None). Enough TypeScript for the plain object types the file holds."""
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
+
+    def body(text: str, at: int) -> tuple[dict, int]:
+        """The fields of the object type whose `{` is just before `at`, and where it ends."""
+        fields, depth, i = {}, 0, at
+        while i < len(text):
+            if text[i] == "}" and depth == 0:
+                return fields, i + 1
+            if m := re.compile(r"\s*(\w+)(\??):\s*").match(text, i):
+                name, optional, i = m[1], bool(m[2]), m.end()
+                nested = None
+                if text[i] == "{":
+                    nested, i = body(text, i + 1)
+                fields[name] = (optional, nested)
+                while i < len(text) and not (depth == 0 and text[i] in "\n};"):
+                    depth += (text[i] in "{[(") - (text[i] in "}])")
+                    i += 1
+                continue
+            i += 1
+        raise ValueError("unbalanced")
+
+    return {m[1]: body(source, m.end())[0]
+            for m in re.finditer(r"export type (\w+) = \{", source)}
+
+
+def _same(what: str, sent: dict, declared: dict) -> None:
+    required = {k for k, (optional, _) in declared.items() if not optional}
+    assert required <= sent.keys() <= declared.keys(), (
+        f"{what}: Hobo sends {sorted(sent)}, state.ts has {sorted(declared)}")
+
+
+async def test_what_hobo_sends_is_what_the_page_reads():
+    # src/lib/state.ts mirrors `Dashboard.state`: a field added to one and not the other
+    # is never shown, or shown as missing, and no type check sees it.
+    page = Path(__file__).parents[1] / "dashboard/src/lib/state.ts"
+    types = _fields(page.read_text())
+    home, _ = fake_home()
+    home.music.speakers[0].state = "PLAYING"
+    timers = Timers()
+    timers.timers = [Timer(due=1000.0, bindle="kitchen", name="pasta", length=600)]
+    engine = _engine(FakeAssistant("Done.", [ToolCall("set_light", {}, "ok", True, took=0.1)]),
+                     timers=timers)
+    dashboard = Dashboard(engine, home, 0)
+    try:
+        session = await _say(engine)
+        await session._turn
+        dashboard.recent.handle(logging.makeLogRecord(
+            {"msg": "a line for the log", "levelno": logging.WARNING, "levelname": "WARNING",
+             "name": "hobo"}))
+        dashboard.state()  # which has the speakers asked what they play
+        await dashboard._asking
+        state = dashboard.state()
+    finally:
+        await dashboard.close()
+    _same("State", state, types["State"])
+    for part in ("llm", "home"):
+        _same(part, state[part], types["State"][part][1])
+    for key, kind in (("bindles", "Bindle"), ("turns", "Turn"), ("timers", "Timer"),
+                      ("log", "LogLine")):
+        _same(kind, state[key][0], types[kind])
+    _same("Call", state["turns"][0]["tools"][0], types["Call"])
+    rooms = state["home"]["rooms"]
+    _same("Room", rooms[0], types["Room"])
+    _same("Light", next(r for r in rooms if r["lights"])["lights"][0], types["Light"])
+    _same("Music", next(r for r in rooms if r["music"])["music"], types["Music"])
+    # The conversation's figures come from the assistant itself, not the stand-in here.
+    real = Assistant(LLMConfig(model="m"), home.tools, home.description, client=NS())
+    _same("Talk", real.status(), types["Talk"])
+    _same("Transcript", real.transcript(), types["Transcript"])

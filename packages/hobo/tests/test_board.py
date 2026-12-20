@@ -1,5 +1,6 @@
 import csv
 import getpass
+import re
 import stat
 import subprocess
 import sys
@@ -339,3 +340,13 @@ def test_nothing_is_kept_for_a_board_that_cannot_be_set_up(hobo, monkeypatch):
     with pytest.raises(SystemExit, match="longer"):
         board.main(["k" * 64, "--wifi", "Home"])
     assert "bindles" not in (hobo / "secrets.toml").read_text()
+
+
+def test_the_limits_are_what_the_firmware_has_room_for():
+    # board.py and firmware/main/settings.h each say how long a setting may be: a board
+    # given one longer than it has room for cannot read its settings, and says only that.
+    header = (Path(__file__).parents[3] / "firmware/main/settings.h").read_text()
+    room = {name: int(size) - 1  # and a byte for its end
+            for name, size in re.findall(r"char (\w+)\[(\d+)\];", header)}
+    assert room == board.MOST
+    assert f"#define SETTINGS_LAYOUT {board.LAYOUT} " in header
