@@ -210,9 +210,13 @@ old board or machine opens nothing.
 Its firmware, in `firmware/`, takes turns with Hobo as the Mac's bindle does,
 and wakes to "Hey hobo" with `hey_hobo.tflite`, but does not read the board's
 microphone or play its speaker yet: it joins the Wi-Fi, connects to Hobo and
-says a recorded "Hey Hobo, what time is it?". With `host = "0.0.0.0"`
-as above, `hobo-board-setup` puts it on a board over USB with its settings:
-see [firmware/README.md](firmware/README.md).
+says a recorded "Hey Hobo, what time is it?". Its ring of lights shows what it
+is doing: cyan as it listens, a cyan light going round while Hobo works, white as
+it speaks, violet as it waits for the answer to a question, amber when something
+was not done or it cannot reach Hobo, and red when it must be set up again.
+With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over USB
+with its settings, among them how bright its lights are (`--lights`, 0 to 100,
+30 unless given; 0 is off): see [firmware/README.md](firmware/README.md).
 
 **The dashboard on your phone**
 

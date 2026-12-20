@@ -112,17 +112,21 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     extension is marked critical that Mbed TLS, on an ESP32 bindle, cannot read.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
-    `id`, `room`, Hobo's address, token and `hobo-ca.pem`) and its listening chime (from
-    `protocol.sounds`) into its flash over USB, with `--firmware` the firmware too. Its
-    docstring is the layout the firmware reads; keep the two in step (`MOST` is tested
-    against `settings.h`). The token it writes is the board's own (`config.bindle_token`).
+    `id`, `room`, Hobo's address, token, `hobo-ca.pem` and `lights`) and its listening
+    chime (from `protocol.sounds`) into its flash over USB, with `--firmware` the firmware
+    too. Its docstring is the layout the firmware reads; keep the two in step (`MOST` and
+    `LIGHTS` are tested against `settings.h`). The token it writes is the board's own
+    (`config.bindle_token`).
 - **`firmware/`**: the bindle on an ESP32-S3 board, in C. `settings.c` reads what
   `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
   `link.c` keeps the link over `wss://`. `bindle.c` takes the turns as `client.py` does,
   step for step, in one task that what Hobo sends and what the microphone hears are handed
-  to in order; `audio.c` queues the reply in PSRAM. `wake_word.cc` runs the Mac bindle's
-  `hey_hobo.tflite` as its manifest says, built in from `packages/bindle`, on TensorFlow
-  Lite Micro, with the Mac's features (`features.c`, checked value for value on the Mac).
+  to in order; `audio.c` queues the reply in PSRAM. `lights.c` draws the ring of lights,
+  which `bindle.c` decides (`light_up`), with `asked` and `failed` from Hobo's `speak_end`
+  (the Python bindle has no lights); under QEMU only logged. `wake_word.cc` runs the Mac
+  bindle's `hey_hobo.tflite` as its manifest says, built in from `packages/bindle`, on
+  TensorFlow Lite Micro, with the Mac's features (`features.c`, checked value for value on
+  the Mac).
   Until the board's microphone and speaker are read, `stand_in.c` stands in for them
   (`sound.h`): under QEMU it hears `wake` ("Hey Hobo", `wake.pcm`, and the command) and
   `say` typed on the console, and on a board it says both once Hobo is ready. `qemu.py`

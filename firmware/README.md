@@ -14,6 +14,24 @@ It holds a reply while someone talks over it, as Hobo tells it, and plays what H
 unasked, such as a timer. A wrong token, or a certificate the settings do not vouch for,
 stops it with a word on what to do.
 
+Its ring of seven lights shows what it is doing, in the dashboard's colours:
+
+| What it does | The lights |
+|---|---|
+| waits for the wake word | off |
+| listens to a command | cyan |
+| waits while Hobo works on it | one cyan light going round |
+| speaks a reply, or a timer | white, breathing |
+| holds a reply while someone talks over it | white, dim |
+| listens for the answer to what it asked | violet |
+| says what was not done, or the turn went wrong | amber, and for 3 s after |
+| cannot reach the Wi-Fi or Hobo, and tries again | amber, slowly pulsing |
+| must be set up again (a wrong token, a certificate it does not trust, no settings) | red |
+
+Whether a reply asked something, and whether something was not done, Hobo says with the
+reply (`asked` and `failed` in `speak_end`). A turn in which nothing was taken for a
+command, as after a false wake, is no trouble: the lights only go out.
+
 It wakes to "Hey hobo" with the Mac bindle's own microWakeWord model,
 `packages/bindle/src/bindle/hey_hobo.tflite`, built into the firmware with the manifest
 beside it and run as the Mac runs it (`main/wake_word.cc`): a model trained again goes
@@ -65,12 +83,14 @@ It asks for the Wi-Fi password (`--open` for a network without one). It erases t
 and writes the firmware, the password, the bindle's name and room, Hobo's address
 (`wss://<this machine>.local:8765`, or `--hobo-url`) and `hobo-ca.pem`, a token of the
 board's own (kept under `[bindles]` in Hobo's `secrets.toml`, and the same each time it is
-set up again), and the chime it listens with: the Mac bindle's two notes, a 16-bit WAV of your own
-(`--chime bell.wav`, five seconds at most) or `--chime none`. Timers, alarms and
+set up again), the chime it listens with (the Mac bindle's two notes, a 16-bit WAV of your
+own, `--chime bell.wav`, five seconds at most, or `--chime none`), and how bright its
+lights are, from `--lights 0` (off) to `100` (30 unless given). Timers, alarms and
 reminders sound as Hobo sends them, as on any bindle.
 
 Run it again to change any of them, or after a new `hobo-ca.pem`: without `--firmware`
-it writes the settings and chime alone, onto the firmware already there.
+it writes the settings and chime alone, onto the firmware already there. A board set up
+before `--lights` was there lights at 30 until then.
 `--firmware other.bin` takes another build. `--port` names the board's port should
 esptool not find it; if it cannot reach the board, hold BOOT while plugging it in.
 `idf.py monitor` shows the board's log.
@@ -114,8 +134,10 @@ memory free and how much of each task's stack was never used.
 The QEMU build differs from the board's only in `sdkconfig.qemu`. It swaps Wi-Fi for
 QEMU's Ethernet and leaves USB out: QEMU emulates no USB, and its USB-serial port would
 hang at startup. Its PSRAM is quad where the board's is octal, which QEMU never finishes
-starting. And it says no recorded command by itself, as its console can be typed on.
-`qemu.py` makes its `build-qemu/sdkconfig` afresh when the defaults change.
+starting. It says no recorded command by itself, as its console can be typed on. And it
+has no lights: QEMU's RMT never finishes sending them a frame, so they only say in the
+log what they would show (`lights: listening`). `qemu.py` makes its
+`build-qemu/sdkconfig` afresh when the defaults change.
 
 ## The test
 
@@ -124,13 +146,14 @@ stand-ins for the speech models and the LLM. Boards run side by side, each typed
 microphone, against a Hobo of its own:
 - one is not woken by the command alone, but by "Hey Hobo" on the frame the Mac's bindle
   wakes on or the next, and takes a turn, whose command must reach Hobo byte for byte;
-  then it plays a timer Hobo says unasked;
-- one answers Hobo's question without the wake word;
+  then it plays a timer Hobo says unasked, and one that says what was not done, which its
+  lights show for 3 s after;
+- one answers Hobo's question without the wake word, its lights violet as it listens;
 - one is stopped over a reply, and cut off by the wake word over the next;
 - one holds a reply while someone talks over it, and then plays it to its end;
-- one with a wrong token must stop;
-- one that trusts another authority must refuse to connect;
-- one that starts before Hobo must try again, and blame no certificate;
+- one with a wrong token must stop, its lights red;
+- one that trusts another authority must refuse to connect, its lights red;
+- one that starts before Hobo must try again, and blame no certificate: amber;
 - one is given a reply longer than Hobo sends ahead (made 1 s for it), and must hold no
   more than that;
 - one loses its Hobo half-way through a reply three times, and must come back to the next
@@ -164,6 +187,9 @@ one protocol, so what the firmware already does is kept in step with the Python 
   sends and what the microphone hears.
 - `main/audio.c`: the microphone's frames, and the speaker's queue, where a reply waits in
   PSRAM to be played. Each in a task of its own.
+- `main/lights.c`: the ring of lights (WS2812, GPIO 38, `BINDLE_LIGHTS_GPIO` under
+  "Hobo's bindle" in `idf.py menuconfig`), drawn in a task of its own with Espressif's
+  `led_strip`. What they show is decided in `bindle.c` (`light_up`).
 - `main/wake_word.cc`: the wake word, on TensorFlow Lite Micro, in C++ as it is, behind
   `main/wake_word.h`. `main/features.c`: what it hears in sound, microWakeWord's
   features, as the Mac makes them.
@@ -189,5 +215,5 @@ one protocol, so what the firmware already does is kept in step with the Python 
 
 - `dependencies.lock`: the versions of the components from Espressif's registry
   (`main/idf_component.yml`), which ESP-IDF fetches into `managed_components/`: the
-  WebSocket client, TensorFlow Lite Micro with ESP-NN, and ESPHome's
-  esp-micro-speech-features, microWakeWord's front end.
+  WebSocket client, TensorFlow Lite Micro with ESP-NN, ESPHome's
+  esp-micro-speech-features, microWakeWord's front end, and `led_strip` for the lights.
