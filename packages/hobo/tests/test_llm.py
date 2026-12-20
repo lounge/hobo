@@ -115,7 +115,9 @@ async def test_two_tool_calls_in_one_response():
     )
     assistant, actions = _assistant(client)
     turn = await assistant.ask("office off and pause")
-    assert actions == [("set_state", "Office", {"on": False}), ("pause", "Kitchen")]
+    # Side by side: either may finish first.
+    assert sorted(actions, key=str) == [("pause", "Kitchen"),
+                                        ("set_state", "Office", {"on": False})]
     assert [c.ok for c in turn.calls] == [True, True]
     # Done when both had finished: neither started before the first.
     assert turn.done_at >= turn.first_tool_at + max(c.took for c in turn.calls)
@@ -582,6 +584,7 @@ async def test_a_tool_done_before_the_model_had_finished_writing_is_kept():
     await asyncio.wait_for(writing.wait(), 2)
     while not actions:
         await asyncio.sleep(0)
+    await asyncio.sleep(0.05)  # and the tool has returned: done, not part-way
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
     assert actions == [("set_state", "Office", {"on": True})]

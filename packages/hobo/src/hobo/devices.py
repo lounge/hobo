@@ -120,11 +120,13 @@ def fake_home() -> tuple[Home, list]:
     )
 
     hue = FakeHue()
-    lights = Lights(hue)
+    # As a real home has them, behind `Combined`: what it does to them is tried here too.
+    systems = Combined([hue])
+    lights = Lights(systems)
     sonos = fake_sonos(hue.log, FAVORITES, spotify=FakeSpotify())
     description = f"{lights.describe()}\n{sonos.describe()}"
     timers, timer_tools = fake_timers(hue.log)
     tools = (lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
              + fake_vision(hue.log) + fake_intercom(hue.log))
-    return Home(tools=tools, description=description, timers=timers, lights=hue,
+    return Home(tools=tools, description=description, timers=timers, lights=systems,
                 music=sonos), hue.log
