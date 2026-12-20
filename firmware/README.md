@@ -3,14 +3,21 @@
 Firmware for the Waveshare ESP32-S3-Audio-Board, in C on ESP-IDF 5.5. Like the Python
 bindle, it is a client of Hobo over the protocol in `packages/protocol`.
 
-So far it reads the settings `hobo-board-setup` wrote and joins the Wi-Fi. It then
-connects to Hobo over `wss://`, checking Hobo's certificate against the `hobo-ca.pem` in
-those settings, and says hello. Once Hobo is ready, it sends a recorded "What time is
-it?" (`main/command.pcm`), as the microphone would send it. It logs what Hobo heard, how
-long the reply is, and how long after the command Hobo heard it out and the reply began.
-A wrong token, or a certificate the settings do not vouch for, stops it with a word on
-what to do. It reads no microphone, plays no speaker and has no wake word yet: those
-need the board (see `roadmap.md`).
+It reads the settings `hobo-board-setup` wrote and joins the Wi-Fi. It then connects to
+Hobo over `wss://`, checking Hobo's certificate against the `hobo-ca.pem` in those
+settings, and says hello. From there it takes turns as the Python bindle does
+(`packages/bindle/src/bindle/client.py`, which `main/bindle.c` follows step for step): it
+hears the wake word, sends the command, plays the reply, and listens on for the answer
+when Hobo asks something. It goes on listening while Hobo works and the reply plays: the
+wake word there starts another command, and Hobo hears a "stop" in whatever else is said.
+It holds a reply while someone talks over it, as Hobo tells it, and plays what Hobo says
+unasked, such as a timer. A wrong token, or a certificate the settings do not vouch for,
+stops it with a word on what to do.
+
+What it hears and plays are stand-ins so far (`main/stand_in.c`): the board's microphone,
+speaker and wake word are not read yet (see `roadmap.md`). On a board it says a recorded
+"What time is it?" (`main/command.pcm`) once Hobo is ready; under QEMU, whatever is typed
+on its console.
 
 ## ESP-IDF
 
@@ -36,6 +43,10 @@ Then, in each shell that builds:
 cd firmware
 idf.py build merge-bin      # build/merged-binary.bin: all of it, from address 0
 ```
+
+After a change to `sdkconfig.defaults`, delete `sdkconfig` first: ESP-IDF keeps what a
+generated `sdkconfig` says over a default changed since. A build that needs a setting
+turned on since stops and says so.
 
 Then, with Hobo listening beyond its machine (`host = "0.0.0.0"` and a token, as
 [Hobo on the network](../README.md#hobo-on-the-network) says) and the board on USB, from
@@ -83,17 +94,31 @@ This builds the firmware for QEMU in `build-qemu/`. It sets up an emulated board
 Hobo is named by its address: QEMU's network has no mDNS, and Hobo's certificate covers
 its addresses. Ctrl-A, then X, ends it.
 
-The QEMU build differs from the board's only in `sdkconfig.qemu`, which swaps Wi-Fi for
-QEMU's Ethernet and leaves USB out. QEMU emulates no USB, and its USB-serial port
-would hang at startup.
+Its console is the board's microphone. Type `wake` and Enter for the wake word and the
+recorded command, said in one breath, or `say` for the command alone: an answer to Hobo's
+question, or words over a reply, which Hobo hears as "What time is it?". The log says what
+the bindle does (`listening`, `waiting`, `speaking`, `idle`, what Hobo heard) and how long
+its speaker played.
+
+The QEMU build differs from the board's only in `sdkconfig.qemu`. It swaps Wi-Fi for
+QEMU's Ethernet and leaves USB out: QEMU emulates no USB, and its USB-serial port would
+hang at startup. Its PSRAM is quad where the board's is octal, which QEMU never finishes
+starting. And it says no recorded command by itself, as its console can be typed on.
+`qemu.py` makes its `build-qemu/sdkconfig` afresh when the defaults change.
 
 ## The test
 
 `tests/test_firmware.py` runs the firmware under QEMU against Hobo's own server, with
-stand-ins for the speech models and the LLM. Three boards run side by side:
-- one takes a turn, and its command must reach Hobo byte for byte;
+stand-ins for the speech models and the LLM. Boards run side by side, each typed on as its
+microphone, against a Hobo of its own:
+- one takes a turn, whose command must reach Hobo byte for byte, and then plays a timer
+  Hobo says unasked;
+- one answers Hobo's question without the wake word;
+- one is stopped over a reply, and cut off by the wake word over the next;
+- one holds a reply while someone talks over it, and then plays it to its end;
 - one with a wrong token must stop;
-- one that trusts another authority must refuse to connect.
+- one that trusts another authority must refuse to connect;
+- one that starts before Hobo must try again, and blame no certificate.
 
 `uv run pytest` runs it with the rest where ESP-IDF and its QEMU are installed, and skips
 it elsewhere. It builds the firmware first: a second or two once built, minutes the first
@@ -113,11 +138,20 @@ one protocol, so what the firmware already does is kept in step with the Python 
   `sdkconfig.defaults`.
 - `main/settings.c`: reads the settings, as `board.py` writes them.
 - `main/network.c`: Wi-Fi, or Ethernet under QEMU.
-- `main/link.c`: the WebSocket to Hobo, and the protocol.
+- `main/link.c`: the WebSocket to Hobo. What Hobo sends is handed on in order, through a
+  buffer in PSRAM, to the bindle's task.
+- `main/bindle.c`: the turns, in that one task: what `client.py` does, with what Hobo
+  sends and what the microphone hears.
+- `main/audio.c`: the microphone's frames, and the speaker's queue, where a reply waits in
+  PSRAM to be played. Each in a task of its own.
+- `main/sound.h`, `main/wake_word.h`: the microphone, the speaker and the wake word, as the
+  rest uses them, and `main/stand_in.c`, which stands in for all three until the board's
+  are read.
 - `qemu.py`: builds the firmware for QEMU and runs it, for you or for the test.
 - `main/command.pcm`: the recorded command, in Hobo's voice at 16 kHz. It is 16-bit mono
-  with no header, sent once per start (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle"
-  in `idf.py menuconfig`). To record another, from the repo root:
+  with no header: what the stand-in microphone says, once per start on a board
+  (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle" in `idf.py menuconfig`) and when
+  typed for under QEMU. To record another, from the repo root:
 
   ```sh
   uv run --with scipy python -c '

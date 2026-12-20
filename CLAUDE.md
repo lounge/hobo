@@ -27,7 +27,7 @@ installs it):
 ```sh
 . ~/esp/esp-idf-v5.5.7/export.sh
 (cd firmware && idf.py build merge-bin)              # for hobo-board-setup --firmware
-uv run firmware/qemu.py qemu-bindle --hobo-url wss://<this machine's address>:8765
+uv run firmware/qemu.py qemu-bindle --hobo-url wss://<this machine's address>:8765  # type wake or say
 ```
 
 `uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
@@ -108,8 +108,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     docstring is the layout the firmware reads; keep the two in step.
 - **`firmware/`**: the bindle on an ESP32-S3 board, in C. `settings.c` reads what
   `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
-  `link.c` speaks the protocol over `wss://`. With no microphone or speaker yet, it sends
-  a recorded command (`command.pcm`) once Hobo is ready. `qemu.py` runs it under QEMU.
+  `link.c` keeps the link over `wss://`. `bindle.c` takes the turns as `client.py` does,
+  step for step, in one task that what Hobo sends and what the microphone hears are handed
+  to in order; `audio.c` queues the reply in PSRAM. Until the board's microphone, speaker
+  and wake word are read, `stand_in.c` stands in for them (`sound.h`, `wake_word.h`): under
+  QEMU it hears `wake` and `say` typed on the console, and on a board it says a recorded
+  command (`command.pcm`) once Hobo is ready. `qemu.py` runs it under QEMU.
 
 ## Things that span files
 
@@ -212,7 +216,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - Memory is set at startup: static buffers, or one allocation, never one per frame or
   message. A task's stack is sized by hand; one that does TLS needs 8 KB.
 - Build settings go in `sdkconfig.defaults` (`sdkconfig.qemu` for QEMU alone), never in
-  the generated `sdkconfig`. The build has no warnings: `main/` treats them as errors.
+  the generated `sdkconfig`. ESP-IDF keeps what a generated `sdkconfig` says over a default
+  changed since, so a setting the code cannot do without is checked with `#error`, which
+  says to delete it (`qemu.py` remakes its own). The build has no warnings: `main/` treats
+  them as errors.
 - Comments and docstrings say why, in plain words, and the code relies on them: keep them
   true when behaviour changes. That is where the detail goes.
 - After a feature or fix, update `README.md` (what a user can say or set), `roadmap.md`

@@ -192,8 +192,9 @@ given a `ws://` address of another machine refuses to send the token.
 
 **A bindle on an ESP32-S3 board**
 
-Its firmware, in `firmware/`, neither listens nor speaks yet: it joins the
-Wi-Fi, connects to Hobo and sends a recorded command. With `host = "0.0.0.0"`
+Its firmware, in `firmware/`, takes turns with Hobo as the Mac's bindle does,
+but does not read the board's microphone or play its speaker yet: it joins the
+Wi-Fi, connects to Hobo and says a recorded command. With `host = "0.0.0.0"`
 as above, `hobo-board-setup` puts it on a board over USB with its settings:
 see [firmware/README.md](firmware/README.md).
 

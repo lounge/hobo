@@ -80,7 +80,9 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] Firmware in C on ESP-IDF 5.5.7 (`firmware/`), a second client of the same protocol, with the Python bindle as the reference: it reads its settings, joins the Wi-Fi, connects over `wss://`, says hello and sends a recorded command
 - [x] `hobo-board-setup` writes a board's settings and its listening chime over USB, with `--firmware` the firmware too. The chime is played from flash (the two notes from `protocol.sounds`, a WAV of one's own, or none), and `hobo-ca.pem` is kept in the settings rather than compiled in, so neither needs new firmware
 - [x] Mbed TLS reads Hobo's certificates (`test_tls.py`): 3.6 (ESP-IDF 5) and 4.3 (ESP-IDF 6) connected by name and by address, over TLS 1.2 and 1.3, and refused another authority. Neither holds the signer to home names, which matters little, as a board trusts Hobo alone
-- [x] Under ESP-IDF's QEMU (`firmware/qemu.py`), against the pretend home: heard and answered as quickly as the Python bindle on the same recording (Hobo heard the command out 0.33 s after it, and the reply began 1.56 s after it), and a wrong token or another authority stops it with a word on what to do. `test_firmware.py` runs the three side by side in about 7 s
+- [x] Under ESP-IDF's QEMU (`firmware/qemu.py`), against the pretend home: heard and answered as quickly as the Python bindle on the same recording (Hobo heard the command out 0.33 s after it, and the reply began 1.56 s after it), and a wrong token or another authority stops it with a word on what to do
+- [x] Its turns, as the Python bindle takes them (`bindle.c` follows `client.py` step for step): the wake word, the answer to a question without it, "stop" and the wake word over a reply, a reply held while someone talks over it and played on, what Hobo says unasked, turn numbers, and the link made again. The reply waits in PSRAM. Stand-ins for the microphone, speaker and wake word until the board's are read: under QEMU, `wake` and `say` typed on its console. `test_firmware.py` runs seven boards side by side, each against a Hobo of its own, in about 20 s
+- [x] A Hobo not yet started is no longer taken for a certificate the board refused: the WebSocket client's first error carries whatever was on the stack where TLS's verdict goes
 
 ### LM Studio
 
@@ -146,7 +148,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Bindles
 
-- [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), microWakeWord, ESP-SR's echo cancelling, the LEDs. With certificate dates checked, the clock must be set by SNTP before it connects
+- [ ] ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker (ES7210, ES8311), microWakeWord, ESP-SR's echo cancelling, the LEDs, in place of the stand-ins (`sound.h`, `wake_word.h`). Its octal PSRAM, which QEMU cannot start, is untried. With certificate dates checked, the clock must be set by SNTP before it connects
 - [ ] ESP32-S3 bindle updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo already serves HTTPS, so it could offer the firmware to the boards itself. The cable only for the first flash
 - [ ] ESP32-S3 camera for "what do you see?", bought once the microphone and speaker work on the board. It takes an ESP32 camera on a 24-pin DVP ribbon, through the slot in the case's top. The firmware says `camera` in `hello` and answers `look` with a JPEG under 1000 pixels, so the sensor's quality counts, not its size. The choices:
   - OV2640: 2 MP (1600 × 1200), fixed focus, the cheapest; dull colours, weak in dim light

@@ -3,41 +3,49 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "esp_websocket_client.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/event_groups.h"
-#include "freertos/task.h"
+#include "freertos/message_buffer.h"
 #include "sdkconfig.h"
 
-#define MIC_FRAME_SAMPLES 1280  // 80 ms at 16 kHz: protocol.MIC_FRAME_SAMPLES
+#if !CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK
+#error "The WebSocket's own lock for sending is off: firmware/sdkconfig was made before \
+sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and build again."
+#endif
 
-#define READY BIT0        // Hobo answered hello
-#define TURNED_AWAY BIT1  // with an error, before it was ready: the token is wrong
-#define HEARD BIT2        // listening_end: the command is complete
-#define TURN_OVER BIT3    // speak_end or idle
+// What has come from Hobo and the bindle has not yet taken, in PSRAM. The bindle takes it at
+// once, but for what it sends meanwhile: a reply comes faster than it is said.
+#define INBOX_BYTES (64 * 1024)
+// How long the WebSocket's task waits for room in it, and the bindle to send: past that,
+// something is wrong with the link, and it is better lost than waited for.
+#define WAIT pdMS_TO_TICKS(2000)
 
 static const char *TAG = "link";
 static const settings_t *s_settings;
+static TaskHandle_t s_listener;
 static esp_websocket_client_handle_t s_client;
-static EventGroupHandle_t s_events;
-static int s_turn;         // the current turn's number; 0 before the first
-static char s_text[4096];  // a text message as it comes, in pieces if it is long
-static size_t s_speech;    // bytes of the reply so far
-static int s_rate;         // and its rate
-// When Hobo said it had heard the command out, and when the reply's first audio came, in
-// microseconds since the start: how long Hobo takes, as the bindle sees it.
-static int64_t s_heard_at, s_reply_at;
+static MessageBufferHandle_t s_inbox;
+static StaticMessageBuffer_t s_inbox_buffer;
+// The WebSocket's task's, and the bindle's: a message's kind, then what it holds.
+static uint8_t s_putting[1 + LINK_MOST];
+static uint8_t s_taking[1 + LINK_MOST];
+static char s_text[LINK_MOST + 1];  // a message as it comes, in pieces if it is long
 
-static void send_json(cJSON *message) {
-    char *text = cJSON_PrintUnformatted(message);
-    esp_websocket_client_send_text(s_client, text, strlen(text), portMAX_DELAY);
-    cJSON_free(text);
-    cJSON_Delete(message);
+static void hand_on(link_kind_t kind, const void *data, size_t length) {
+    s_putting[0] = kind;
+    if (length) {
+        memcpy(s_putting + 1, data, length);
+    }
+    if (xMessageBufferSend(s_inbox, s_putting, 1 + length, WAIT) == 0) {
+        ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: some of it is lost");
+    }
+    xTaskNotifyGive(s_listener);
 }
 
 static void hello(void) {
+    // Once per connection, and with names to be escaped: cJSON, where the bindle's own
+    // messages, one per turn and frame, are written into a buffer of their own.
     cJSON *m = cJSON_CreateObject();
     cJSON_AddStringToObject(m, "type", "hello");
     cJSON_AddStringToObject(m, "id", s_settings->id);
@@ -45,53 +53,28 @@ static void hello(void) {
     if (s_settings->room[0]) {
         cJSON_AddStringToObject(m, "room", s_settings->room);
     }
-    send_json(m);
-}
-
-static const char *field(const cJSON *m, const char *name) {
-    const cJSON *f = cJSON_GetObjectItem(m, name);
-    return cJSON_IsString(f) ? f->valuestring : "";
-}
-
-static void on_message(const char *text) {
-    cJSON *m = cJSON_Parse(text);
-    const char *kind = field(m, "type");
-    const cJSON *turn = cJSON_GetObjectItem(m, "turn");
-    if (!kind[0]) {
-        ESP_LOGW(TAG, "not a protocol message: %.80s", text);
-    } else if (cJSON_IsNumber(turn) && turn->valueint != s_turn) {
-        // What is left of an earlier turn is dropped. What has no turn (a timer) is not.
-    } else if (!strcmp(kind, "ready")) {
-        ESP_LOGI(TAG, "Hobo is ready");
-        xEventGroupSetBits(s_events, READY);
-    } else if (!strcmp(kind, "error")) {
-        ESP_LOGE(TAG, "Hobo: %s", field(m, "message"));
-        if (!(xEventGroupGetBits(s_events) & READY)) {
-            xEventGroupSetBits(s_events, TURNED_AWAY);
-        }
-    } else if (!strcmp(kind, "listening_end")) {
-        s_heard_at = esp_timer_get_time();
-        xEventGroupSetBits(s_events, HEARD);
-    } else if (!strcmp(kind, "transcript")) {
-        ESP_LOGI(TAG, "heard: %s", field(m, "text"));
-    } else if (!strcmp(kind, "speak_start")) {
-        const cJSON *rate = cJSON_GetObjectItem(m, "rate");
-        s_rate = cJSON_IsNumber(rate) ? rate->valueint : 0;
-        s_speech = 0;
-    } else if (!strcmp(kind, "speak_end")) {
-        ESP_LOGI(TAG, "a reply of %.1f s at %d Hz, for a speaker it has not got yet; it began "
-                 "%d ms after listening_end", s_rate ? s_speech / 2.0 / s_rate : 0.0, s_rate,
-                 (int)((s_reply_at - s_heard_at) / 1000));
-        xEventGroupSetBits(s_events, TURN_OVER);
-    } else if (!strcmp(kind, "idle")) {
-        xEventGroupSetBits(s_events, TURN_OVER);
-    } else {
-        ESP_LOGI(TAG, "%s: not handled yet", kind);  // stop, pause, resume, look
-    }
+    char *text = cJSON_PrintUnformatted(m);
+    esp_websocket_client_send_text(s_client, text, strlen(text), WAIT);
+    cJSON_free(text);
     cJSON_Delete(m);
 }
 
+// Whether the link failed on Hobo's certificate, and if so says so. The client fills in what
+// TLS made of it only for an error of the network, and gives it once, to the error event or
+// to the disconnection after it, whichever comes first: an error event before any such
+// error carries whatever was on the stack, so that a Hobo not yet started looked like a
+// certificate refused.
+static void check_certificate(const esp_websocket_event_data_t *data) {
+    if (data->error_handle.error_type == WEBSOCKET_ERROR_TYPE_TCP_TRANSPORT
+        && data->error_handle.esp_tls_cert_verify_flags) {
+        ESP_LOGE(TAG, "Hobo's certificate is not one its hobo-ca.pem vouches for, or "
+                 "not for this address: set the board up again with hobo-board-setup");
+    }
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) {
+    (void)arg;
+    (void)base;
     const esp_websocket_event_data_t *data = event;
     switch (id) {
     case WEBSOCKET_EVENT_CONNECTED:
@@ -99,31 +82,25 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
         hello();
         break;
     case WEBSOCKET_EVENT_DISCONNECTED:
+        check_certificate(data);
         ESP_LOGW(TAG, "not connected to Hobo: trying again");
-        xEventGroupClearBits(s_events, READY);
+        hand_on(LINK_LOST, NULL, 0);
         break;
     case WEBSOCKET_EVENT_ERROR:
-        if (data->error_handle.esp_tls_cert_verify_flags) {
-            ESP_LOGE(TAG, "Hobo's certificate is not one its hobo-ca.pem vouches for, or "
-                     "not for this address: set the board up again with hobo-board-setup");
-        }
+        check_certificate(data);
         break;
     case WEBSOCKET_EVENT_DATA:
         if (data->op_code == WS_TRANSPORT_OPCODES_TEXT) {
-            if (data->payload_len >= sizeof(s_text)) {
+            if (data->payload_len > LINK_MOST) {
                 ESP_LOGW(TAG, "a message too long to read, %d bytes", data->payload_len);
                 break;
             }
             memcpy(s_text + data->payload_offset, data->data_ptr, data->data_len);
             if (data->payload_offset + data->data_len == data->payload_len) {
-                s_text[data->payload_len] = '\0';
-                on_message(s_text);
+                hand_on(LINK_MESSAGE, s_text, data->payload_len);
             }
-        } else if (data->op_code == WS_TRANSPORT_OPCODES_BINARY) {
-            if (s_reply_at < s_heard_at) {  // the first of this turn's reply
-                s_reply_at = esp_timer_get_time();
-            }
-            s_speech += data->data_len;  // the reply, to be played once there is a speaker
+        } else if (data->op_code == WS_TRANSPORT_OPCODES_BINARY && data->data_len > 0) {
+            hand_on(LINK_AUDIO, data->data_ptr, data->data_len);
         }
         break;
     default:
@@ -131,68 +108,22 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
     }
 }
 
-#if CONFIG_BINDLE_RECORDED_COMMAND
-
-extern const uint8_t command_start[] asm("_binary_command_pcm_start");
-extern const uint8_t command_end[] asm("_binary_command_pcm_end");
-
-// One turn, as if the wake word had been said: the command, then quiet, a frame every
-// 80 ms as the microphone would send them, until Hobo has heard it whole.
-static void send_recorded(void) {
-    static const int16_t quiet[MIC_FRAME_SAMPLES];
-    // Every frame a whole one, as the microphone's are, the last filled out with quiet:
-    // Hobo hears a command end by the quiet after it, counted in samples, and a short
-    // frame would leave it a frame behind.
-    static int16_t last[MIC_FRAME_SAMPLES];
-    const size_t whole = command_end - command_start;
-    s_turn++;
-    xEventGroupClearBits(s_events, HEARD | TURN_OVER);
-    cJSON *wake = cJSON_CreateObject();
-    cJSON_AddStringToObject(wake, "type", "wake");
-    cJSON_AddNumberToObject(wake, "turn", s_turn);
-    send_json(wake);
-    ESP_LOGI(TAG, "turn %d: a recorded \"What time is it?\"", s_turn);
-    TickType_t at = xTaskGetTickCount();
-    int64_t said_at = 0;  // when the last of the command went
-    for (size_t sent = 0, frames = 0; frames < 10000 / 80; frames++) {  // 10 s at most
-        if (xEventGroupGetBits(s_events) & HEARD) {
-            break;
-        }
-        const uint8_t *frame = (const uint8_t *)quiet;
-        if (sent + sizeof(quiet) <= whole) {
-            frame = command_start + sent;
-            sent += sizeof(quiet);
-        } else if (sent < whole) {
-            memcpy(last, command_start + sent, whole - sent);
-            frame = (const uint8_t *)last;
-            sent = whole;
-        }
-        esp_websocket_client_send_bin(s_client, (const char *)frame, sizeof(quiet),
-                                      portMAX_DELAY);
-        if (sent == whole && !said_at) {
-            said_at = esp_timer_get_time();
-        }
-        vTaskDelayUntil(&at, pdMS_TO_TICKS(80));
-    }
-    if (xEventGroupWaitBits(s_events, TURN_OVER, pdFALSE, pdTRUE, pdMS_TO_TICKS(30000))
-        & TURN_OVER && s_reply_at > said_at) {
-        // What a person would wait, but for the speaker: from the end of what they said.
-        ESP_LOGI(TAG, "after the command: listening_end at %d ms, the reply at %d ms",
-                 (int)((s_heard_at - said_at) / 1000), (int)((s_reply_at - said_at) / 1000));
-    }
-}
-
-#endif
-
-void link_run(const settings_t *s) {
+void link_start(const settings_t *s, TaskHandle_t listener) {
     s_settings = s;
-    s_events = xEventGroupCreate();
+    s_listener = listener;
+    // The storage is one byte longer than the buffer, as FreeRTOS has it.
+    uint8_t *storage = heap_caps_malloc(INBOX_BYTES + 1, MALLOC_CAP_SPIRAM);
+    if (!storage) {
+        ESP_LOGE(TAG, "no PSRAM for what comes from Hobo");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
+    s_inbox = xMessageBufferCreateStatic(INBOX_BYTES, storage, &s_inbox_buffer);
     // Hobo refuses a connection with an Origin header, as a browser's page would send:
     // this client sends none.
     esp_websocket_client_config_t config = {
         .uri = s->hobo_url,
         .cert_pem = s->ca,  // Hobo's certificate is checked by this, and its name or address
-        .buffer_size = sizeof(s_text),
+        .buffer_size = LINK_MOST,
         .task_stack = 8192,  // the TLS handshake runs in its task
         .reconnect_timeout_ms = 5000,
         .network_timeout_ms = 10000,
@@ -200,21 +131,31 @@ void link_run(const settings_t *s) {
     s_client = esp_websocket_client_init(&config);
     esp_websocket_register_events(s_client, WEBSOCKET_EVENT_ANY, on_event, NULL);
     esp_websocket_client_start(s_client);
-    for (bool sent = false;;) {
-        EventBits_t bits = xEventGroupWaitBits(s_events, READY | TURNED_AWAY, pdFALSE, pdFALSE,
-                                               portMAX_DELAY);
-        if (bits & TURNED_AWAY) {
-            esp_websocket_client_stop(s_client);
-            ESP_LOGE(TAG, "turned away: Hobo's token is not this one. Set the board up "
-                     "again with hobo-board-setup");
-            return;
-        }
-#if CONFIG_BINDLE_RECORDED_COMMAND
-        if (!sent) {
-            sent = true;
-            send_recorded();
-        }
-#endif
-        vTaskDelay(pdMS_TO_TICKS(1000));  // nothing more until there is a microphone
+}
+
+bool link_receive(link_item_t *item) {
+    size_t length = xMessageBufferReceive(s_inbox, s_taking, sizeof(s_taking), 0);
+    if (!length) {
+        return false;
     }
+    item->kind = s_taking[0];
+    item->length = length - 1;
+    memcpy(item->data, s_taking + 1, item->length);
+    item->data[item->length] = '\0';
+    return true;
+}
+
+bool link_send(const char *message) {
+    return esp_websocket_client_is_connected(s_client)
+           && esp_websocket_client_send_text(s_client, message, strlen(message), WAIT) >= 0;
+}
+
+bool link_send_audio(const int16_t *pcm, size_t samples) {
+    return esp_websocket_client_is_connected(s_client)
+           && esp_websocket_client_send_bin(s_client, (const char *)pcm,
+                                            samples * sizeof(int16_t), WAIT) >= 0;
+}
+
+void link_stop(void) {
+    esp_websocket_client_stop(s_client);
 }

@@ -1,11 +1,13 @@
 menu "Hobo's bindle"
 
 config BINDLE_RECORDED_COMMAND
-    bool "Send a recorded command once Hobo is ready"
+    bool "Say the recorded command once Hobo is ready"
     default y
     help
-        Until the board's microphone is read: "What time is it?" in Hobo's own voice
-        (command.pcm, 16 kHz 16-bit mono), sent once after `ready` as the microphone
-        would send it, to try the link, the protocol and Hobo end to end.
+        Until the board's microphone is read, its stand-in (stand_in.c) hears the wake
+        word and "What time is it?" in Hobo's own voice (command.pcm, 16 kHz 16-bit mono)
+        once Hobo is ready, to try the link, the protocol and Hobo end to end on a board
+        whose console cannot be typed on. Under QEMU (sdkconfig.qemu) it is off: type
+        `wake` or `say` on its console instead.
 
 endmenu

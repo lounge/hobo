@@ -1,0 +1,411 @@
+// The bindle's turns, as packages/bindle/src/bindle/client.py takes them: its docstrings and
+// comments say why each step is as it is, and this follows it step for step. One task does
+// all of it, as the Python bindle's one event loop does, so that nothing it keeps is
+// changed under it: what Hobo sends (link.c) and what the microphone hears (audio.c) each
+// come to it in order, from tasks of their own, which tell it when there is something.
+//
+// While Hobo works and the reply plays it goes on listening. The wake word there
+// interrupts, and what follows it is the next command. The rest of what is heard is sent
+// to Hobo, which listens to it for "stop"; while a reply plays, only if the speaker's own
+// sound is taken out of it (sound_cancels_echo).
+
+#include "bindle.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "audio.h"
+#include "cJSON.h"
+#include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "link.h"
+#include "wake_word.h"
+
+static const char *TAG = "bindle";
+
+// Back to idle if Hobo goes quiet mid-turn. While a reply plays this counts from the last
+// thing Hobo sent, so a long reply that keeps coming is not cut short.
+#define STUCK_US (30 * 1000000LL)
+#define SETTLE_US (250 * 1000LL)  // after a reply, before listening: its last echo must not be heard
+#define VOICE_RATE 24000  // a reply's, unless speak_start says otherwise
+// How long it waits for something to do at most: an ending reply is looked at that often.
+#define LOOK_EVERY pdMS_TO_TICKS(40)
+
+typedef enum { OFFLINE, IDLE, LISTENING, WAITING, SPEAKING } state_t;
+
+static const char *const STATES[] = {"offline", "idle", "listening", "waiting", "speaking"};
+
+static state_t s_state = OFFLINE;
+static int64_t s_since;  // when it came to that state, µs
+static bool s_ready;     // Hobo has answered hello on this connection
+static bool s_hearing;   // the microphone has been started
+// Counts the wakes sent. Hobo marks what it sends with the number of the wake it answers,
+// so what is left of an interrupted turn can be told apart.
+static int s_turn;
+static int s_rate = VOICE_RATE;  // of the reply being played: Hobo says it in speak_start
+static bool s_held;  // Hobo has said to hold the reply: someone is talking over it
+static int64_t s_last_heard;  // when Hobo last sent anything, µs
+// The reply has all come, and is being played out, before listening on or going idle.
+static struct {
+    bool on;
+    bool listen;
+    int64_t quiet_at;  // when it had played out, µs; 0 before
+    const char *trouble;
+} s_ending;
+// How the turn is going, from the wake word on, for what is said at its end.
+static bool s_replied;
+static char s_error[128];
+static char s_heard[128];
+static char s_trouble[192];
+// The chime it listens with, straight from flash, as hobo-board-setup wrote it.
+static const uint8_t *s_chime;
+static size_t s_chime_bytes;
+static int s_chime_rate;
+static link_item_t s_item;
+static int16_t s_frame[MIC_FRAME_SAMPLES];
+
+static int64_t now(void) {
+    return esp_timer_get_time();
+}
+
+// The chime in partition `chime`; its layout is in packages/hobo/src/hobo/board.py.
+static void load_chime(void) {
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_UNDEFINED, "chime");
+    struct {
+        char magic[4];
+        uint32_t rate, length;
+    } head;
+    const void *mapped;
+    esp_partition_mmap_handle_t handle;
+    if (!part || esp_partition_read(part, 0, &head, sizeof(head)) != ESP_OK
+        || memcmp(head.magic, "CHIM", 4) || !head.rate || !head.length
+        || head.length > part->size - sizeof(head)
+        || esp_partition_mmap(part, 0, sizeof(head) + head.length, ESP_PARTITION_MMAP_DATA,
+                              &mapped, &handle) != ESP_OK) {
+        ESP_LOGI(TAG, "no chime");
+        return;
+    }
+    s_chime = (const uint8_t *)mapped + sizeof(head);
+    s_chime_bytes = head.length;
+    s_chime_rate = head.rate;
+    ESP_LOGI(TAG, "a chime of %.2f s", s_chime_bytes / 2.0 / s_chime_rate);
+}
+
+static void set_state(state_t state) {
+    if (state != s_state) {
+        ESP_LOGI(TAG, "%s", STATES[state]);
+    }
+    s_state = state;
+    s_since = now();
+}
+
+// `wake`, with whatever else it says ("follow_up", "interrupted") set.
+static void send_wake(const char *also) {
+    static char message[64];
+    snprintf(message, sizeof(message), "{\"type\":\"wake\",\"turn\":%d%s%s%s}", s_turn,
+             also ? ",\"" : "", also ? also : "", also ? "\":true" : "");
+    link_send(message);
+}
+
+// Listen to what is said, with the chime: the person hears that the bindle is on and
+// listens. The microphone's audio goes to Hobo all the same while it plays, or the first
+// words of "hey hobo, lights off" said in one breath would be lost.
+static void listening(void) {
+    set_state(LISTENING);
+    if (s_chime) {
+        audio_play(s_chime, s_chime_bytes, s_chime_rate);
+    }
+}
+
+static void start_turn(void) {
+    s_turn++;
+    s_replied = false;
+    s_error[0] = s_heard[0] = '\0';
+    listening();
+}
+
+static void stop_waiting(void) {
+    s_ending.on = false;
+}
+
+// Stop the speaker at once, and stop waiting for it to finish.
+static void hush(void) {
+    stop_waiting();
+    s_held = false;
+    audio_stop();
+}
+
+// Play what is left of a reply that was held, if one was.
+static void play_on(void) {
+    s_held = false;
+    audio_resume();
+}
+
+// Listen for what the person says next, as if the wake word had been said.
+static void listen_on(void) {
+    play_on();
+    s_turn++;
+    send_wake("follow_up");  // before the state changes, so no audio can reach Hobo first
+    listening();
+}
+
+// Say how the turn went, if it went wrong.
+static void turn_over(const char *trouble) {
+    if (!trouble && s_error[0]) {
+        snprintf(s_trouble, sizeof(s_trouble), "Hobo failed: %s", s_error);
+        trouble = s_trouble;
+    } else if (!trouble && !s_replied) {
+        if (s_heard[0]) {
+            snprintf(s_trouble, sizeof(s_trouble),
+                     "Hobo heard \"%s\", which it did not take as a command", s_heard);
+        } else {
+            snprintf(s_trouble, sizeof(s_trouble), "Hobo heard no command");
+        }
+        trouble = s_trouble;
+    }
+    if (trouble) {
+        ESP_LOGW(TAG, "turn %d: %s", s_turn, trouble);
+    }
+}
+
+static void finish_turn(const char *trouble) {
+    play_on();  // a reply held for someone talking, which never came or ended
+    wake_word_reset();
+    set_state(IDLE);
+    turn_over(trouble);
+}
+
+// Let the reply play out, then listen for the answer or for the wake word. The microphone
+// counts only once the speaker is quiet, or it would hear the reply.
+static void end_reply(bool listen, const char *trouble) {
+    s_ending.on = true;
+    s_ending.listen = listen;
+    s_ending.quiet_at = 0;
+    s_ending.trouble = trouble;
+}
+
+static void on_frame(const int16_t *frame) {
+    switch (s_state) {
+    case IDLE:
+        if (wake_word_heard(frame)) {
+            start_turn();
+            send_wake(NULL);
+        }
+        break;
+    case LISTENING:
+        link_send_audio(frame, MIC_FRAME_SAMPLES);
+        break;
+    case WAITING:
+    case SPEAKING:
+        if (wake_word_heard(frame)) {
+            // The wake word over Hobo's work or its reply: another command in place of the
+            // one being answered.
+            ESP_LOGI(TAG, "interrupted");
+            hush();
+            start_turn();
+            send_wake("interrupted");
+        } else if (s_state == WAITING || s_held || sound_cancels_echo()) {
+            // For Hobo to hear a "stop" in. Over a reply that needs the speaker's sound
+            // taken out, or Hobo would hear only itself. A reply that is held makes no
+            // sound to take out, and Hobo must hear the person finish to say what is to
+            // become of it.
+            link_send_audio(frame, MIC_FRAME_SAMPLES);
+        }
+        break;
+    default:
+        break;
+    }
+    if ((s_state == LISTENING || s_state == WAITING) && now() - s_since > STUCK_US) {
+        ESP_LOGW(TAG, "no answer from Hobo; giving up on this turn");
+        finish_turn("Hobo did not answer");
+    }
+}
+
+static const char *field(const cJSON *m, const char *name) {
+    const cJSON *f = cJSON_GetObjectItem(m, name);
+    return cJSON_IsString(f) ? f->valuestring : "";
+}
+
+static bool is_set(const cJSON *m, const char *name) {
+    return cJSON_IsTrue(cJSON_GetObjectItem(m, name));
+}
+
+// Returns false if Hobo has turned the bindle away.
+static bool on_message(const char *text) {
+    cJSON *m = cJSON_Parse(text);
+    const char *kind = field(m, "type");
+    const cJSON *turn = cJSON_GetObjectItem(m, "turn");
+    bool taken = true;
+    if (!kind[0]) {
+        ESP_LOGW(TAG, "not a protocol message: %.80s", text);
+    } else if (cJSON_IsNumber(turn) && turn->valueint != s_turn) {
+        // Left over from a turn that was interrupted or given up on. Its audio is not
+        // played either: only a speak_start let through leads to speaking.
+        ESP_LOGD(TAG, "ignoring %s from an earlier turn", kind);
+    } else if (!strcmp(kind, "ready")) {
+        s_ready = true;
+        if (!s_hearing) {
+            s_hearing = true;
+            audio_listen(xTaskGetCurrentTaskHandle());
+        }
+    } else if (!strcmp(kind, "listening_end")) {
+        if (s_state == LISTENING) {  // not once the command has been given up on
+            // The wake word that started this command is still in the model's ears, and
+            // must not be taken for an interruption of it.
+            wake_word_reset();
+            set_state(WAITING);
+        }
+    } else if (!strcmp(kind, "transcript")) {
+        snprintf(s_heard, sizeof(s_heard), "%s", field(m, "text"));
+        ESP_LOGI(TAG, "heard: %s", s_heard[0] ? s_heard : "(nothing)");
+    } else if (!strcmp(kind, "speak_start")) {
+        if (s_state == LISTENING) {
+            // Hobo stops answering an earlier command when told of a new one, but what it
+            // had sent by then still arrives. Playing it would stop the new command from
+            // being heard.
+            ESP_LOGD(TAG, "ignoring the rest of an earlier reply");
+        } else {
+            const cJSON *rate = cJSON_GetObjectItem(m, "rate");
+            s_rate = cJSON_IsNumber(rate) ? rate->valueint : VOICE_RATE;
+            set_state(SPEAKING);
+        }
+    } else if (!strcmp(kind, "speak_end") || !strcmp(kind, "idle")) {
+        bool ended = !strcmp(kind, "speak_end");
+        if (s_state == SPEAKING) {
+            // Also on idle: Hobo sends it when a reply breaks off half-way, and listening
+            // again before that has played would hear itself.
+            if (!s_ending.on) {  // or the reply has ended already and is playing out
+                if (ended) {
+                    s_replied = true;
+                } else {
+                    // The turn is over, and the hold with it: a reply kept for someone who
+                    // talked over it would otherwise never play out, nor end.
+                    play_on();
+                }
+                end_reply(ended && is_set(m, "listen"), NULL);
+            }
+        } else if (s_state == WAITING || (!ended && s_state == LISTENING)) {
+            // Idle while listening means nothing was said. The end of a reply while
+            // listening is what is left of an earlier one, as above.
+            finish_turn(NULL);
+        }
+    } else if (!strcmp(kind, "stop")) {
+        if (s_state == WAITING || s_state == SPEAKING) {
+            // Hobo heard "stop". With `listen`, more than that: it wants the rest said
+            // again, now that it is quiet.
+            ESP_LOGI(TAG, "stopped");
+            hush();
+            s_replied = true;  // it did answer; being cut off is no trouble
+            if (is_set(m, "listen")) {
+                listen_on();
+            } else {
+                finish_turn(NULL);
+            }
+        }
+    } else if (!strcmp(kind, "look")) {
+        // Hobo asks only a bindle that says it has a camera, which this one does not.
+        char answer[96];
+        if (cJSON_IsNumber(turn)) {
+            snprintf(answer, sizeof(answer), "{\"type\":\"image\",\"failed\":\"this bindle "
+                     "has no camera\",\"turn\":%d}", turn->valueint);
+        } else {
+            snprintf(answer, sizeof(answer),
+                     "{\"type\":\"image\",\"failed\":\"this bindle has no camera\"}");
+        }
+        link_send(answer);
+    } else if (!strcmp(kind, "pause")) {
+        if (s_state == WAITING || s_state == SPEAKING) {
+            // Someone is talking over the reply, or over Hobo's work on it. It is kept, not
+            // dropped: Hobo says which it is to be when they have finished.
+            ESP_LOGI(TAG, "holding the reply");
+            s_held = true;
+            audio_pause();
+        }
+    } else if (!strcmp(kind, "resume")) {
+        ESP_LOGI(TAG, "playing on");
+        play_on();
+    } else if (!strcmp(kind, "error")) {
+        snprintf(s_error, sizeof(s_error), "%s", field(m, "message"));
+        ESP_LOGE(TAG, "Hobo: %s", s_error);
+        taken = s_ready;  // before ready: it will not take the bindle
+    }
+    cJSON_Delete(m);
+    return taken;
+}
+
+static void on_audio(const char *data, size_t length) {
+    if (s_state == SPEAKING) {
+        audio_play(data, length, s_rate);
+    }
+}
+
+// The connection has gone, perhaps in the middle of a turn.
+static void on_lost(void) {
+    bool mid_turn = s_state == LISTENING || s_state == WAITING || s_state == SPEAKING;
+    stop_waiting();
+    s_ready = false;
+    set_state(OFFLINE);
+    play_on();  // nobody is left to say so
+    if (mid_turn) {
+        turn_over("the connection to Hobo was lost");
+    }
+}
+
+// What is not done on a message or a frame, but when the time has come.
+static void look_at_the_time(void) {
+    int64_t t = now();
+    // Hobo is there, and what had arrived of a reply before the connection was lost has
+    // been played: the wake word is not listened for over it.
+    if (s_state == OFFLINE && s_ready && !audio_playing()) {
+        wake_word_reset();
+        set_state(IDLE);
+    }
+    if (s_state == SPEAKING && !s_ending.on && t - s_last_heard > STUCK_US) {
+        ESP_LOGW(TAG, "Hobo stopped half-way through its reply; giving up on it");
+        play_on();  // a held reply would never play out, and this waits for it to
+        end_reply(false, "Hobo stopped half-way through its reply");
+    }
+    if (s_ending.on && !audio_playing()) {
+        if (s_ending.listen && !s_ending.quiet_at) {
+            s_ending.quiet_at = t;
+        }
+        if (!s_ending.listen || t - s_ending.quiet_at >= SETTLE_US) {
+            stop_waiting();
+            if (s_ending.listen) {
+                listen_on();
+            } else {
+                finish_turn(s_ending.trouble);
+            }
+        }
+    }
+}
+
+void bindle_run(const settings_t *s) {
+    load_chime();
+    audio_start();
+    link_start(s, xTaskGetCurrentTaskHandle());
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, LOOK_EVERY);
+        while (link_receive(&s_item)) {
+            s_last_heard = now();
+            if (s_item.kind == LINK_LOST) {
+                on_lost();
+            } else if (s_item.kind == LINK_AUDIO) {
+                on_audio(s_item.data, s_item.length);
+            } else if (!on_message(s_item.data)) {
+                link_stop();
+                ESP_LOGE(TAG, "turned away: Hobo's token is not this one. Set the board up "
+                         "again with hobo-board-setup");
+                return;
+            }
+        }
+        while (audio_heard(s_frame)) {
+            on_frame(s_frame);
+        }
+        look_at_the_time();
+    }
+}

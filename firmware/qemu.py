@@ -1,13 +1,14 @@
 """The firmware under ESP-IDF's QEMU, as far as it goes without the board: its settings and
-chime, the link to Hobo over TLS, and the protocol, sending its recorded command. QEMU has
-Ethernet in place of Wi-Fi, and no mDNS: Hobo is given by its address. From the repo root,
-with Hobo listening beyond this machine:
+chime, the link to Hobo over TLS, and its turns, with stand-ins for the microphone, the
+speaker and the wake word. QEMU has Ethernet in place of Wi-Fi, and no mDNS: Hobo is given
+by its address. From the repo root, with Hobo listening beyond this machine:
 
     uv run firmware/qemu.py qemu-bindle --hobo-url wss://192.168.0.29:8765
 
-The arguments are hobo-board-setup's, but --wifi, --open and --firmware. Ctrl-A, then X,
-ends it. `tests/test_firmware.py` runs the firmware the same way, against a Hobo of its
-own.
+The arguments are hobo-board-setup's, but --wifi, --open and --firmware. Typed on its
+console, `wake` is the wake word and the recorded command, `say` the command alone
+(`main/stand_in.c`). Ctrl-A, then X, ends it. `tests/test_firmware.py` runs the firmware
+the same way, against a Hobo of its own.
 """
 
 from __future__ import annotations
@@ -59,6 +60,13 @@ def idf(command: str) -> str:
 
 def build() -> Path:
     """The firmware built for QEMU (`sdkconfig.qemu`), as one file from address 0."""
+    # ESP-IDF keeps what a generated sdkconfig says over a default changed since: this one
+    # is made afresh then, as nothing but this builds with it.
+    made = BUILD / "sdkconfig"
+    sources = [HERE / "sdkconfig.defaults", HERE / "sdkconfig.qemu",
+               HERE / "main" / "Kconfig.projbuild"]
+    if made.exists() and made.stat().st_mtime < max(p.stat().st_mtime for p in sources):
+        made.unlink()
     idf("idf.py -B build-qemu -D SDKCONFIG=build-qemu/sdkconfig "
         "-D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.qemu' build merge-bin")
     return BUILD / "merged-binary.bin"
@@ -77,7 +85,9 @@ def machine(flash: bytes, folder: Path) -> list[str]:
     qemu, efuse = _qemu()
     (folder / "flash.bin").write_bytes(flash + b"\xff" * (FLASH_SIZE - len(flash)))
     (folder / "efuse.bin").write_bytes(efuse)
-    return [qemu, "-M", "esp32s3", "-m", "32M", "-nographic",
+    # The board's 8 MB of PSRAM, quad where the board's is octal: the start of an octal
+    # one never returns under this QEMU (sdkconfig.qemu).
+    return [qemu, "-M", "esp32s3", "-m", "8M", "-nographic",
             "-drive", f"file={folder / 'flash.bin'},if=mtd,format=raw",
             "-drive", f"file={folder / 'efuse.bin'},if=none,format=raw,id=efuse",
             "-global", "driver=nvram.esp32s3.efuse,property=drive,value=efuse",
