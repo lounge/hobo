@@ -102,6 +102,20 @@ def _timers(now=NOON, path=None):
     return Timers(path, now=lambda: clock.now), clock
 
 
+async def test_a_timer_named_with_the_word_timer_is_not_called_a_timer_twice():
+    # "Set a kitchen timer for 5 minutes" came named "Kitchen timer", and rang as the
+    # "Kitchen timer timer".
+    timers, _ = _timers()
+    asker.set("kitchen")
+    utterance.set("set a kitchen timer for 5 minutes")
+    assert await timers.set_timer(minutes=5, name="Kitchen timer") == "OK: Kitchen timer set"
+    assert [t.name for t in timers.timers] == ["Kitchen"]
+    assert timers.timers[0].announcement() == "Your Kitchen timer is done."
+    # One kept from before, named so.
+    assert Timer(0, name="Kitchen timer", length=300).title() == "Kitchen timer"
+    assert Timer(0, name="timer", length=300).title() == "5 minute timer"
+
+
 async def test_a_timer_is_set_listed_and_cancelled():
     timers, clock = _timers()
     asker.set("kitchen")

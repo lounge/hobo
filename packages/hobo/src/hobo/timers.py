@@ -32,6 +32,7 @@ from .timer_words import (
     ITSELF,
     NUMBERS,
     TIMER,
+    TIMERS,
     WEEKDAYS,
     WEEKENDS,
     WEEKLY,
@@ -107,6 +108,12 @@ class Timer:
             self.kind = ("command" if self.command else "reminder" if self.reminder
                          else "timer" if self.name or self.length else "alarm")
 
+    def called(self) -> str:
+        """Its name, without the word for what it is: "Kitchen timer" is "Kitchen". Taken
+        out as it is set, and here too for one kept from before that was not."""
+        kind = {"alarm": ALARMS, "timer": TIMERS}.get(self.kind)
+        return " ".join((kind.sub(" ", self.name) if kind else self.name).split())
+
     def title(self) -> str:
         """What it is, without when it comes back: "pasta timer", "alarm"."""
         if self.kind == "command":
@@ -114,9 +121,9 @@ class Timer:
         if self.kind == "reminder":
             return f"reminder: {self.reminder}"
         if self.kind == "alarm":
-            return f"{self.name} alarm" if self.name else "alarm"
-        if self.name:
-            return f"{self.name} timer"
+            return f"{self.called()} alarm" if self.called() else "alarm"
+        if self.called():
+            return f"{self.called()} timer"
         return f"{_length(self.length)} timer" if self.length else "timer"
 
     def again(self) -> str:
@@ -458,6 +465,8 @@ class Timers:
             # And its days, unless the user named it so.
             name = ALARMS.sub(" ", name)
             name = " ".join(AGAIN.sub(" ", name if called else DAY_WORDS.sub(" ", name)).split())
+        elif kind == "timer":
+            name = " ".join(TIMERS.sub(" ", name).split())  # "Kitchen timer" is "Kitchen"
         if at:
             due = clock_time(at, now, heard, days or on,
                              morning=bool(days or weekly) and kind == "alarm", clock=self.clock)

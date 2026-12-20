@@ -37,6 +37,9 @@ WEEKLY = re.compile(r"weekly|(every|each|once a) week", re.IGNORECASE)
 ALARM = re.compile(r"\balarm\b|\bwake (me|us|him|her|them)\b|\bwake ?up\b", re.IGNORECASE)
 TIMER = re.compile(r"\b(timer|countdown)\b", re.IGNORECASE)
 ALARMS = re.compile(r"\balarms?\b", re.IGNORECASE)  # taken out of its name: "wake up" is kept
+# The same for a timer: "set a kitchen timer" came named "Kitchen timer", which was then
+# the "Kitchen timer timer".
+TIMERS = re.compile(r"\btimers?\b", re.IGNORECASE)
 # Days, as a model makes an alarm's name of them: "set an alarm at 8 every weekend" came
 # named "weekend alarm", and "cancel the alarm alarm" then found two. Not `AGAIN`, which
 # says whether it comes back: "an alarm on Monday" does not.

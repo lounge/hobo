@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from .devices import Home
     from .pipeline import Engine
+    from .timers import Timer
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +102,15 @@ def _loopback(address: str | None) -> bool:
         return address is not None and ipaddress.ip_address(address).is_loopback
     except ValueError:
         return False
+
+
+def _label(timer: Timer) -> str:
+    """What a timer is called beside its icon, which says what kind it is: a named alarm or
+    timer by its name alone ("wake up", "pasta"). "Pasta timer" said it twice. The model is
+    still told it so (`Timer.title`): it has no icon."""
+    if timer.kind in ("alarm", "timer") and timer.called():
+        return timer.called()
+    return timer.title()
 
 
 def _this_machine(request: web.Request) -> bool:
@@ -243,8 +253,7 @@ class Dashboard:
             # (`length` 0), and when it comes back: an alarm looked like any timer. And
             # what it does then, the command it runs or the words it says: a model can
             # fill in a command no one asked for.
-            # A named alarm by its name alone, "wake up": the icon says it is an alarm.
-            "timers": [{"label": t.name if t.kind == "alarm" and t.name else t.title(),
+            "timers": [{"label": _label(t),
                         "kind": t.kind, "again": t.again(),
                         "length": t.length, "due": t.due, "bindle": t.bindle,
                         "command": t.command,
