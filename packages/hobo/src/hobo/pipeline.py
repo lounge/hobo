@@ -58,6 +58,10 @@ REPLY_AHEAD_SECONDS = 20.0
 # let it pass. Without this, nothing would be said unasked until its next wake word.
 HOLD_LOST_SECONDS = 2.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
+# How long words for another room wait for its bindle to come back, should it go away
+# before they were said: one on Wi-Fi is back within seconds, under a newer connection.
+TELL_WITHIN_SECONDS = 60.0
+TELL_LOOK_EVERY_SECONDS = 0.5
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
 KEPT_RESULT = 2000
@@ -283,15 +287,33 @@ class Engine:
         return await session.look()
 
     def _tell(self, bindle: str, text: str) -> None:
-        """Have a bindle say what was asked of another (`Intercom`), when it can."""
+        """Have a bindle say what was asked of another (`Intercom`), when it can: if it
+        goes away first, when it comes back, unless that takes too long."""
         async def tell() -> None:
-            session = self.sessions.get(bindle)
-            if session is None or not await session.announce(text):
-                log.warning("[%s] went away before %r was said", bindle, text)
+            give_up, tried = time.monotonic() + TELL_WITHIN_SECONDS, None
+            while True:
+                session = self.sessions.get(bindle)
+                if session is not None and session is not tried:
+                    if await session.announce(text):
+                        return
+                    if not session.closed:
+                        return  # it could not say it, and said so (`announce`)
+                    tried = session  # its next connection is to say it, not this one
+                if time.monotonic() >= give_up:
+                    log.warning("[%s] went away before %r was said", bindle, text)
+                    return
+                await asyncio.sleep(TELL_LOOK_EVERY_SECONDS)
 
         task = asyncio.create_task(tell())
         self._telling.add(task)  # kept, as the loop keeps only a weak reference
-        task.add_done_callback(self._telling.discard)
+        task.add_done_callback(self._told)
+
+    def _told(self, task: asyncio.Task) -> None:
+        """A message for another room is through: one that failed says so now, and not as
+        a line at exit about a task nobody looked at."""
+        self._telling.discard(task)
+        if not task.cancelled() and (e := task.exception()):
+            log.error("could not say a message from another room", exc_info=e)
 
     async def _ring(self, timer: Timer) -> bool:
         """Say that a timer has run out: on the bindle it was set from, or if that one
@@ -402,6 +424,11 @@ class Session:
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
         self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        """Whether the bindle has gone: what is still to be said, its next connection says."""
+        return self._closed
 
     def status(self) -> dict:
         """What the bindle is doing now, as far as Hobo can tell: for the dashboard."""

@@ -104,6 +104,8 @@ def quick(monkeypatch):
     """A chime that is a word, and next to no wait for the speaker to fall quiet."""
     monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: b"ding ")
     monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.01)
+    monkeypatch.setattr("hobo.pipeline.TELL_WITHIN_SECONDS", 0.2)
+    monkeypatch.setattr("hobo.pipeline.TELL_LOOK_EVERY_SECONDS", 0.01)
 
 
 async def _all_said(engine):
@@ -148,6 +150,23 @@ async def test_a_bindle_that_leaves_before_it_could_say_it_is_noted(quick, caplo
         await _all_said(engine)
     assert "went away before 'dinner is ready' was said" in caplog.text
     assert sent["Kitchen"] == []
+
+
+async def test_a_bindle_that_comes_back_says_what_it_went_away_before_saying(quick):
+    engine, intercom, sent = _bindles("Kitchen")
+    kitchen = engine.sessions["kitchen-pi"]
+    await kitchen.on_wake(turn=1)
+    await intercom.announce("dinner is ready", "kitchen")
+    await asyncio.sleep(0.01)
+    await kitchen.close()  # its Wi-Fi dropped, and it is back at once under a new connection
+    again = []
+
+    async def send(message):
+        again.append(message)
+
+    engine.sessions["kitchen-pi"] = Session(engine, send, name="kitchen-pi", room="Kitchen")
+    await _all_said(engine)
+    assert b"ding dinner is ready" in again and sent["Kitchen"] == []
 
 
 async def test_the_bindles_are_those_connected_now():
