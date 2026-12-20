@@ -31,6 +31,7 @@ from .tls import local_name
 
 if TYPE_CHECKING:
     import ssl
+    from collections.abc import Callable, Iterable
 
     from .devices import Home
     from .pipeline import Engine
@@ -47,6 +48,9 @@ MUSIC_EVERY_S = 5
 # send, and how long it may be quiet: a line then tells the page Hobo is still there.
 EVENTS_EVERY_S = 0.25
 QUIET_S = 10
+# How often the bindles with a token of their own are read again: from secrets.toml, which
+# is not worth reading at every look a page's stream takes.
+KNOWN_EVERY_S = 5
 # The only names a browser on this machine reaches the dashboard by.
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # What a browser on another machine is given once it has given Hobo's token, to show
@@ -138,10 +142,13 @@ class Dashboard:
 
     def __init__(self, engine: Engine, home: Home, port: int, pretend: bool = False,
                  host: str = "127.0.0.1", tls: ssl.SSLContext | None = None,
-                 authority: bytes | None = None) -> None:
+                 authority: bytes | None = None,
+                 known: Callable[[], Iterable[str]] = tuple) -> None:
         """Served to this machine alone, or with `tls` to others too, who give the token
-        and may fetch `authority`, the certificate to trust Hobo by."""
+        and may fetch `authority`, the certificate to trust Hobo by. `known`: the bindles
+        with a token of their own, which are shown when they are not connected."""
         self.engine, self.home, self.port, self.pretend = engine, home, port, pretend
+        self.known, self._known, self._known_at = known, [], 0.0
         self.host, self.tls, self.authority = host, tls, authority
         token = engine.cfg.server.token
         # What the cookie holds: no token, no way in but this machine.
@@ -237,6 +244,18 @@ class Dashboard:
     def state(self) -> dict:
         return {"now": time.time(), **self._parts(), "log": list(self.recent.lines)}
 
+    def _away(self) -> list[dict]:
+        """The bindles with a token of their own that are not connected, each with what
+        its lights would show: red if it was turned away for a wrong token, which a board
+        does not try again, or else offline. A board that refused Hobo's certificate is
+        only offline here: it never said who it was."""
+        if time.monotonic() >= self._known_at:
+            self._known = sorted(self.known())
+            self._known_at = time.monotonic() + KNOWN_EVERY_S
+        e = self.engine
+        return [{"name": n, "light": "broken" if n in e.turned_away else "offline"}
+                for n in self._known if n not in e.sessions]
+
     def _parts(self) -> dict:
         """All that is shown but the log and the time, each under its name: what a
         stream sends one by one as they change."""
@@ -251,6 +270,7 @@ class Dashboard:
                     "context": e.cfg.llm.context, "vision": e.cfg.vision.model,
                     "thinks": e.thinking.thinks},
             "bindles": [s.status() for s in e.sessions.values()],
+            "away": self._away(),
             "turns": list(e.turns)[::-1],  # the latest first
             # Each by its kind, and set by how long (counted down) or for a time of day
             # (`length` 0), and when it comes back: an alarm looked like any timer. And

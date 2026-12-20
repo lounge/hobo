@@ -56,17 +56,27 @@ class Door:
 
     A wrong token is answered slowly, and while it is, any other is turned back unread: as
     a busy line, not as a wrong token, which a bindle takes as final. Tokens tried side by
-    side would each be told at once whether they were right."""
+    side would each be told at once whether they were right.
+
+    A bindle with a token of its own that is turned away is kept in `turned_away` until it
+    is let in: the dashboard shows it red, as its lights are. Not one without: anyone on
+    the network can make up a name."""
 
     def __init__(self, cfg: ServerConfig,
-                 own_tokens: Callable[[], dict[str, str]] = dict) -> None:
+                 own_tokens: Callable[[], dict[str, str]] = dict,
+                 turned_away: set[str] | None = None) -> None:
         self.cfg, self.own_tokens = cfg, own_tokens
+        self.turned_away = set() if turned_away is None else turned_away
         self.unknown = 0  # connected, and not yet let in or turned away
         self.trying = False  # a wrong token is being answered
 
     def lets_in(self, bindle: str, given: str) -> bool:
         if own := self.own_tokens().get(bindle):
-            return _same(given, own)
+            if _same(given, own):
+                self.turned_away.discard(bindle)
+                return True
+            self.turned_away.add(bindle)
+            return False
         token = str(self.cfg.token)
         return not token or _same(given, token)
 
@@ -235,7 +245,7 @@ def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None =
     `own_tokens`: the bindles' own tokens (see `Door`), read at each connection."""
     import websockets
 
-    door = Door(engine.cfg.server, own_tokens)
+    door = Door(engine.cfg.server, own_tokens, engine.turned_away)
     # A bindle sends no Origin header; a browser always does, and lets any web page
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
@@ -298,7 +308,8 @@ async def _dashboard(engine: Engine, home, dry_run: bool, secure: ssl.SSLContext
     beyond = beyond_this_machine(s.dashboard_host)
     dashboard = Dashboard(engine, home, s.dashboard_port, pretend=dry_run,
                           host=s.dashboard_host, tls=secure if beyond else None,
-                          authority=tls.authority(config_dir()) if beyond else None)
+                          authority=tls.authority(config_dir()) if beyond else None,
+                          known=lambda: bindle_tokens().keys())
     try:
         await dashboard.start()
     except OSError as e:

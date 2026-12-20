@@ -4,15 +4,36 @@ import { useEffect, useState } from "react"
 
 export type Doing = "idle" | "listening" | "thinking" | "speaking" | "held"
 
+/** What a board's ring of lights shows of a bindle, by its names (`NAMES` in
+ * firmware/main/lights.c), as Hobo works it out for every bindle (`Session._light`). */
+export type BindleLight =
+  | "idle"
+  | "listening"
+  | "answer"
+  | "waiting"
+  | "speaking"
+  | "held"
+  | "trouble"
+  | "offline"
+  | "broken"
+
 export type Bindle = {
   name: string
   doing: Doing
+  light: BindleLight
   camera: boolean
   room: string
   /** The file name of the model it wakes with; "" from a bindle that does not say. */
   wake_word: string
   saying: string
   talk: Talk
+}
+
+/** A bindle with a token of its own that is not connected: "broken" if it was turned away
+ * for a wrong token, which a board does not try again, else "offline". */
+export type Away = {
+  name: string
+  light: BindleLight
 }
 
 /** The bindle's conversation: `Assistant.status` in `llm.py`. */
@@ -126,6 +147,8 @@ export type State = {
     thinks: boolean
   }
   bindles: Bindle[]
+  /** The bindles with a token of their own that are not connected. */
+  away: Away[]
   turns: Turn[]
   timers: Timer[]
   home: {

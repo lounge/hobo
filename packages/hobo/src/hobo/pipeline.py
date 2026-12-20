@@ -66,6 +66,9 @@ TELL_LOOK_EVERY_SECONDS = 0.5
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
 KEPT_RESULT = 2000
+# How long a board's lights say that a turn went wrong, after it (`WARN_US` in
+# firmware/main/bindle.c), and so the dashboard's ring of each bindle too.
+TROUBLE_SECONDS = 3.0
 
 
 def _those_set(**flags: bool) -> dict[str, bool]:
@@ -128,6 +131,9 @@ class Engine:
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
+        # The bindles with a token of their own last turned away for a wrong one, by id: a
+        # board's lights are red then, and the dashboard shows it so (`Door`).
+        self.turned_away: set[str] = set()
         self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
         # The timers, the camera and the intercom reach the bindles through this Engine,
         # and are tools of the assistants it makes: made first, they are given its ways to
@@ -299,6 +305,11 @@ class Session:
         # A command heard whole over a held reply. The bindle is told to stop and
         # listen, and is answered with this at its `wake`, without having to hear it.
         self._carry: str | None = None
+        # What a board's lights show besides what it is doing (`_light`): the reply being
+        # said says that something was not done, and until when a turn that broke off is
+        # shown to have (monotonic).
+        self._failed = False
+        self._broke_until = 0.0
         self._closed = False
 
     @property
@@ -319,10 +330,27 @@ class Session:
             doing = "speaking"  # the reply has been sent, and is still being played
         else:
             doing = "idle"
-        return {"name": self.name, "doing": doing, "camera": self.camera,
-                "room": self.room, "wake_word": self.wake_word,
+        return {"name": self.name, "doing": doing, "light": self._light(doing),
+                "camera": self.camera, "room": self.room, "wake_word": self.wake_word,
                 "saying": self._saying if doing in ("speaking", "held") else "",
                 "talk": self.assistant.status()}
+
+    def _light(self, doing: str) -> str:
+        """What a board's ring of lights shows of what the bindle is `doing`, as `light_up`
+        in firmware/main/bindle.c works it out, by its names (`lights.c`): the dashboard
+        shows it for every bindle, the Mac's too, which has no lights. Not what only the
+        bindle knows: a turn it gave up on waiting for Hobo, or Hobo's certificate refused,
+        which leaves it away (`Dashboard`)."""
+        if doing == "listening":
+            return "answer" if self._answering else "listening"
+        if doing == "thinking":
+            return "waiting"
+        if doing in ("speaking", "held"):
+            return "trouble" if self._failed else doing
+        now = time.monotonic()
+        # Played out: said for a while after, as the board does from when it falls idle.
+        troubled = self._failed and now < self._quiet_at + TROUBLE_SECONDS
+        return "trouble" if troubled or now < self._broke_until else "idle"
 
     async def on_wake(self, follow_up: bool = False, interrupted: bool = False,
                       turn: int | None = None) -> None:
@@ -333,6 +361,7 @@ class Session:
         this command, put on everything sent for it."""
         self._turn_no = turn
         self._answering_now, self._overhear = False, None
+        self._failed = False  # said, and shown as it was
         carry, self._carry = self._carry, None
         self._drop_hold()  # the bindle gave up any hold when it began to listen
         # However the bindle came to listen, its speaker is quiet now: it has played
@@ -691,8 +720,10 @@ class Session:
         pcm = self._sound(sound, rate) + pcm
         self._answering_now, self._overhear = True, None  # listen for "stop" over it
         log.info("[%s] unasked: %r", self.name, text)
+        self._failed = False
         await self._tell(Msg.SPEAK_START, None, rate=rate)
         await self._send(pcm, rate, AHEAD_SECONDS)
+        self._failed = failed
         await self._tell(Msg.SPEAK_END, None, listen=False, **_those_set(failed=failed))
         # Sent in a moment, but it takes its length to play, and longer if it is held
         # for someone who talks over it.
@@ -746,6 +777,7 @@ class Session:
         except Exception:
             log.exception("[%s] turn failed", self.name)
             self._answering_now = False
+            self._broke_until = time.monotonic() + TROUBLE_SECONDS
             self._let_go()  # also when the bindle cannot be told
             try:
                 await self._tell(Msg.ERROR, no, message=BROKE_OFF)
@@ -816,6 +848,7 @@ class Session:
                     return  # cut off by a "stop" while this sentence was being made
                 if first_audio_ms is None:
                     first_audio_ms = since()
+                    self._failed = False
                     await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
                 paced_ms += 1000 * await self._send(pcm, e.tts.sample_rate,
                                                     REPLY_AHEAD_SECONDS,
@@ -852,9 +885,9 @@ class Session:
                 ASKS.search(turn.kept or turn.reply))
             # A board shows which it listens for, and that something was not done, as the
             # dashboard does: by any call that failed.
+            self._failed = any(not c.ok for c in turn.calls)
             await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on(),
-                             **_those_set(asked=self._asked,
-                                          failed=any(not c.ok for c in turn.calls)))
+                             **_those_set(asked=self._asked, failed=self._failed))
 
         def f(ms: float | None) -> str:
             return "-" if ms is None else f"{ms:.0f}ms"

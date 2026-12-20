@@ -184,6 +184,45 @@ async def test_a_reply_after_a_call_that_failed_tells_the_bindle_so():
         assert sent[-1] == {"type": "speak_end", "listen": False, **failed}, worked
 
 
+async def test_the_light_says_whether_a_command_or_an_answer_is_listened_for():
+    # A bindle's light is what a board's lights show (firmware/main/bindle.c's light_up),
+    # for the dashboard's ring of each bindle.
+    session, _, _ = _session("the lights", "Which room?", ["end", "end"])
+    session.assistant.status = dict  # the conversation's, for the dashboard: not here
+    assert session.status()["light"] == "idle"
+    await session.on_wake()
+    assert session.status()["light"] == "listening"
+    await session.on_audio(b"a")
+    await session._turn
+    await session.on_wake(follow_up=True)
+    assert session.status()["light"] == "answer"
+
+
+async def test_the_light_is_amber_for_a_reply_that_says_what_was_not_done(monkeypatch):
+    monkeypatch.setattr("hobo.pipeline.TROUBLE_SECONDS", 0.2)
+    session, _, assistant = _session("lights off", "The kitchen did not answer.", ["end"])
+    session.assistant.status = dict
+    assistant.calls = [ToolCall("set_lights", {}, "", ok=False)]
+    working, ask = asyncio.Event(), assistant.ask
+
+    async def slowly(text, on_text=None):
+        await working.wait()
+        return await ask(text, on_text)
+
+    assistant.ask = slowly
+    await session.on_wake()
+    await session.on_audio(b"a")
+    assert session.status()["light"] == "waiting"
+    working.set()
+    await session._turn
+    assert session.status()["light"] == "trouble"  # and for a while after the reply
+    await asyncio.sleep(0.3)
+    assert session.status()["light"] == "idle"
+    # The next command is heard as any is.
+    await session.on_wake()
+    assert session.status()["light"] == "listening"
+
+
 async def test_nothing_heard_goes_idle_without_asking():
     session, sent, assistant = _session("", "unused", ["end"])
     await session.on_wake()
@@ -435,6 +474,8 @@ async def test_a_turn_that_fails_says_so_and_goes_idle(caplog):
         await session._turn
     assert [m["type"] for m in sent] == ["listening_end", "transcript", "error", "idle"]
     assert "turn failed" in caplog.text
+    session.assistant.status = dict  # the conversation's, for the dashboard: not here
+    assert session.status()["light"] == "trouble"  # amber, as a board's lights would be
 
 
 async def test_keep_listening_stops_after_so_many_commands_in_a_row():
@@ -749,6 +790,8 @@ async def test_what_is_said_unasked_of_what_was_not_done_tells_the_bindle_so(una
     session, sent, _ = _session("unused", "unused", [])
     assert await session.announce("I could not turn off the lights.", failed=True)
     assert sent[-1] == {"type": "speak_end", "listen": False, "failed": True}
+    session.assistant.status = dict
+    assert session.status()["light"] == "trouble"
 
 
 async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_over(unasked):
@@ -1199,6 +1242,7 @@ async def test_a_hold_the_bindle_is_not_keeping_is_let_go_of_with_nothing_waitin
     session.assistant.status = dict  # for the dashboard, which is not here
     await begin()
     assert session.status()["doing"] == "held" and not session.engine.idle()
+    assert session.status()["light"] == "held"
     await asyncio.sleep(0.3)  # and no more audio came
     assert session.status()["doing"] == "idle" and session.engine.idle()
     assert session._quiet_at < math.inf

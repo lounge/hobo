@@ -91,6 +91,18 @@ async def test_a_bindle_with_a_token_of_its_own_is_let_in_by_it_and_as_itself_al
         assert (ws.closed is None) is let_in
 
 
+async def test_a_bindle_of_its_own_token_turned_away_is_kept_until_let_in():
+    # For the dashboard, which shows it red, as its lights are. Not one without a token of
+    # its own: anyone on the network can make up a name.
+    engine = _engine("hobo's own")
+    door = Door(engine.cfg.server, lambda: {"kitchen": "the kitchen's"}, engine.turned_away)
+    for bindle, token, away in [("kitchen", "an old one", {"kitchen"}),
+                                ("stranger", "a guess", {"kitchen"}),
+                                ("kitchen", "the kitchen's", set())]:
+        await handle(_hello(bindle, token), engine, door)
+        assert engine.turned_away == away, (bindle, token)
+
+
 async def test_a_bindles_own_token_counts_from_when_it_is_made_or_taken_away(tmp_path,
                                                                             monkeypatch):
     # Read as each bindle connects: Hobo need not be restarted for a board set up, nor for

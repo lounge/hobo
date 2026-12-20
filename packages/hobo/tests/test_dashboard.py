@@ -167,8 +167,8 @@ async def test_it_follows_a_bindle_through_a_command(shown):
     await session._turn
     # Sent in a moment, and played for as long as it is: the bindle is still saying it.
     [bindle] = dashboard.state()["bindles"]
-    assert bindle == {"name": "hall", "doing": "speaking", "camera": True, "room": "Hallway",
-                      "wake_word": "hey_hobo.tflite", "saying": "Done.",
+    assert bindle == {"name": "hall", "doing": "speaking", "light": "speaking", "camera": True,
+                      "room": "Hallway", "wake_word": "hey_hobo.tflite", "saying": "Done.",
                       "talk": {"rude": False, "messages": 2}}
     session._quiet_at = time.monotonic()  # ...and has now played it out
     assert doing() == "idle"
@@ -609,7 +609,7 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     timers.timers = [Timer(due=1000.0, bindle="kitchen", name="pasta", length=600)]
     engine = _engine(FakeAssistant("Done.", [ToolCall("set_light", {}, "ok", True, took=0.1)]),
                      timers=timers)
-    dashboard = Dashboard(engine, home, 0)
+    dashboard = Dashboard(engine, home, 0, known=lambda: ["attic"])
     try:
         session = await _say(engine)
         await session._turn
@@ -624,8 +624,8 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     _same("State", state, types["State"])
     for part in ("llm", "home"):
         _same(part, state[part], types["State"][part][1])
-    for key, kind in (("bindles", "Bindle"), ("turns", "Turn"), ("timers", "Timer"),
-                      ("log", "LogLine")):
+    for key, kind in (("bindles", "Bindle"), ("away", "Away"), ("turns", "Turn"),
+                      ("timers", "Timer"), ("log", "LogLine")):
         _same(kind, state[key][0], types[kind])
     _same("Call", state["turns"][0]["tools"][0], types["Call"])
     rooms = state["home"]["rooms"]
@@ -636,3 +636,33 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     real = Assistant(LLMConfig(model="m"), home.tools, home.description, client=NS())
     _same("Talk", real.status(), types["Talk"])
     _same("Transcript", real.transcript(), types["Transcript"])
+
+
+async def test_bindles_with_a_token_of_their_own_are_shown_when_not_connected(monkeypatch):
+    # As their lights would be: offline, or red when turned away for a wrong token, which a
+    # board does not try again until it is set up again.
+    engine = _engine(FakeAssistant("Done."))
+    known = ["kitchen", "attic", "hall"]
+    dashboard = Dashboard(engine, HOME, 0, known=lambda: known)
+    try:
+        await _say(engine, "kitchen")
+        engine.turned_away.add("hall")
+        assert dashboard.state()["away"] == [{"name": "attic", "light": "offline"},
+                                             {"name": "hall", "light": "broken"}]
+        # secrets.toml is read again a few seconds later, not at every look.
+        known.append("bedroom")
+        assert "bedroom" not in str(dashboard.state()["away"])
+        monkeypatch.setattr(dashboard, "_known_at", 0.0)
+        assert {"name": "bedroom", "light": "offline"} in dashboard.state()["away"]
+    finally:
+        await dashboard.close()
+
+
+def test_a_bindles_lights_on_the_page_are_its_lights_on_a_board():
+    # The page's ring and a board's are one: the same names, from Hobo for every bindle.
+    root = Path(__file__).parents[3]
+    board = (root / "firmware/main/lights.c").read_text()
+    names = re.findall(r'"(\w+)"', re.search(r"NAMES\[\] = \{(.*?)\};", board, re.DOTALL)[1])
+    page = (root / "packages/hobo/dashboard/src/lib/state.ts").read_text()
+    union = re.search(r"export type BindleLight =(.*?)\n\n", page, re.DOTALL)[1]
+    assert re.findall(r'"(\w+)"', union) == names
