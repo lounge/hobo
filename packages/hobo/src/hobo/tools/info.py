@@ -24,7 +24,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from ..config import WeatherConfig
-from .base import Tool, ToolError, match_name
+from .base import DAYS, Tool, ToolError, match_name
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,6 @@ FEED_TTL_S = 600  # headlines keep their numbers this long, for "the second one"
 MATCHES = 3  # Wikipedia pages offered for one question
 PAGES_KEPT = 2 * MATCHES  # looked-up pages that can still be read more of
 
-DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 # A weekday by its name: asked to count the days to Saturday, a small model says "tomorrow".
 WHEN = ("now", "today", "tomorrow", "week", *DAYS)
 HERE = ("", "home", "here", "at home", "my home", "outside")  # places that mean no place
@@ -94,6 +93,45 @@ def _check_public(url: str) -> None:
             raise FetchError(f"{parts.hostname} is not on the internet")
 
 
+def _public_only(session) -> None:
+    """Have `session` refuse to talk to an address that is not on the internet, once it
+    has connected to it.
+
+    `_check_public` looks the name up, and the fetch looks it up again: a name that
+    answers with an address on the internet the first time and the router's the second
+    (DNS rebinding) got through. The address the socket is connected to is the one that
+    counts. Through a proxy that is the proxy's, and the proxy looks the name up: then
+    `_check_public` is what there is."""
+    from requests.adapters import HTTPAdapter
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    def checked(connection: type) -> type:
+        class Checked(connection):
+            def _new_conn(self):
+                sock = super()._new_conn()
+                if not _is_public(sock.getpeername()[0]):
+                    sock.close()
+                    raise FetchError(f"{self.host} is not on the internet")
+                return sock
+
+        return Checked
+
+    class Http(HTTPConnectionPool):
+        ConnectionCls = checked(HTTPConnection)
+
+    class Https(HTTPSConnectionPool):
+        ConnectionCls = checked(HTTPSConnection)
+
+    class Adapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs) -> None:
+            super().init_poolmanager(*args, **kwargs)
+            self.poolmanager.pool_classes_by_scheme = {"http": Http, "https": Https}
+
+    for scheme in ("http://", "https://"):
+        session.mount(scheme, Adapter())
+
+
 def _read(response, deadline: float) -> bytes:
     """The body, stopped at MAX_BYTES or at the deadline, whichever comes first."""
     if int(response.headers.get("content-length") or 0) > MAX_BYTES:
@@ -121,6 +159,7 @@ async def http_get(url: str, params: dict | None = None) -> bytes:
     def get() -> bytes:
         address, query = url, params
         with requests.Session() as session:
+            _public_only(session)
             for _ in range(MAX_REDIRECTS + 1):
                 if time.monotonic() > deadline:
                     raise FetchError("the answer is too slow")

@@ -436,6 +436,17 @@ async def test_a_link_into_this_network_is_not_fetched(server):
     assert server.paths == []
 
 
+async def test_a_name_that_answers_otherwise_when_fetched_is_not_fetched(server, monkeypatch):
+    from hobo.tools import info as module
+
+    # Looked up, the name was on the internet; looked up again to connect, it is this
+    # machine (DNS rebinding). The address connected to is what counts.
+    monkeypatch.setattr(module, "_check_public", lambda url: None)
+    with pytest.raises(module.FetchError, match="not on the internet"):
+        await module.http_get(server.url("/page"))
+    assert server.paths == []
+
+
 async def test_a_redirect_into_this_network_is_not_followed(server, fetching, monkeypatch):
     checked = []
 
