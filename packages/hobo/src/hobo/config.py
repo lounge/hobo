@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import tempfile
 import time
 import tomllib
@@ -183,6 +184,37 @@ def load_config() -> Config:
         music=dict(settings.get("music", {})),
         news=dict(settings.get("news", {})),
     )
+
+
+# Each bindle's own token, by its `id`, in secrets.toml (`bindle_token`).
+BINDLES = "bindles"
+
+
+def bindle_tokens() -> dict[str, str]:
+    """The bindles' own tokens, by their `id`: read anew each time, so that one set up or
+    taken away while Hobo runs counts at once."""
+    try:
+        table = _read(config_dir() / "secrets.toml").get(BINDLES, {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}  # Hobo read it as it started, and will say so when it next does
+    if not isinstance(table, dict):
+        return {}
+    return {str(k): v for k, v in table.items() if isinstance(v, str) and v}
+
+
+def bindle_token(bindle: str, new: bool = False) -> str:
+    """A bindle's own token: the one it has under [bindles] in secrets.toml, or one made
+    and kept there now if it has none, or if a `new` one is wanted (which shuts out
+    whatever had the old one).
+
+    A bindle with a token of its own is let in by it alone, as that bindle alone: one lost
+    gives away nothing else, not Hobo's own token, which the dashboard asks for, nor any
+    other bindle's name. Taken out of [bindles], it lets nothing in."""
+    if not new and (token := bindle_tokens().get(bindle)):
+        return token
+    token = secrets.token_urlsafe(24)
+    save_secret(BINDLES, bindle, token)
+    return token
 
 
 def save_secret(section: str, key: str, value: str) -> Path:

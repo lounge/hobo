@@ -9,9 +9,9 @@ from types import SimpleNamespace as NS
 import pytest
 import websockets
 from hobo import server, tls
-from hobo.config import Config
+from hobo.config import Config, bindle_token, bindle_tokens
 from hobo.pipeline import Engine
-from hobo.server import handle, listen
+from hobo.server import MOST_UNKNOWN, Door, handle, listen
 from protocol import Msg, encode
 from websockets.exceptions import ConnectionClosedError, InvalidMessage, InvalidStatus
 
@@ -58,6 +58,11 @@ async def test_a_bindle_with_the_token_is_welcomed():
     assert ws.sent == [{"type": "ready"}] and ws.closed is None
 
 
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(server, "WRONG_S", 0.0)
+
+
 async def test_a_wrong_or_missing_token_is_turned_away():
     for hello in (encode(Msg.HELLO, id="mac", token="guess"), encode(Msg.HELLO, id="mac"),
                   encode(Msg.HELLO, id="mac", token="åäö"),
@@ -66,6 +71,87 @@ async def test_a_wrong_or_missing_token_is_turned_away():
         ws = FakeSocket(hello)
         await handle(ws, _engine("secret"))
         assert ws.sent == [{"type": "error", "message": "not authorized"}] and ws.closed == 1008
+
+
+def _hello(bindle, token):
+    return FakeSocket(encode(Msg.HELLO, id=bindle, token=token))
+
+
+async def test_a_bindle_with_a_token_of_its_own_is_let_in_by_it_and_as_itself_alone():
+    engine = _engine("hobo's own")
+    door = Door(engine.cfg.server, lambda: {"kitchen": "the kitchen's"})
+    for bindle, token, let_in in [
+            ("kitchen", "the kitchen's", True),
+            ("kitchen", "hobo's own", False),  # Hobo's no longer opens to it
+            ("hall", "the kitchen's", False),  # nor its own to another name
+            ("hall", "hobo's own", True)]:  # one without its own comes in as before
+        ws = _hello(bindle, token)
+        await handle(ws, engine, door)
+        assert (ws.sent[0]["type"] == "ready") is let_in, (bindle, token)
+        assert (ws.closed is None) is let_in
+
+
+async def test_a_bindles_own_token_counts_from_when_it_is_made_or_taken_away(tmp_path,
+                                                                            monkeypatch):
+    # Read as each bindle connects: Hobo need not be restarted for a board set up, nor for
+    # one that was lost.
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "secrets.toml").write_text('[server]\ntoken = "hobo\'s own"\n')
+    engine = _engine("hobo's own")
+    door = Door(engine.cfg.server, bindle_tokens)
+    token = bindle_token("kitchen")
+    assert bindle_token("kitchen") == token and len(token) >= 32  # kept, and hard to guess
+    ws = _hello("kitchen", token)
+    await handle(ws, engine, door)
+    assert ws.sent == [{"type": "ready"}]
+    assert "hobo's own" in (tmp_path / "secrets.toml").read_text()  # the rest is kept
+
+    replaced = bindle_token("kitchen", new=True)  # the lost board's is no good from now
+    assert replaced != token
+    for given, let_in in [(token, False), (replaced, True)]:
+        ws = _hello("kitchen", given)
+        await handle(ws, engine, door)
+        assert (ws.sent[0]["type"] == "ready") is let_in
+
+
+async def test_while_a_wrong_token_is_answered_no_other_is_looked_at(monkeypatch):
+    # Not even the right one: tried side by side, each would be told at once whether it
+    # was. Turned back as a busy line, not as a wrong token, which a bindle takes as final.
+    monkeypatch.setattr(server, "WRONG_S", 0.2)
+    engine = _engine("secret")
+    door = Door(engine.cfg.server)
+    wrong = asyncio.create_task(handle(_hello("mac", "guess"), engine, door))
+    async with asyncio.timeout(2):
+        while not door.trying:
+            await asyncio.sleep(0)
+    for token in ("another guess", "secret"):
+        ws = _hello("mac", token)
+        await handle(ws, engine, door)
+        assert ws.sent == [] and ws.closed == 1013
+    await wrong
+    ws = _hello("mac", "secret")
+    await handle(ws, engine, door)
+    assert ws.sent == [{"type": "ready"}]
+
+
+async def test_only_so_many_may_be_connected_without_having_said_hello():
+    engine = _engine("secret")
+    door = Door(engine.cfg.server)
+    quiet = [asyncio.create_task(handle(FakeSocket(), engine, door))
+             for _ in range(MOST_UNKNOWN)]
+    async with asyncio.timeout(2):
+        while door.unknown < MOST_UNKNOWN:
+            await asyncio.sleep(0)
+    ws = _hello("mac", "secret")
+    await handle(ws, engine, door)
+    assert ws.sent == [] and ws.closed == 1013
+    for task in quiet:
+        task.cancel()
+    await asyncio.gather(*quiet, return_exceptions=True)
+    assert door.unknown == 0
+    ws = _hello("mac", "secret")
+    await handle(ws, engine, door)
+    assert ws.sent == [{"type": "ready"}]
 
 
 async def test_anything_but_a_hello_first_is_turned_away():

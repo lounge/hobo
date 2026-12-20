@@ -22,7 +22,7 @@ from hobo.board import (
     settings,
     wifi_password,
 )
-from hobo.config import load_config
+from hobo.config import bindle_tokens, load_config
 from protocol import sounds
 
 TOKEN = "a-token-for-the-tests-only"
@@ -36,6 +36,11 @@ def hobo(tmp_path, monkeypatch):
     (tmp_path / "secrets.toml").write_text(f'[server]\ntoken = "{TOKEN}"\n')
     tls.server_context(tmp_path, ["localhost"])
     return tmp_path
+
+
+def _own(bindle: str = "kitchen") -> str:
+    """The bindle's own token, as Hobo keeps it."""
+    return bindle_tokens()[bindle]
 
 
 def _table(*partitions: tuple[str, int, int, int, int]) -> bytes:
@@ -114,7 +119,7 @@ def test_wifi_passwords_wifi_takes(password):
     assert wifi_password(password) == password
 
 
-@pytest.mark.parametrize("password", ["seven c", "x" * 64, "x" * 65])
+@pytest.mark.parametrize("password", ["seven c", "x" * 64, "x" * 65, "å" * 32])
 def test_wifi_passwords_wifi_would_refuse(password):
     with pytest.raises(SetupError, match="8 to 63"):
         wifi_password(password)
@@ -193,8 +198,10 @@ def test_a_board_is_set_up_over_usb(hobo, monkeypatch, capsys):
     written = usb.read(0x10000, 0x6000)
     assert usb.ports == ["/dev/cu.x", "/dev/cu.x"] and not usb.erased
     assert usb.read(0x16000, len(chime_image())) == chime_image()
-    for value in ("Home", "a wifi password", "kitchen", "Kitchen", TOKEN):
+    # Its own token, not Hobo's: a board lost gives away nothing else.
+    for value in ("Home", "a wifi password", "kitchen", "Kitchen", _own()):
         assert value.encode() + b"\0" in written
+    assert TOKEN.encode() not in written
     assert "kitchen is set up: it joins Home" in capsys.readouterr().out
 
 
@@ -218,7 +225,8 @@ def test_the_settings_can_be_written_to_files_the_secrets_for_their_owner_alone(
     out = hobo / "kitchen"
     board.main(["kitchen", "--wifi", "Open network", "--chime", "none", "--out", str(out)])
     written = out / "settings.bin"
-    assert len(written.read_bytes()) == board.IMAGE_SIZE and TOKEN.encode() in written.read_bytes()
+    assert len(written.read_bytes()) == board.IMAGE_SIZE
+    assert _own().encode() in written.read_bytes()
     assert stat.S_IMODE(written.stat().st_mode) == 0o600
     assert (out / "chime.bin").read_bytes() == chime_image("none")
     assert "delete it once it is on the board" in capsys.readouterr().out
@@ -260,7 +268,7 @@ def test_the_firmware_settings_and_chime_go_on_in_one_go(hobo, monkeypatch, caps
     assert usb.ports == [""] and usb.erased  # one write, the board erased first
     assert usb.read(0, 4) == b"BOOT" and usb.read(0x60000, 16) == b"the bindle's app"
     assert usb.read(board.TABLE_AT, len(TABLE)) == TABLE
-    assert TOKEN.encode() + b"\0" in usb.read(0x10000, 0x6000)
+    assert _own().encode() + b"\0" in usb.read(0x10000, 0x6000)
     assert usb.read(0x16000, len(chime_image())) == chime_image()
     assert usb.read(0x200000, 4) == b"\xff" * 4
     assert "kitchen is set up" in capsys.readouterr().out
@@ -295,5 +303,39 @@ def test_the_whole_flash_can_be_written_to_a_file(hobo, monkeypatch):
     board.main(["kitchen", "--wifi", "Home", "--firmware", str(_firmware(hobo)),
                 "--out", str(out)])
     flash = (out / "flash.bin").read_bytes()
-    assert flash[:4] == b"BOOT" and TOKEN.encode() in flash[0x10000:0x16000]
+    assert flash[:4] == b"BOOT" and _own().encode() in flash[0x10000:0x16000]
     assert stat.S_IMODE((out / "flash.bin").stat().st_mode) == 0o600
+
+
+def test_a_board_set_up_again_keeps_its_token_and_a_new_one_shuts_out_the_old(hobo,
+                                                                             monkeypatch):
+    usb = Board(TABLE)
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "a wifi password")
+    board.main(["kitchen", "--wifi", "Home"])
+    first = _own()
+    board.main(["kitchen", "--wifi", "Another network"])  # its Wi-Fi changed
+    assert _own() == first
+    board.main(["kitchen", "--wifi", "Home", "--new-token"])  # the board was lost
+    assert _own() != first and _own().encode() in usb.read(0x10000, 0x6000)
+    assert f'token = "{TOKEN}"' in (hobo / "secrets.toml").read_text()  # Hobo's own stays
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"bindle": "k" * 64}, "name is longer"),
+    ({"room": "å" * 32}, "room is longer"),  # 64 bytes
+    ({"url": "wss://" + "h" * 250}, "address is longer"),
+    ({"token": "t" * 256}, "token is longer"),
+])
+def test_what_the_board_has_no_room_for_is_refused_here(hobo, change, said):
+    # The board would say only that its settings could not be read.
+    values = {"bindle": "kitchen", "room": "", "wifi": "Home", **change}
+    with pytest.raises(SetupError, match=said):
+        settings(load_config(), hobo, **values)
+
+
+def test_nothing_is_kept_for_a_board_that_cannot_be_set_up(hobo, monkeypatch):
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "a wifi password")
+    with pytest.raises(SystemExit, match="longer"):
+        board.main(["k" * 64, "--wifi", "Home"])
+    assert "bindles" not in (hobo / "secrets.toml").read_text()

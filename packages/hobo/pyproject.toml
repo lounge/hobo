@@ -30,6 +30,7 @@ hobo-hue-setup = "hobo.cli:hue_setup_main"
 hobo-spotify-setup = "hobo.cli:spotify_setup_main"
 hobo-plejd-setup = "hobo.cli:plejd_setup_main"
 hobo-board-setup = "hobo.board:main"
+hobo-bindle-token = "hobo.cli:bindle_token_main"
 hobo-eval = "hobo.evaluate:main"
 hobo = "hobo.server:main"
 

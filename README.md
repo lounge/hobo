@@ -181,14 +181,27 @@ python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 **A bindle on another machine**
 
 1. On Hobo's machine, under `[server]`: `host = "0.0.0.0"`.
-2. On the bindle's, under `[bindle]`: `hobo_url = "wss://<hobo's machine>.local:8765"`
-   (or its address, `wss://192.168.0.20:8765`), the same `token` in its
+2. Still there, give the bindle a token of its own: `uv run hobo-bindle-token
+   <its id>` prints it, and keeps it under `[bindles]` in Hobo's
+   `config/secrets.toml`.
+3. On the bindle's, under `[bindle]`: `hobo_url = "wss://<hobo's machine>.local:8765"`
+   (or its address, `wss://192.168.0.20:8765`), that token as `token` in its
    `config/secrets.toml`, and a copy of Hobo's `config/hobo-ca.pem` in its
    `config/` (or `ca` set to where it is).
 
 A bindle on Hobo's own machine then uses `wss://localhost:8765`, and finds
-`hobo-ca.pem` itself. A bindle with the wrong token stops and says so; one
-given a `ws://` address of another machine refuses to send the token.
+`hobo-ca.pem` and Hobo's token itself. A bindle with the wrong token stops and
+says so; one given a `ws://` address of another machine refuses to send the
+token.
+
+A bindle's own token lets in that bindle and nothing else: not the dashboard,
+nor a bindle of another name. To shut out one that is lost or given away,
+delete its line under `[bindles]`, or give its replacement a new one
+(`hobo-bindle-token <id> --new`, or `hobo-board-setup --new-token`). Hobo
+reads them as each bindle connects: it need not be restarted. A bindle with no
+token of its own is still let in by Hobo's, as before there were any; once every
+bindle has its own, change Hobo's `[server] token`, and a copy of it left on an
+old board or machine opens nothing.
 
 **A bindle on an ESP32-S3 board**
 

@@ -23,6 +23,17 @@ def test_a_token_of_its_own_comes_first(tmp_path, monkeypatch):
     assert load_config().token == "its own"
 
 
+def test_a_token_hobo_gave_the_bindle_comes_before_hobos_own(tmp_path, monkeypatch):
+    # On Hobo's machine, for a bindle `hobo-bindle-token` has given one: Hobo would not
+    # take its own from it.
+    _files(tmp_path, monkeypatch, config='[bindle]\nid = "kitchen"\n',
+           secrets='[server]\ntoken = "Hobo\'s"\n[bindles]\nkitchen = "the kitchen\'s"\n')
+    assert load_config().token == "the kitchen's"
+    _files(tmp_path, monkeypatch, config='[bindle]\nid = "hall"\n',
+           secrets='[server]\ntoken = "Hobo\'s"\n[bindles]\nkitchen = "the kitchen\'s"\n')
+    assert load_config().token == "Hobo's"
+
+
 def test_secrets_toml_overrides_config_toml(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch,
            config='[bindle]\nid = "kitchen"\nhobo_url = "ws://127.0.0.1:8765"\n',

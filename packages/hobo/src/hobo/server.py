@@ -8,12 +8,13 @@ import hmac
 import logging
 import ssl
 import sys
+from collections.abc import Callable
 
 from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
 
 from . import tls
-from .config import Config, config_dir, load_config
+from .config import Config, ServerConfig, bindle_tokens, config_dir, load_config
 from .devices import connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
@@ -25,30 +26,87 @@ log = logging.getLogger("hobo")
 # A token shorter than this is warned of when Hobo listens beyond this machine: anyone
 # on the network may try one token after another.
 SHORT_TOKEN = 16
+# A wrong token is answered after this, and no other looked at meanwhile: one at a time,
+# and slowly (`Door`).
+WRONG_S = 1.0
+# How many may be connected at once without having said hello. Each may send a message as
+# long as a picture (`listen`'s max_size) before it does: whoever reaches the port could
+# fill Hobo's memory with them.
+MOST_UNKNOWN = 8
 
 
-async def handle(ws, engine: Engine) -> None:
-    """Serve one bindle until it disconnects."""
-    try:
-        kind, hello = decode(await asyncio.wait_for(ws.recv(), 5))
-    except ConnectionClosed:
-        return
-    except (ValueError, TimeoutError):
-        await ws.close(1002, "expected hello")
-        return
-    token = str(engine.cfg.server.token)
-    given = str(hello.get("token", ""))
+def _same(given: str, token: str) -> bool:
     # Compared as bytes: compare_digest refuses text that is not plain ASCII. JSON can
     # carry a lone surrogate, which plain UTF-8 cannot encode; it is just a wrong token.
-
     def as_bytes(s: str) -> bytes:
         return s.encode("utf-8", "surrogatepass")
 
-    if kind is not Msg.HELLO or (
-        token and not hmac.compare_digest(as_bytes(given), as_bytes(token))
-    ):
-        await ws.send(encode(Msg.ERROR, message="not authorized"))
-        await ws.close(1008, "not authorized")
+    return hmac.compare_digest(as_bytes(given), as_bytes(token))
+
+
+class Door:
+    """Who is let in, for the connections of one server.
+
+    A bindle with a token of its own (`[bindles]` in secrets.toml, `config.bindle_token`)
+    is let in by it, and as itself alone. One without is let in by Hobo's (`[server]
+    token`), or by anything if Hobo has none: it then listens on this machine alone. So a
+    board that is lost gives away its own token, which can be taken back, and not Hobo's.
+
+    A wrong token is answered slowly, and while it is, any other is turned back unread: as
+    a busy line, not as a wrong token, which a bindle takes as final. Tokens tried side by
+    side would each be told at once whether they were right."""
+
+    def __init__(self, cfg: ServerConfig,
+                 own_tokens: Callable[[], dict[str, str]] = dict) -> None:
+        self.cfg, self.own_tokens = cfg, own_tokens
+        self.unknown = 0  # connected, and not yet let in or turned away
+        self.trying = False  # a wrong token is being answered
+
+    def lets_in(self, bindle: str, given: str) -> bool:
+        if own := self.own_tokens().get(bindle):
+            return _same(given, own)
+        token = str(self.cfg.token)
+        return not token or _same(given, token)
+
+
+async def _greeted(ws, door: Door) -> dict | None:
+    """The bindle's hello, if it is let in; None once it has been told why not."""
+    try:
+        kind, hello = decode(await asyncio.wait_for(ws.recv(), 5))
+    except ConnectionClosed:
+        return None
+    except (ValueError, TimeoutError):
+        await ws.close(1002, "expected hello")
+        return None
+    if door.trying:
+        await ws.close(1013, "busy: try again")
+        return None
+    if kind is Msg.HELLO and door.lets_in(str(hello.get("id", "bindle")),
+                                          str(hello.get("token", ""))):
+        return hello
+    if kind is Msg.HELLO:
+        door.trying = True
+        try:
+            await asyncio.sleep(WRONG_S)
+        finally:
+            door.trying = False
+    await ws.send(encode(Msg.ERROR, message="not authorized"))
+    await ws.close(1008, "not authorized")
+    return None
+
+
+async def handle(ws, engine: Engine, door: Door | None = None) -> None:
+    """Serve one bindle until it disconnects."""
+    door = door or Door(engine.cfg.server)
+    if door.unknown >= MOST_UNKNOWN:
+        await ws.close(1013, "busy: try again")
+        return
+    door.unknown += 1
+    try:
+        hello = await _greeted(ws, door)
+    finally:
+        door.unknown -= 1
+    if hello is None:
         return
 
     name = str(hello.get("id", "bindle"))
@@ -169,14 +227,17 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     return engine, home
 
 
-def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None = None):
-    """The WebSocket server, to use as `async with`; over TLS if given a context."""
+def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None = None,
+           own_tokens: Callable[[], dict[str, str]] = dict):
+    """The WebSocket server, to use as `async with`; over TLS if given a context.
+    `own_tokens`: the bindles' own tokens (see `Door`), read at each connection."""
     import websockets
 
+    door = Door(engine.cfg.server, own_tokens)
     # A bindle sends no Origin header; a browser always does, and lets any web page
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
-    return websockets.serve(lambda ws: handle(ws, engine), host, port, max_size=2**22,
+    return websockets.serve(lambda ws: handle(ws, engine, door), host, port, max_size=2**22,
                             origins=[None], ssl=secure)
 
 
@@ -253,7 +314,7 @@ async def serve(cfg: Config, dry_run: bool) -> None:
         # Before the bindles are let in, so that its log has them connecting.
         dashboard = await _dashboard(engine, home, dry_run, secure)
         bindles = secure if beyond_this_machine(s.host) else None
-        async with listen(engine, s.host, s.port, bindles):
+        async with listen(engine, s.host, s.port, bindles, bindle_tokens):
             log.info("listening on %s://%s:%d%s", "wss" if bindles else "ws", s.host, s.port,
                      " (pretend home)" if dry_run else "")
             # In the background: a model that is still loading must not keep the

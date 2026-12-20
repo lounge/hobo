@@ -131,3 +131,17 @@ async def test_notes_from_hobo_cli_and_from_hobo_are_both_kept(tmp_path):
     await hobo.remember("The cat is called Bob.")
     # And what one forgot, the other does not bring back.
     assert Memory(path).notes == ["Bin day is Tuesday.", "The cat is called Bob."]
+
+
+def test_a_bindle_on_another_machine_is_given_a_token_of_its_own(tmp_path, monkeypatch,
+                                                                 capsys):
+    from hobo.cli import bindle_token_main
+
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    bindle_token_main(["hall"])
+    token = capsys.readouterr().out.strip()
+    bindle_token_main(["hall"])
+    assert capsys.readouterr().out.strip() == token  # the same each time it is asked
+    assert f'hall = "{token}"' in (tmp_path / "secrets.toml").read_text()
+    bindle_token_main(["hall", "--new"])
+    assert capsys.readouterr().out.strip() != token

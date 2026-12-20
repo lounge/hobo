@@ -9,7 +9,7 @@ import logging
 import os
 import sys
 
-from .config import config_dir, load_config, save_secret
+from .config import bindle_token, config_dir, load_config, save_secret
 from .devices import connect_home, fake_home
 from .llm import Assistant
 from .memory import MEMORY_FILE, Memory
@@ -180,3 +180,20 @@ async def _plejd_setup() -> int:
 
 def plejd_setup_main() -> None:
     sys.exit(asyncio.run(_plejd_setup()))
+
+
+def bindle_token_main(argv: list[str] | None = None) -> None:
+    """`hobo-bindle-token`: a bindle's own token, for a bindle on another machine."""
+    p = argparse.ArgumentParser(
+        prog="hobo-bindle-token",
+        description="Print a bindle's own token, to put under [bindle] in its secrets.toml: "
+                    "made and kept under [bindles] in Hobo's the first time. It lets that "
+                    "bindle in, and nothing else, so one on a machine that is lost or given "
+                    "away can be shut out alone. hobo-board-setup gives a board its own.")
+    p.add_argument("id", help="the bindle's name, as its [bindle] id")
+    p.add_argument("--new", action="store_true",
+                   help="make it a new one: the old one no longer lets anything in")
+    args = p.parse_args(argv)
+    if not args.id.strip():
+        sys.exit("The bindle needs a name.")
+    print(bindle_token(args.id.strip(), new=args.new))

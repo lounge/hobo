@@ -63,8 +63,9 @@ uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network" --firmware
 
 It asks for the Wi-Fi password (`--open` for a network without one). It erases the board
 and writes the firmware, the password, the bindle's name and room, Hobo's address
-(`wss://<this machine>.local:8765`, or `--hobo-url`), token and `hobo-ca.pem`, and the
-chime it listens with: the Mac bindle's two notes, a 16-bit WAV of your own
+(`wss://<this machine>.local:8765`, or `--hobo-url`) and `hobo-ca.pem`, a token of the
+board's own (kept under `[bindles]` in Hobo's `secrets.toml`, and the same each time it is
+set up again), and the chime it listens with: the Mac bindle's two notes, a 16-bit WAV of your own
 (`--chime bell.wav`, five seconds at most) or `--chime none`. Timers, alarms and
 reminders sound as Hobo sends them, as on any bindle.
 
@@ -75,7 +76,9 @@ esptool not find it; if it cannot reach the board, hold BOOT while plugging it i
 `idf.py monitor` shows the board's log.
 
 The board keeps its settings unencrypted: whoever has it and a cable can read the Wi-Fi
-password and the token.
+password and its token. The token lets that board in and nothing else, not the dashboard
+nor a bindle of another name. For a board lost or given away, delete its line under
+`[bindles]`, or set up the one that replaces it with `--new-token`.
 
 ## Without the board: QEMU
 

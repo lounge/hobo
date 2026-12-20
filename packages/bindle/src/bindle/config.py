@@ -66,10 +66,13 @@ def load_config() -> BindleConfig:
     d = Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
     settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
     values = {**settings.get("bindle", {}), **secrets.get("bindle", {})}
-    # Without a token of its own, the bindle uses Hobo's when both read the same
-    # files, taken as Hobo takes it: secrets.toml over config.toml.
+    # Without a token given it, the bindle uses one of Hobo's when both read the same
+    # files: its own, if Hobo has given its id one (`hobo-bindle-token`), which Hobo then
+    # takes and no other, or else Hobo's, taken as Hobo takes it: secrets.toml over
+    # config.toml.
+    own = secrets.get("bindles", {}).get(values.get("id") or machine_name())
     server = {**settings.get("server", {}), **secrets.get("server", {})}
-    if token := server.get("token"):
+    if token := own or server.get("token"):
         values.setdefault("token", token)
     if (d / CA_FILE).exists():
         values.setdefault("ca", str(d / CA_FILE))
