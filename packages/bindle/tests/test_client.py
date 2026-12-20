@@ -174,6 +174,27 @@ async def test_a_reply_that_breaks_off_is_played_out_before_listening_again():
     await rig.stop()
 
 
+async def test_what_is_said_unasked_as_a_reply_plays_out_is_played_out_with_it():
+    async def hobo(link):
+        await greet(link)
+        await command(link)
+        # The speaker runs behind Hobo's reckoning of it: a timer is said, unasked, as the
+        # reply still plays, and goes on coming once the reply has played.
+        link.say(*reply(turn=1))
+        await until(lambda: link.audio.drains)  # the reply has come, and is playing out
+        link.say(encode(Msg.SPEAK_START, rate=24000), b"Ring.")
+        await asyncio.sleep(0.3)
+        link.say(b"Your egg timer is done.", encode(Msg.SPEAK_END, listen=False))
+
+    rig = Rig([WAKE, SPEECH], [hobo], chunk_seconds=0.2)
+    await rig.turn()
+    assert [pcm for pcm, _ in rig.audio.played] == [b"Done.", b"Ring.",
+                                                    b"Your egg timer is done."]
+    # The wake word is listened for only once all of it has played.
+    assert rig.bindle.state is State.IDLE and rig.audio.echoes == 0
+    await rig.stop()
+
+
 @pytest.mark.parametrize("rate", [0, "fast", None, 10**6, True])
 async def test_a_reply_at_a_rate_that_cannot_be_played_is_not_and_the_link_is_kept(rate):
     async def hobo(link):

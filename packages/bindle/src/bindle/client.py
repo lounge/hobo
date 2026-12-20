@@ -92,6 +92,7 @@ class Bindle:
         # wake it answers, so what is left of an interrupted turn can be told apart.
         self._turn = 0
         self._ending: asyncio.Task | None = None  # waits for the reply to have played
+        self._pieces = 0  # pieces of speech put in the speaker so far: see _end_reply
         self.woke = False  # the wake word has been heard at least once
         self.trouble: str | None = None  # why the last turn went wrong, if it did
         self.last_error: str | None = None  # Hobo's last error message
@@ -222,7 +223,14 @@ class Bindle:
         """Let the reply play out, then listen for the answer or for the wake word. The
         microphone counts only once the speaker is quiet, or it would hear the reply."""
         turn = self._turn
-        await self.audio.drain()
+        # Until the speaker is quiet, as on a board, not only until the reply has played:
+        # what Hobo says unasked can come while it plays out, when the speaker runs behind
+        # Hobo's reckoning of it, and the turn that ended then dropped the rest of that.
+        while True:
+            pieces = self._pieces
+            await self.audio.drain()
+            if self._pieces == pieces:
+                break
         if listen and turn == self._turn:
             await asyncio.sleep(SETTLE_SECONDS)
         if turn != self._turn:
@@ -336,6 +344,7 @@ class Bindle:
     async def _on_message(self, message: str | bytes) -> None:
         if isinstance(message, bytes):
             if self.state is State.SPEAKING and self._rate:
+                self._pieces += 1
                 self.audio.play(message, self._rate)
             return
         try:
@@ -343,8 +352,10 @@ class Bindle:
         except ValueError:
             return
         if data.get("turn") not in (None, self._turn):
-            # Left over from a turn that was interrupted or given up on. Its audio is
-            # not played either: only a `speak_start` let through leads to speaking.
+            # Left over from a turn that was interrupted. Its audio is not played either:
+            # only a `speak_start` let through leads to speaking. A turn given up on
+            # (STUCK_SECONDS) keeps its number: the bindle stops waiting for it, but a reply
+            # that comes later for that turn is still played.
             log.debug("ignoring %s from an earlier turn", kind.value)
             return
         if kind is Msg.READY:
@@ -381,7 +392,9 @@ class Bindle:
                 # Also on idle: Hobo sends it when a reply breaks off half-way,
                 # and listening again before that has played would hear itself.
                 if self._ending and not self._ending.done():
-                    return  # the reply has ended already and is playing out
+                    # The reply has ended already and is playing out, and with it what
+                    # Hobo said unasked after it, if it did.
+                    return
                 if kind is Msg.SPEAK_END:
                     self._replied = True
                 else:
