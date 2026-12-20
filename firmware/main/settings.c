@@ -45,6 +45,11 @@ esp_err_t settings_load(settings_t *out) {
     if (err == ESP_OK) err = text(h, "wifi_pass", out->wifi_pass, sizeof(out->wifi_pass));
     if (err == ESP_OK) err = text(h, "id", out->id, sizeof(out->id));
     if (err == ESP_OK) err = text(h, "room", out->room, sizeof(out->room));
+    // A board set up before it was a setting has none, and is not set up again for it.
+    if (nvs_get_u8(h, "lights", &out->lights) != ESP_OK) {
+        out->lights = SETTINGS_LIGHTS;
+    }
+    out->lights = out->lights > 100 ? 100 : out->lights;
     if (err == ESP_OK) err = text(h, "hobo_url", out->hobo_url, sizeof(out->hobo_url));
     if (err == ESP_OK) err = text(h, "token", out->token, sizeof(out->token));
     size_t size = 0;

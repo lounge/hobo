@@ -12,9 +12,14 @@ firmware's partition table puts it, and how large it is, is read from the board.
     wifi_pass  string  0-64    its password, empty for an open network
     id         string  1-63    the bindle's name, as `[bindle] id`: `id` in `hello`
     room       string  0-63    its room, as `[bindle] room`; may be empty
+    lights     u8      0-100   how bright its ring of lights is, in percent; 0 for off
     hobo_url   string  ..255   Hobo's address, as `[bindle] hobo_url`: wss:// only
     token      string  ..255   the bindle's own token (`[bindles]` in Hobo's secrets.toml)
     ca         string          `hobo-ca.pem`, which Hobo's certificate is checked by
+
+`lights` came after layout 1, as a key the firmware can go without: a board set up
+before it has none, and lights at `LIGHTS` (`SETTINGS_LIGHTS` in settings.h); a firmware
+older than it passes it over. Neither needs another layout.
 
 The firmware's `settings_t` (firmware/main/settings.h) has room for each string at its
 most, and a byte for its end: `MOST` here, which test_board.py holds the two to. One longer
@@ -73,6 +78,7 @@ CHIME_HEADER, CHIME_MAGIC = struct.Struct("<4sII"), b"CHIM"  # magic, rate, leng
 CHIME_RATE = 24000  # the voice's, as the Python bindle plays it (`bindle.client`)
 # The firmware as one file, from the board's first byte, as `idf.py merge-bin` makes it.
 FIRMWARE = Path("firmware/build/merged-binary.bin")
+LIGHTS = 30  # percent: seen across a lit room, and not glaring in a dark one
 # The most bytes each string may have: what the firmware's settings_t has room for.
 MOST = {"wifi_ssid": 32, "wifi_pass": 64, "id": 63, "room": 63, "hobo_url": 255, "token": 255}
 
@@ -82,7 +88,7 @@ class SetupError(Exception):
 
 
 def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
-             url: str = "", token: str = "") -> dict[str, str | int]:
+             url: str = "", token: str = "", lights: int = LIGHTS) -> dict[str, str | int]:
     """A board's settings but the Wi-Fi password, from Hobo's own: the bindle's `token`
     (Hobo's own if none is given), Hobo's certificate authority, and its address on the
     home network, unless `url` says otherwise. Checked before the password is asked for."""
@@ -90,6 +96,8 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
         raise SetupError("The bindle needs a name.")
     if not 1 <= len(wifi.encode()) <= MOST["wifi_ssid"]:
         raise SetupError(f"A Wi-Fi network's name is 1 to {MOST['wifi_ssid']} bytes.")
+    if not 0 <= lights <= 100:
+        raise SetupError("The lights are 0 to 100 percent bright: 0 turns them off.")
     if not cfg.server.token:
         raise SetupError("Hobo has no [server] token. Set one in config/secrets.toml "
                          "first: see the README, Hobo on the network.")
@@ -102,7 +110,8 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
         raise SetupError("A board reaches Hobo over wss:// only, or it would send the token "
                          "for anyone on the network to read.")
     values = {"layout": LAYOUT, "wifi_ssid": wifi, "id": bindle.strip(), "room": room.strip(),
-              "hobo_url": url, "token": token or cfg.server.token, "ca": ca.read_text()}
+              "lights": lights, "hobo_url": url, "token": token or cfg.server.token,
+              "ca": ca.read_text()}
     for key, what in (("id", "The bindle's name"), ("room", "Its room"),
                       ("hobo_url", "Hobo's address"), ("token", "The token")):
         if len(str(values[key]).encode()) > MOST[key]:
@@ -231,8 +240,9 @@ def main(argv: list[str] | None = None) -> None:
         prog="hobo-board-setup",
         description="Write a bindle's settings into an ESP32-S3 board over USB, once its "
                     "firmware is on it: the Wi-Fi it joins, its name and room, what it "
-                    "needs to reach Hobo (its address, token and certificate), and the "
-                    "chime it listens with. The Wi-Fi password is asked for.")
+                    "needs to reach Hobo (its address, token and certificate), the "
+                    "chime it listens with and how bright its lights are. The Wi-Fi "
+                    "password is asked for.")
     p.add_argument("id", help="the bindle's name; each needs its own")
     p.add_argument("--room", default="", help="its room, as [bindle] room")
     p.add_argument("--wifi", required=True, metavar="NETWORK", help="the Wi-Fi it joins")
@@ -243,6 +253,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--port", default="",
                    help="the board's serial port, such as /dev/cu.usbmodem1101 (default: "
                         "the one esptool finds)")
+    p.add_argument("--lights", type=int, default=LIGHTS, metavar="PERCENT",
+                   help="how bright its ring of lights is, 0 to 100; 0 for off "
+                        f"(default: {LIGHTS})")
     p.add_argument("--chime", default="", metavar="WAV",
                    help="a 16-bit WAV file to chime with as it listens, or none (default: "
                         "Hobo's two notes)")
@@ -266,12 +279,12 @@ def main(argv: list[str] | None = None) -> None:
         # Checked with Hobo's own token first, so that nothing is kept for a board that
         # cannot be set up.
         settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
-                 url=args.hobo_url)
+                 url=args.hobo_url, lights=args.lights)
         # Kept before the board is written: a board with a token Hobo does not know would
         # be turned away, and stop.
         values = settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
-                          url=args.hobo_url, token=bindle_token(args.id.strip(),
-                                                                new=args.new_token))
+                          url=args.hobo_url, lights=args.lights,
+                          token=bindle_token(args.id.strip(), new=args.new_token))
         chime = chime_image(args.chime)
         firmware = _firmware(args.firmware) if args.firmware else None
         values["wifi_pass"] = "" if args.open else wifi_password(

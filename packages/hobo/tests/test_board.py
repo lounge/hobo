@@ -88,7 +88,7 @@ def test_a_board_is_given_what_it_needs_to_reach_hobo(hobo, monkeypatch):
     monkeypatch.setattr(tls, "local_name", lambda: "hobos-mac.local")
     values = settings(load_config(), hobo, bindle=" kitchen ", room="Kitchen", wifi="Home")
     assert values == {
-        "layout": 1, "wifi_ssid": "Home", "id": "kitchen", "room": "Kitchen",
+        "layout": 1, "wifi_ssid": "Home", "id": "kitchen", "room": "Kitchen", "lights": 30,
         "hobo_url": "wss://hobos-mac.local:8765", "token": TOKEN,
         "ca": (hobo / tls.CA_FILE).read_text()}
     # Every key is one ESP-IDF's NVS takes: 15 characters at most.
@@ -113,6 +113,23 @@ def test_a_board_reaches_hobo_over_wss_only(hobo):
         settings(load_config(), hobo, bindle=" ", room="", wifi="Home")
     with pytest.raises(SetupError, match="1 to 32 bytes"):
         settings(load_config(), hobo, bindle="kitchen", room="", wifi="x" * 33)
+
+
+def test_a_boards_lights_are_as_bright_as_asked_or_off(hobo, monkeypatch):
+    for lights in (0, 100):
+        assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
+                        lights=lights)["lights"] == lights
+    for lights in (-1, 101):
+        with pytest.raises(SetupError, match="0 to 100 percent"):
+            settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
+                     lights=lights)
+    usb = Board(TABLE)
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    board.main(["kitchen", "--wifi", "Home", "--open", "--lights", "0"])
+    # NVS's u8 entry: namespace, type 0x01, span 1, no chunk, a CRC, its key, its value.
+    entry = re.search(rb"\x01\x01\x01\xff.{4}lights\0{10}(.)", usb.read(0x10000, 0x6000),
+                      re.DOTALL)
+    assert entry.group(1) == b"\0"
 
 
 @pytest.mark.parametrize("password", ["", "eight ch", "x" * 63, "0123456789abcdef" * 4])
@@ -350,3 +367,5 @@ def test_the_limits_are_what_the_firmware_has_room_for():
             for name, size in re.findall(r"char (\w+)\[(\d+)\];", header)}
     assert room == board.MOST
     assert f"#define SETTINGS_LAYOUT {board.LAYOUT} " in header
+    # And how bright the lights of a board set up before they were a setting are.
+    assert f"#define SETTINGS_LIGHTS {board.LIGHTS} " in header
