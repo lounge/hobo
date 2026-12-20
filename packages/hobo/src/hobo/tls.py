@@ -86,8 +86,15 @@ def machine_names(*hosts: str) -> list[str]:
                 names.append(ip.ip)
             elif not ip.ip[2]:  # an IPv6 address that needs no interface named with it
                 names.append(ip.ip[0])
-    names += [h for h in hosts if h not in ("", "0.0.0.0", "::")]
-    return [n for n in dict.fromkeys(names) if home_name(n)]
+    asked = [h for h in hosts if h not in ("", "0.0.0.0", "::")]
+    for host in asked:
+        if not home_name(host):
+            # Left out, it is a name the certificate is not for: a bindle that reaches
+            # Hobo by it would be told only that the certificate is wrong.
+            log.warning("%s is not a home name or address (%s), which alone Hobo's "
+                        "certificate may be for: reach Hobo by its address or %s instead",
+                        host, ", ".join(HOME_DOMAINS), local_name())
+    return [n for n in dict.fromkeys(names + asked) if home_name(n)]
 
 
 def server_context(directory: Path, names: list[str]) -> ssl.SSLContext:

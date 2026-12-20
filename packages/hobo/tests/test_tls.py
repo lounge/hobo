@@ -2,6 +2,7 @@
 connections."""
 
 import asyncio
+import logging
 import ssl
 import stat
 
@@ -111,15 +112,19 @@ def test_half_an_authority_is_made_anew(tmp_path, caplog):
     assert "every device must be given" in caplog.text
 
 
-def test_only_names_of_the_home_go_in_the_certificate():
+def test_only_names_of_the_home_go_in_the_certificate(caplog):
     for name in ("localhost", "kitchen.local", "mac.lan", "nas.home.arpa", "192.168.0.20",
                  "10.1.2.3", "100.101.102.103", "fd00::1", "::1", "MAC.LOCAL."):
         assert tls.home_name(name), name
     for name in ("example.com", "evil.local.example.com", "8.8.8.8", "2001:db8::1", "mac"):
         assert not tls.home_name(name), name
-    names = tls.machine_names("0.0.0.0", "hobo.example.com", "192.168.0.20")
+    with caplog.at_level(logging.WARNING):
+        names = tls.machine_names("0.0.0.0", "hobo.example.com", "192.168.0.20")
     assert {"localhost", "127.0.0.1", tls.local_name(), "192.168.0.20"} <= set(names)
     assert "0.0.0.0" not in names and "hobo.example.com" not in names
+    # Said, not left out unsaid: a bindle reaching Hobo by it would hear only that the
+    # certificate is wrong.
+    assert "hobo.example.com is not a home name" in caplog.text
 
 
 def test_the_authority_is_given_to_phones_as_they_take_it(tmp_path):
