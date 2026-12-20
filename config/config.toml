@@ -142,8 +142,9 @@ clock = 24              # "at 7" is 07:00 and "at 19" 19:00. 12: "at 7" is which
 [news]
 # Where the headlines come from: a name to say, and its RSS or Atom feed.
 "BBC News" = "https://feeds.bbci.co.uk/news/world/rss.xml"
-"The Guardian" = "https://www.theguardian.com/world/rss"
 "Radio Sweden" = "https://api.sr.se/api/rss/program/2054"
+"Svenska Dagbladet" = "https://www.svd.se/?service=rss"
+"Placera.nu" = "https://www.placera.se/artiklar/rss.xml"
 
 [music]
 # Names you can ask for, and what they play. Use the link from Spotify's
