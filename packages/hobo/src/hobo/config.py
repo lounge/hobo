@@ -238,6 +238,18 @@ def load_config() -> Config:
                 raise ConfigError(f"{where} is {value!r}, and is to be {_kind(hints[key])}.")
         return cls(**{key: value for key, (value, _) in values.items()})
 
+    def links(name: str) -> dict[str, str]:
+        """[music] or [news]: names, each with what it plays or reads. Any other kind of
+        value was found out only when it was asked for, as a tool that failed."""
+        part, where = settings.get(name, {}), d / "config.toml"
+        if not isinstance(part, dict):
+            raise ConfigError(f"{name} in {where} is to be a section: [{name}]")
+        for key, value in part.items():
+            if not isinstance(value, str):
+                raise ConfigError(f"[{name}] {key} in {where} is {value!r}, and is to be "
+                                  f"{_kind(str)}.")
+        return dict(part)
+
     cfg = Config(
         hue=section(HueConfig, "hue"),
         llm=section(LLMConfig, "llm"),
@@ -249,8 +261,8 @@ def load_config() -> Config:
         weather=section(WeatherConfig, "weather"),
         timers=section(TimersConfig, "timers"),
         vision=section(VisionConfig, "vision"),
-        music=dict(settings.get("music", {})),
-        news=dict(settings.get("news", {})),
+        music=links("music"),
+        news=links("news"),
     )
     for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
         rooms = table.get(ROOMS, {})
@@ -270,18 +282,35 @@ def load_config() -> Config:
 
 
 
+# The bindles' own tokens as last read, by the file they were read from, and what was
+# last found wrong with it (said once, not at every connection).
+_tokens_read: dict[Path, dict[str, str]] = {}
+_tokens_wrong: dict[Path, str] = {}
+
+
 def bindle_tokens() -> dict[str, str]:
     """The bindles' own tokens, by their `id`: read anew each time, so that one set up or
-    taken away while Hobo runs counts at once."""
+    taken away while Hobo runs counts at once.
+
+    While secrets.toml cannot be read (saved with a mistake, or half-written), they are
+    the ones last read. Forgotten, a board's own token was taken for a wrong one, and the
+    board, turned away, stopped until someone unplugged it."""
+    path = config_dir() / "secrets.toml"
     try:
-        table = _read(config_dir() / "secrets.toml").get(BINDLES, {})
-    except (OSError, ConfigError):
-        # Hobo read it as it started, and will say so when it next does. Not let through:
-        # a SystemExit from a bindle's connection would stop Hobo over a file being edited.
-        return {}
-    if not isinstance(table, dict):
-        return {}
-    return {str(k): v for k, v in table.items() if isinstance(v, str) and v}
+        table = _read(path).get(BINDLES, {})
+        if not isinstance(table, dict):
+            raise ConfigError(f"[{BINDLES}] in {path} is to be a section")
+    except (OSError, ConfigError) as e:
+        # Not let through: a SystemExit from a bindle's connection would stop Hobo.
+        if _tokens_wrong.get(path) != str(e):
+            _tokens_wrong[path] = str(e)
+            log.warning("%s; the bindles' own tokens are taken as they were last read "
+                        "until it can be", e)
+        return dict(_tokens_read.get(path, {}))
+    _tokens_wrong.pop(path, None)
+    tokens = {str(k): v for k, v in table.items() if isinstance(v, str) and v}
+    _tokens_read[path] = tokens
+    return dict(tokens)
 
 
 def bindle_rooms() -> dict[str, str]:
@@ -316,7 +345,8 @@ def bindle_token(bindle: str, new: bool = False) -> str:
 
 
 def save_secret(section: str, key: str, value: str) -> Path:
-    """Set one value in secrets.toml, keeping whatever else is there.
+    """Set one value in secrets.toml, keeping every other value there. Not its comments
+    or blank lines: the file is written anew from the values it holds.
 
     Raises ValueError (TypeError if `section` is not a table there), and leaves the file
     as it was, if the result would not read back the same: a secrets.toml that no longer

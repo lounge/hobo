@@ -47,6 +47,18 @@ def test_a_setting_of_the_wrong_kind_is_said_where_it_is(tmp_path, monkeypatch, 
         load_config()
 
 
+@pytest.mark.parametrize("config, said", [
+    ('music = "jazz"\n', r"music in .*config.toml is to be a section: \[music\]"),
+    ('[news]\n"BBC News" = 5\n', r"\[news\] BBC News in .* is 5, and is to be a string"),
+    ("[music]\njazz = { link = 1 }\n", r"\[music\] jazz in .* is to be a string in quotes"),
+])
+def test_a_name_with_no_link_is_said_as_hobo_starts(tmp_path, monkeypatch, config, said):
+    # It was found out only when asked for, as a tool that failed; or as a traceback.
+    _files(tmp_path, monkeypatch, config)
+    with pytest.raises(ConfigError, match=said):
+        load_config()
+
+
 @pytest.mark.parametrize("value", ["true", '"bell.wav"'])
 def test_a_setting_of_one_kind_or_another_takes_either(tmp_path, monkeypatch, value):
     _files(tmp_path, monkeypatch, f"[timers]\nring = {value}\n")
@@ -67,15 +79,23 @@ def test_a_file_that_is_no_toml_is_said(tmp_path, monkeypatch):
         load_config()
 
 
-def test_a_secrets_file_broken_while_hobo_runs_lets_no_own_token_in_and_stops_nothing(
-        tmp_path, monkeypatch):
+def test_a_secrets_file_broken_while_hobo_runs_keeps_the_tokens_and_stops_nothing(
+        tmp_path, monkeypatch, caplog):
     # Each bindle's connection reads the bindles' tokens anew; a file half-edited must not
-    # raise the SystemExit that stops Hobo as it starts.
+    # raise the SystemExit that stops Hobo as it starts. Nor forget them: a board's own
+    # token was then taken for a wrong one, and the board stopped for good.
     from hobo.config import bindle_tokens
     _files(tmp_path, monkeypatch, secrets='[bindles]\nkitchen = "its own"\n')
     assert bindle_tokens() == {"kitchen": "its own"}
-    (tmp_path / "secrets.toml").write_text('[bindles\nkitchen = "its own"\n')
-    assert bindle_tokens() == {}
+    (tmp_path / "secrets.toml").write_text('[bindles\nkitchen = "a new one"\n')
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):  # a bindle connecting after another
+            assert bindle_tokens() == {"kitchen": "its own"}
+    assert caplog.text.count("taken as they were last read") == 1  # said once
+    (tmp_path / "secrets.toml").write_text('[bindles]\nkitchen = "a new one"\n')
+    assert bindle_tokens() == {"kitchen": "a new one"}
+    (tmp_path / "secrets.toml").write_text("bindles = 1\n")
+    assert bindle_tokens() == {"kitchen": "a new one"}
 
 
 def test_the_rooms_of_bindles_are_read_anew_and_a_broken_file_stops_nothing(
