@@ -57,6 +57,20 @@ class ToolError(Exception):
         self.final = final
 
 
+def whole_number(value, what: str) -> int | None:
+    """A number the model gave, which it writes as 10, "10", "+10", "10%" or 10.0 as it
+    pleases, or None for none. Anything else is said to the model, not met later as a
+    TypeError far from where it came in."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, bool):
+        try:
+            return round(float(str(value).strip().removesuffix("%")))
+        except (ValueError, OverflowError):
+            pass
+    raise ToolError(f"{what} must be a number, not {value!r}.")
+
+
 def _norm(s: str) -> str:
     s = re.sub(r"\b(the|lights?|lamps?|speakers?|room)\b", " ", s.lower())
     return re.sub(r"[^a-z0-9åäö]+", " ", s).strip()
@@ -67,8 +81,13 @@ def significant(s: str) -> str:
     return _norm(s)
 
 
-def _squash(s: str) -> str:
-    return re.sub(r"[^a-z0-9åäö]", "", s.lower())
+def squash(s: str) -> str:
+    """`s` as letters and digits alone, for comparing what was said with a name however
+    it was spaced or written: "Living-room" is "livingroom"."""
+    return re.sub(r"[\W_]", "", s.lower())
+
+
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 _NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
@@ -90,7 +109,7 @@ def match_name[T](
     items = list(items)
     # The name as written, spaces and punctuation aside: "tvroom", "bed room".
     for item in items:
-        if _squash(name(item)) == _squash(query):
+        if squash(name(item)) == squash(query):
             return item
     q = _norm(query) or query.lower().strip()
     by_norm: dict[str, T] = {}
