@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .config import ConversationConfig, LLMConfig
+from .heard import asks_one_thing, asks_to_look, awaits_answer, bare, leaves_rude
 from .memory import Memory
 from .tools.base import Tool, ToolError, here, say, utterance
 
@@ -55,32 +56,6 @@ open with a groan. A reply that asks them something still ends with that questio
 never end on a question."""
 
 
-def _plain(text: str) -> str:
-    """What was said as bare words: "Don't, Hobo!" is "dont hobo"."""
-    return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
-
-
-def _words(text: str) -> str:
-    """What was said as bare words and numbers: "Remind me at 7." is "remind me at 7"."""
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower().replace("'", "")))
-
-
-def leaves_rude(text: str) -> bool:
-    """Whether what was said asks for rude mode to end."""
-    return bool(LEAVES_RUDE.search(_plain(text)))
-
-
-def _alone(text: str) -> bool:
-    """Whether what was said is one request and no more, as far as can be told."""
-    words = _plain(text)
-    return len(words.split()) <= ALONE_WORDS and not MORE.search(words)
-
-
-def asks_to_look(text: str) -> bool:
-    """Whether what was said plainly asks for a look through the camera."""
-    return bool(LOOKS.search(_plain(text)))
-
-
 def _rude_case(asked: str, reply: str, name: str) -> str:
     return f"Asked: {asked}\nReply: {reply}\nName: {name}"
 
@@ -112,42 +87,8 @@ GROANS = ("Ugh.", "Christ.", "Oh, for fuck's sake.", "Oh, great.", "Jesus.", "Fo
           "Bloody hell.", "Not this again.")
 
 MODES = ("normal", "rude")
-# What ends rude mode, whatever the model makes of it. Left to the model, the way out was
-# lost in two ways. "Rude mode" is heard as "Brood Mode", "Rood Mode" and "Roadmood", which
-# the model takes for a light that does not exist. And nothing in the conversation says
-# which mode it is in, since the replies are kept as they were first given: it answered
-# "I am already in normal mode", or said that it had switched and called no tool. So while
-# rude mode is on, these are acted on here: a mode asked for by a polite name, any mode
-# asked to end (there is only the one to leave, so a misheard name is that one), and being
-# told to stop being rude or to be nice.
-_ENDS = ("stop|end|exit|quit|leave|deactivate|disable|cancel|turn off|switch off|shut off|"
-         "get out of|no more")
-LEAVES_RUDE = re.compile(
-    r"\b(normal|standard|polite|nice|regular|default|friendly) modes?\b"
-    rf"|\b({_ENDS})( \w+){{0,2}}? \w*(mode|mood)s?\b"
-    r"|\w*(mode|mood)s? off\b"
-    r"|\b(stop|quit|dont|do not|no more|enough)\b.*\b(rude|rudeness|swearing|cursing|insult\w*)\b"
-    r"|\bbe (nice|polite|kind|friendly)( to me| again| now| please)*$")
-# Such a request is answered here when it is all that was asked. One with more to it ("stop
-# being rude and turn on the kitchen lights") goes on to the model, with rude mode off, for
-# the rest of it: told by an "and" or a "then", or by its length.
-MORE = re.compile(r"\b(and|then|also|plus)\b")
-ALONE_WORDS = 12
+# What ends rude mode is not the model's to decide: see `heard.LEAVES_RUDE`.
 BACK_TO_NORMAL = "Okay, back to normal."
-# What plainly asks for a look through the camera. Not left to the model either: asked
-# alone it looks every time, but after a few questions it had answered with the same stock
-# line ("what are you doing?", "what are you saying?") it took "what are you seeing?" for
-# one more of them and said it had no camera, and told that it has one it asked what to
-# look for. Asked a second time it gave the first answer again, of a picture by then old.
-# Only these are taken here; anything else about what is in front of it ("is there anyone
-# at the door?") is the model's to read.
-LOOKS = re.compile(
-    r"\bwhat (do|can) you see\b"
-    r"|\bwhat are you (seeing|looking at)\b"
-    r"|\bwhat am i (holding|wearing)\b"
-    r"|\b(do|can) you see (me|us|this|that|it|anything|anyone|anybody|someone|somebody)\b"
-    r"|\blook(ing)? (at|through|into|in) (the|your|my) cameras?\b"
-    r"|\b(use|check) (the|your) cameras?\b")
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
 # Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
 GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
@@ -174,31 +115,6 @@ def with_the_hour(text: str, now: datetime) -> str:
     part = part_of_day(now)
     wish = "Good evening" if part == "night" else f"Good {part}"
     return f"{text} (It is {part} now: greet me with \"{wish}\".)"
-
-
-# A reply whose last sentence is a question, whatever quote or emoji trails it.
-ASKS = re.compile(r"\?[^\w.!?]*$")
-# A last question that asks for a new command, not about the one it answers ("Which
-# room?"): what is said next is a command of its own, not the answer. In bare words.
-# Rude mode ends nearly every reply with "What do you want now?", and each command was
-# heard with all those since the last one that asked nothing: the camera was asked "What
-# are you doing? Okay. What do you see?".
-OFFERS = re.compile(
-    r"((so|now|well|okay|ok|alright|right) )?("
-    r".*\b(anything|something) else\b.*"
-    r"|(what|how) else\b.*"
-    r"|what (now|next)|whats next"
-    r"|what (do|would) you (want|need|like)( me)?( to do)?( now| next| today)?"
-    r"|(what|how) can i (do|help)( you)?( with( .*)?| for you)?( now| next| today)?)")
-
-
-def awaits_answer(reply: str) -> bool:
-    """Whether what is said after `reply` answers the question it ends with, and goes
-    with the command that question was about ("Play music." "Which room?" "Kitchen.")."""
-    if not ASKS.search(reply):
-        return False
-    questions = re.findall(r"[^.!?]*\w[^.!?]*\?", reply)
-    return not (questions and OFFERS.fullmatch(_words(questions[-1])))
 
 
 def speakable(text: str) -> str:
@@ -546,9 +462,9 @@ class Assistant:
         try:
             # Done here when it is all that was asked. One with more to it is the
             # model's to read: "stop being rude and turn on the kitchen lights".
-            alone = _alone(text)
+            alone = asks_one_thing(text)
             if self.rude and leaves_rude(text):
-                # Not left to the model: see `LEAVES_RUDE`.
+                # Not left to the model: see `heard.LEAVES_RUDE`.
                 if alone:
                     return await self._back_to_normal(turn, start, on_text)
                 self.rude = False
@@ -596,7 +512,7 @@ class Assistant:
         it was deleted, as it had the first time, and deleted nothing. An answer to a
         question is no command ("Kitchen." means something else each time), and goes with
         the command it answers."""
-        said = _words(text)
+        said = bare(text)
         commands: list[list[int]] = []  # where each one begins and ends in the history
         for i, message in enumerate(self.history):
             if message["role"] != "user":
@@ -609,7 +525,7 @@ class Assistant:
                 commands[-1][1] = i
             commands.append([i, len(self.history)])
         for begin, end in reversed(commands):
-            if _words(self.history[begin]["content"] or "") == said:
+            if bare(self.history[begin]["content"] or "") == said:
                 log.info("%r was said before: what was done for it then is left out", text)
                 del self.history[begin:end]
 

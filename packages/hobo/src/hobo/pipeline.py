@@ -16,7 +16,8 @@ from protocol import MIC_RATE, Msg, encode
 from protocol.sounds import chime, ring
 
 from .config import Config
-from .llm import ASKS, BROKE_OFF, Assistant, Thinking
+from .heard import ASKS, bare, cuts_in, declines, is_command, is_stop, may_cut_in
+from .llm import BROKE_OFF, Assistant, Thinking
 from .timers import doing
 from .tools.base import asker
 from .tts import Sentences
@@ -65,151 +66,6 @@ TELL_LOOK_EVERY_SECONDS = 0.5
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
 KEPT_RESULT = 2000
-
-
-# A lone "yes" too: with `keep_listening`, music and talk in the room were heard as "Yes."
-# and answered.
-FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
-           "thank you", "thanks", "bye", "yes", "yeah", "yep", "yup", "so", "well"}
-
-
-# Not a command by itself, but a real answer to a question the assistant asked.
-ANSWERS = {"okay", "ok", "yes", "yeah", "yep", "yup"}
-
-
-# Said to make the assistant stop talking, and nothing else: no answer is wanted.
-QUIET = {"shut up", "be quiet", "hush", "stop talking", "never mind", "nevermind",
-         "forget it"}
-# The same when said over the assistant's work or its reply. At any other time these
-# are commands: "stop" and "quiet" are for the music.
-STOP = QUIET | {"stop", "stop it", "stop that", "cancel", "cancel that", "wait", "no",
-                "not that", "quiet", "silence", "enough", "thats enough"}
-# Dropped from around such a phrase: "okay, just stop please".
-POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "hobo", "thanks",
-          "thank", "you"}
-
-
-# Said to a question the assistant asked, these turn it down and want no more of it.
-NO = {"no", "nope", "nah"}
-NOTHING = {"nothing", "nothing else", "not now", "im good", "im fine"}
-
-
-def _words(text: str) -> str:
-    # Digits count: Whisper writes a spoken "thirty percent" as "30%".
-    return " ".join("".join(c for c in text.lower() if c.isalnum() or c == " ").split())
-
-
-def is_command(text: str, answering: bool = False) -> bool:
-    """False for an empty transcript or a lone filler sound, which Whisper also
-    tends to invent from noise. `answering` is for the reply to a question."""
-    words = _words(text)
-    return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
-
-
-def declines(text: str) -> bool:
-    """True for a bare "no" to a question the assistant asked: "No.", "No, thank you",
-    "Nope, nothing else". One with more to it is an answer: "no, the kitchen"."""
-    said = _words(text).split()
-    # "Now" is only polite on its own: the "now" of "not now" is the answer.
-    words = [w for i, w in enumerate(said)
-             if w not in POLITE - {"no"} or (w == "now" and i and said[i - 1] == "not")]
-    while len(words) > 1 and words[0] in NO:
-        words = words[1:]  # "no, no", "no, nothing"
-    return " ".join(words) in NO | NOTHING
-
-
-# Said first over a reply, these cut it off too, with something else to say after:
-# "no, I meant Gothenburg".
-LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
-# Of these, a lead-in run straight into what follows is part of a command: "stop the
-# music", "cancel my alarm". Only one said apart ("stop, what's the weather?") is cut off.
-TAKES_AN_OBJECT = {"stop", "cancel"}
-
-
-# Not acted on until the person has finished: half-way through, "nobody" and "waiter"
-# can be heard as these.
-UNSURE = {"no", "wait", "not"}
-
-
-NAME = "hobo"
-
-
-def _named(text: str) -> int:
-    """How many words into `text` the assistant's name ends, if it begins with that:
-    "Hobo, ...", "okay Hobo, ...". 0 if it does not. Whoever says the name first is
-    talking to the assistant, whatever they go on to say."""
-    words = _words(text).split()
-    for i, word in enumerate(words[:3]):
-        if word == NAME:
-            return i + 1
-        if word not in POLITE:
-            break
-    return 0
-
-
-def cuts_in(text: str, unfinished: bool = False) -> str | None:
-    """How something heard over the assistant's work or its reply, without the wake
-    word, interrupts it. None: it does not, and is not for the assistant. "": it asks
-    for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
-    as far as it was heard, or all of it for a command that begins with "stop" or
-    "cancel" ("stop the music").
-    `unfinished` is for what someone has said so far, while they are still talking."""
-    words = _words(text).split()
-    while words and words[0] in POLITE - {"no"}:
-        words = words[1:]
-    if unfinished and words and words[0] in UNSURE:
-        return None
-    if is_stop(text, interrupting=True):
-        return ""
-    if named := _named(text):
-        if unfinished:
-            return None  # what they want of it is still to come
-        rest = text.split(None, named)[named:]
-        rest = rest[0] if rest else ""
-        again = cuts_in(rest)  # "Hobo, stop", "Hobo, no, the kitchen"
-        return again if again is not None else rest if is_command(rest) else ""
-    said = " ".join(words)
-    for lead in LEAD:
-        if said.startswith(lead + " "):
-            # As it was said, capitals and all, from where the lead-in ends.
-            skipped = len(text.split()) - len(words) + len(lead.split())
-            rest = text.split(None, skipped)[-1]
-            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
-            if again == "":
-                return ""
-            # Whisper writes a comma, or a full stop, where the voice paused.
-            apart = not text.split()[skipped - 1][-1].isalnum()
-            if lead in TAKES_AN_OBJECT and not apart:
-                return text  # "stop the music" is that, and not "the music"
-            return again if again is not None else rest if is_command(rest) else ""
-    return None
-
-
-def may_cut_in(text: str) -> bool:
-    """True for the start of something that may turn out to interrupt, and cannot be
-    told yet: "no", which may go on "no, the kitchen" or "nobody knows", and the
-    assistant's name, with what is wanted of it still to come."""
-    if _named(text):
-        return True
-    words = _words(text).split()
-    while words and words[0] in POLITE - {"no"}:
-        words = words[1:]
-    return bool(words) and words[0] in UNSURE
-
-
-def is_stop(text: str, interrupting: bool = False) -> bool:
-    """True for "shut up" and the like, which ask for silence and not for an answer.
-    `interrupting` is for what is said over the assistant's work or its reply, where a
-    plain "stop" means the same."""
-    phrases = STOP if interrupting else QUIET
-    words = _words(text).split()
-    if " ".join(words) in phrases:
-        return True
-    while words and words[0] in POLITE:
-        words = words[1:]
-    while words and words[-1] in POLITE:
-        words = words[:-1]
-    return " ".join(words) in phrases
 
 
 async def exclusive(lock: asyncio.Lock, work: Callable, *args):
@@ -579,8 +435,8 @@ class Session:
         # Its own voice, where the bindle did not get all of it out of the
         # microphone: a reply that says "stop" must not stop itself. Word by word:
         # a "No." over a reply that says "now" or "not" is the person's.
-        heard = _words(text)
-        own = bool(heard) and f" {heard} " in f" {_words(self._saying)} "
+        heard = bare(text)
+        own = bool(heard) and f" {heard} " in f" {bare(self._saying)} "
         if rest is None or own:
             log.debug("[%s] overheard %r", self.name, text)
             if not unfinished:

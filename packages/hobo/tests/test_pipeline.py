@@ -11,17 +11,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 from hobo.config import Config
+from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in
 from hobo.llm import Turn
-from hobo.pipeline import (
-    SPEAK_CHUNK_MS,
-    Engine,
-    Session,
-    cuts_in,
-    declines,
-    is_command,
-    is_stop,
-    may_cut_in,
-)
+from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Session
 from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
 

@@ -1,0 +1,244 @@
+"""What was said, and what it means where code decides and not the model.
+
+Each rule here is one the model got wrong time after time, or one that must be decided
+before the model is asked at all: whether a transcript is a command, whether what is said
+over a reply cuts it off, a bare "no" to a question, leaving rude mode, a plain "what do
+you see". The comment over each says what went wrong without it. They are words alone, and
+know nothing of a session or a conversation: `pipeline` and `llm` act on them.
+"""
+
+from __future__ import annotations
+
+import re
+
+
+def bare(text: str) -> str:
+    """What was said as bare words and numbers: "Don't stop, Hobo!" is "dont stop hobo".
+    Digits count: Whisper writes a spoken "thirty percent" as "30%", and "remind me at
+    7." is "remind me at 7"."""
+    return " ".join(re.findall(r"[^\W_]+", text.lower().replace("'", "").replace("\u2019", "")))
+
+
+def plain(text: str) -> str:
+    """What was said as bare words, without numbers: "Don't, Hobo!" is "dont hobo"."""
+    return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
+
+
+# A lone "yes" too: with `keep_listening`, music and talk in the room were heard as "Yes."
+# and answered.
+FILLERS = {"uh", "um", "hmm", "hm", "ah", "oh", "eh", "mm", "you", "the", "okay", "ok",
+           "thank you", "thanks", "bye", "yes", "yeah", "yep", "yup", "so", "well"}
+
+
+# Not a command by itself, but a real answer to a question the assistant asked.
+ANSWERS = {"okay", "ok", "yes", "yeah", "yep", "yup"}
+
+
+# Said to make the assistant stop talking, and nothing else: no answer is wanted.
+QUIET = {"shut up", "be quiet", "hush", "stop talking", "never mind", "nevermind",
+         "forget it"}
+# The same when said over the assistant's work or its reply. At any other time these
+# are commands: "stop" and "quiet" are for the music.
+STOP = QUIET | {"stop", "stop it", "stop that", "cancel", "cancel that", "wait", "no",
+                "not that", "quiet", "silence", "enough", "thats enough"}
+# Dropped from around such a phrase: "okay, just stop please".
+POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "hobo", "thanks",
+          "thank", "you"}
+
+
+# Said to a question the assistant asked, these turn it down and want no more of it.
+NO = {"no", "nope", "nah"}
+NOTHING = {"nothing", "nothing else", "not now", "im good", "im fine"}
+
+
+def is_command(text: str, answering: bool = False) -> bool:
+    """False for an empty transcript or a lone filler sound, which Whisper also
+    tends to invent from noise. `answering` is for the reply to a question."""
+    words = bare(text)
+    return bool(words) and words not in (FILLERS - ANSWERS if answering else FILLERS)
+
+
+def declines(text: str) -> bool:
+    """True for a bare "no" to a question the assistant asked: "No.", "No, thank you",
+    "Nope, nothing else". One with more to it is an answer: "no, the kitchen"."""
+    said = bare(text).split()
+    # "Now" is only polite on its own: the "now" of "not now" is the answer.
+    words = [w for i, w in enumerate(said)
+             if w not in POLITE - {"no"} or (w == "now" and i and said[i - 1] == "not")]
+    while len(words) > 1 and words[0] in NO:
+        words = words[1:]  # "no, no", "no, nothing"
+    return " ".join(words) in NO | NOTHING
+
+
+# Said first over a reply, these cut it off too, with something else to say after:
+# "no, I meant Gothenburg".
+LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
+# Of these, a lead-in run straight into what follows is part of a command: "stop the
+# music", "cancel my alarm". Only one said apart ("stop, what's the weather?") is cut off.
+TAKES_AN_OBJECT = {"stop", "cancel"}
+
+
+# Not acted on until the person has finished: half-way through, "nobody" and "waiter"
+# can be heard as these.
+UNSURE = {"no", "wait", "not"}
+
+
+NAME = "hobo"
+
+
+def _named(text: str) -> int:
+    """How many words into `text` the assistant's name ends, if it begins with that:
+    "Hobo, ...", "okay Hobo, ...". 0 if it does not. Whoever says the name first is
+    talking to the assistant, whatever they go on to say."""
+    words = bare(text).split()
+    for i, word in enumerate(words[:3]):
+        if word == NAME:
+            return i + 1
+        if word not in POLITE:
+            break
+    return 0
+
+
+def cuts_in(text: str, unfinished: bool = False) -> str | None:
+    """How something heard over the assistant's work or its reply, without the wake
+    word, interrupts it. None: it does not, and is not for the assistant. "": it asks
+    for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
+    as far as it was heard, or all of it for a command that begins with "stop" or
+    "cancel" ("stop the music").
+    `unfinished` is for what someone has said so far, while they are still talking."""
+    words = bare(text).split()
+    while words and words[0] in POLITE - {"no"}:
+        words = words[1:]
+    if unfinished and words and words[0] in UNSURE:
+        return None
+    if is_stop(text, interrupting=True):
+        return ""
+    if named := _named(text):
+        if unfinished:
+            return None  # what they want of it is still to come
+        rest = text.split(None, named)[named:]
+        rest = rest[0] if rest else ""
+        again = cuts_in(rest)  # "Hobo, stop", "Hobo, no, the kitchen"
+        return again if again is not None else rest if is_command(rest) else ""
+    said = " ".join(words)
+    for lead in LEAD:
+        if said.startswith(lead + " "):
+            # As it was said, capitals and all, from where the lead-in ends.
+            skipped = len(text.split()) - len(words) + len(lead.split())
+            rest = text.split(None, skipped)[-1]
+            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
+            if again == "":
+                return ""
+            # Whisper writes a comma, or a full stop, where the voice paused.
+            apart = not text.split()[skipped - 1][-1].isalnum()
+            if lead in TAKES_AN_OBJECT and not apart:
+                return text  # "stop the music" is that, and not "the music"
+            return again if again is not None else rest if is_command(rest) else ""
+    return None
+
+
+def may_cut_in(text: str) -> bool:
+    """True for the start of something that may turn out to interrupt, and cannot be
+    told yet: "no", which may go on "no, the kitchen" or "nobody knows", and the
+    assistant's name, with what is wanted of it still to come."""
+    if _named(text):
+        return True
+    words = bare(text).split()
+    while words and words[0] in POLITE - {"no"}:
+        words = words[1:]
+    return bool(words) and words[0] in UNSURE
+
+
+def is_stop(text: str, interrupting: bool = False) -> bool:
+    """True for "shut up" and the like, which ask for silence and not for an answer.
+    `interrupting` is for what is said over the assistant's work or its reply, where a
+    plain "stop" means the same."""
+    phrases = STOP if interrupting else QUIET
+    words = bare(text).split()
+    if " ".join(words) in phrases:
+        return True
+    while words and words[0] in POLITE:
+        words = words[1:]
+    while words and words[-1] in POLITE:
+        words = words[:-1]
+    return " ".join(words) in phrases
+
+
+# What ends rude mode, whatever the model makes of it. Left to the model, the way out was
+# lost in two ways. "Rude mode" is heard as "Brood Mode", "Rood Mode" and "Roadmood", which
+# the model takes for a light that does not exist. And nothing in the conversation says
+# which mode it is in, since the replies are kept as they were first given: it answered
+# "I am already in normal mode", or said that it had switched and called no tool. So while
+# rude mode is on, these are acted on here: a mode asked for by a polite name, any mode
+# asked to end (there is only the one to leave, so a misheard name is that one), and being
+# told to stop being rude or to be nice.
+_ENDS = ("stop|end|exit|quit|leave|deactivate|disable|cancel|turn off|switch off|shut off|"
+         "get out of|no more")
+LEAVES_RUDE = re.compile(
+    r"\b(normal|standard|polite|nice|regular|default|friendly) modes?\b"
+    rf"|\b({_ENDS})( \w+){{0,2}}? \w*(mode|mood)s?\b"
+    r"|\w*(mode|mood)s? off\b"
+    r"|\b(stop|quit|dont|do not|no more|enough)\b.*\b(rude|rudeness|swearing|cursing|insult\w*)\b"
+    r"|\bbe (nice|polite|kind|friendly)( to me| again| now| please)*$")
+# Such a request is answered here when it is all that was asked. One with more to it ("stop
+# being rude and turn on the kitchen lights") goes on to the model, with rude mode off, for
+# the rest of it: told by an "and" or a "then", or by its length.
+MORE = re.compile(r"\b(and|then|also|plus)\b")
+ALONE_WORDS = 12
+
+
+# What plainly asks for a look through the camera. Not left to the model either: asked
+# alone it looks every time, but after a few questions it had answered with the same stock
+# line ("what are you doing?", "what are you saying?") it took "what are you seeing?" for
+# one more of them and said it had no camera, and told that it has one it asked what to
+# look for. Asked a second time it gave the first answer again, of a picture by then old.
+# Only these are taken here; anything else about what is in front of it ("is there anyone
+# at the door?") is the model's to read.
+LOOKS = re.compile(
+    r"\bwhat (do|can) you see\b"
+    r"|\bwhat are you (seeing|looking at)\b"
+    r"|\bwhat am i (holding|wearing)\b"
+    r"|\b(do|can) you see (me|us|this|that|it|anything|anyone|anybody|someone|somebody)\b"
+    r"|\blook(ing)? (at|through|into|in) (the|your|my) cameras?\b"
+    r"|\b(use|check) (the|your) cameras?\b")
+
+
+def leaves_rude(text: str) -> bool:
+    """Whether what was said asks for rude mode to end."""
+    return bool(LEAVES_RUDE.search(plain(text)))
+
+
+def asks_one_thing(text: str) -> bool:
+    """Whether what was said is one request and no more, as far as can be told."""
+    words = plain(text)
+    return len(words.split()) <= ALONE_WORDS and not MORE.search(words)
+
+
+def asks_to_look(text: str) -> bool:
+    """Whether what was said plainly asks for a look through the camera."""
+    return bool(LOOKS.search(plain(text)))
+
+
+# A reply whose last sentence is a question, whatever quote or emoji trails it.
+ASKS = re.compile(r"\?[^\w.!?]*$")
+# A last question that asks for a new command, not about the one it answers ("Which
+# room?"): what is said next is a command of its own, not the answer. In bare words.
+# Rude mode ends nearly every reply with "What do you want now?", and each command was
+# heard with all those since the last one that asked nothing: the camera was asked "What
+# are you doing? Okay. What do you see?".
+OFFERS = re.compile(
+    r"((so|now|well|okay|ok|alright|right) )?("
+    r".*\b(anything|something) else\b.*"
+    r"|(what|how) else\b.*"
+    r"|what (now|next)|whats next"
+    r"|what (do|would) you (want|need|like)( me)?( to do)?( now| next| today)?"
+    r"|(what|how) can i (do|help)( you)?( with( .*)?| for you)?( now| next| today)?)")
+
+
+def awaits_answer(reply: str) -> bool:
+    """Whether what is said after `reply` answers the question it ends with, and goes
+    with the command that question was about ("Play music." "Which room?" "Kitchen.")."""
+    if not ASKS.search(reply):
+        return False
+    questions = re.findall(r"[^.!?]*\w[^.!?]*\?", reply)
+    return not (questions and OFFERS.fullmatch(bare(questions[-1])))

@@ -8,6 +8,7 @@ import openai
 import pytest
 from hobo.config import ConversationConfig, LLMConfig
 from hobo.devices import fake_home
+from hobo.heard import asks_to_look, awaits_answer, leaves_rude
 from hobo.llm import (
     GROANS,
     MAX_ROUNDS,
@@ -17,9 +18,6 @@ from hobo.llm import (
     Assistant,
     Thinking,
     Turn,
-    asks_to_look,
-    awaits_answer,
-    leaves_rude,
     new_client,
     part_of_day,
     with_the_hour,
