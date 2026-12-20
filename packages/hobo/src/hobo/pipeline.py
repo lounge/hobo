@@ -16,7 +16,16 @@ from protocol import MIC_RATE, Msg, encode
 from protocol.sounds import chime, ring
 
 from .config import Config
-from .heard import ASKS, bare, cuts_in, declines, is_command, is_stop, may_cut_in
+from .heard import (
+    ASKS,
+    bare,
+    cuts_in,
+    declines,
+    is_command,
+    is_stop,
+    may_cut_in,
+    may_take_an_object,
+)
 from .llm import BROKE_OFF, Assistant, Thinking
 from .timers import doing
 from .tools.base import asker
@@ -465,6 +474,21 @@ class Session:
         task.add_done_callback(self._overheard.discard)
 
     async def _on_overheard(self, audio: bytes, no: int | None, unfinished: bool) -> None:
+        try:
+            await self._make_out(audio, no, unfinished)
+        except Exception:
+            # A look that broke must not leave the reply held: nothing else lets go of it,
+            # as the bindle sends audio for as long as it keeps it (`_watch_hold`). It
+            # plays on, as when what was said could not be heard at all. Not before they
+            # have finished: the look at the end of it still says what it was.
+            log.exception("[%s] could not make out what was said over the reply", self.name)
+            if not unfinished and no == self._turn_no:
+                try:
+                    await self._play_on()
+                except Exception:  # noqa: BLE001 - the connection is probably gone
+                    log.debug("could not tell the bindle to play on")
+
+    async def _make_out(self, audio: bytes, no: int | None, unfinished: bool) -> None:
         e = self.engine
         try:
             text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
@@ -485,6 +509,16 @@ class Session:
                 await self._play_on()  # they have finished, and it was not for the assistant
             elif not own and e.cfg.conversation.pause_on_speech and may_cut_in(text):
                 await self._hold()
+            return
+        if unfinished and e.cfg.conversation.pause_on_speech and (
+                rest == "" and may_take_an_object(text) or rest == text):
+            # A "stop" so far may go on "the music", and a "stop the" is still being said
+            # (`cuts_in` gives back the whole of a command that begins with "stop"). Held,
+            # the reply is as quiet as if it were stopped, and what they want is told when
+            # they finish. Stopped here, a "stop the music" was a bare "stop", and the
+            # music played on; or half of it, with the rest said before the bindle
+            # listened again.
+            await self._hold()
             return
         log.info("[%s] %r over the reply -> quiet%s", self.name, text,
                  ", and listening" if rest else "")

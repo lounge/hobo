@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from hobo.config import Config
-from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in
+from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in, may_take_an_object
 from hobo.llm import ToolCall, Turn
 from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Session
 from hobo.tools.base import asker
@@ -610,6 +610,21 @@ def test_a_command_that_begins_with_stop_is_kept_whole():
     assert cuts_in("Stop stop.") == "" and cuts_in("Cancel, stop.") == ""
 
 
+def test_what_follows_a_lead_in_is_cut_where_its_words_end_and_not_at_a_space():
+    # "7:30" is two words, as "AC/DC" and "twenty-five" are. Counted by the spaces, what
+    # followed was cut from the wrong place, or the whole of it was looked at again, for
+    # ever: "no, make it 7:30" said over a reply broke the turn, or kept the reply held.
+    assert cuts_in("No, make it 7:30.") == "make it 7:30."
+    assert cuts_in("Wait, it's 3.5 degrees") == "it's 3.5 degrees"
+    assert cuts_in("Stop, play AC/DC") == "play AC/DC"
+    assert cuts_in("No, set alarms at 7:30 and 8:15.") == "set alarms at 7:30 and 8:15."
+    assert cuts_in("No, wait, the twenty-five minute timer") == "the twenty-five minute timer"
+    assert cuts_in("Hobo, no, set it to 7:30") == "set it to 7:30"
+    assert cuts_in("Okay,Hobo, turn on the lights") == "turn on the lights"
+    assert cuts_in("Stop—what's the time?") == "what's the time?"
+    assert cuts_in("Stop the music at 7:30") == "Stop the music at 7:30"
+
+
 async def test_stop_the_music_said_after_the_wake_word_over_a_reply_is_asked_whole():
     session, _, assistant = _session("Stop the music.", "Okay.", ["end"])
     await session.on_wake(interrupted=True, turn=2)
@@ -1159,6 +1174,81 @@ async def test_a_reply_that_could_not_be_listened_over_is_played_on(caplog):
     await session.on_audio(b"c")  # they have finished
     await asyncio.gather(*session._overheard)
     assert sent[-1] == {"type": "resume", "turn": 1} and "could not listen" in caplog.text
+
+
+async def test_a_correction_with_a_time_said_over_a_held_reply_is_answered():
+    session, sent, _, begin, end = _talked_over("No, make it 7:30.")
+    await begin()
+    await end()
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    assert session._carry == "make it 7:30." and not session._held
+
+
+async def test_a_correction_with_a_time_after_the_wake_word_is_answered():
+    session, sent, assistant = _session("No, make it 7:30.", "Done.", ["end"])
+    await session.on_wake(interrupted=True, turn=2)
+    await session.on_audio(b"a")
+    await session._turn
+    assert assistant.asked == ["make it 7:30."] and sent[-1]["type"] == "speak_end"
+
+
+async def test_a_reply_held_for_what_could_not_be_made_out_is_played_on(monkeypatch, caplog):
+    session, sent, _, begin, end = _talked_over("No, the kitchen.")
+    await begin()
+    assert session._held
+
+    def broken(text, unfinished=False):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("hobo.pipeline.cuts_in", broken)
+    await end()
+    # Nothing else would let go of it: the bindle sends audio for as long as it holds it.
+    assert sent[-1] == {"type": "resume", "turn": 1} and not session._held
+    assert "could not make out" in caplog.text
+
+
+async def test_a_stop_so_far_holds_the_reply_until_it_is_said_what_is_to_stop():
+    assert may_take_an_object("Okay, stop") and may_take_an_object("Cancel")
+    assert not may_take_an_object("Stop, stop") and not may_take_an_object("Stop it")
+    session, sent, asked, begin, end = _talked_over("Stop the music.", so_far="Stop")
+    await begin()
+    # As quiet as if it were stopped, but "stop" may go on "the music".
+    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session._held
+    await end()
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    await session.on_wake(follow_up=True, turn=2)
+    await session._turn
+    assert asked == ["what is stockholm", "Stop the music."]
+
+
+async def test_a_stop_heard_with_half_its_object_so_far_holds_the_reply_too():
+    session, sent, asked, begin, end = _talked_over("Stop the music.", so_far="Stop the")
+    await begin()
+    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session._held
+    await end()
+    assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
+    await session.on_wake(follow_up=True, turn=2)
+    await session._turn
+    assert asked == ["what is stockholm", "Stop the music."]
+
+
+async def test_a_stop_and_nothing_more_over_a_held_reply_stops_it():
+    session, sent, _, begin, end = _talked_over("Stop.", so_far="Stop")
+    await begin()
+    await end()
+    assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1},
+                                 {"type": "stop", "listen": False, "turn": 1}]
+    assert session._carry is None and not session._held
+
+
+async def test_without_holding_a_stop_so_far_stops_the_reply_at_once():
+    # With nothing to hold it by, "stop" is obeyed as it is heard, as before; a "stop the
+    # music" is then that "stop", and the music is asked for again with the wake word.
+    session, sent, _, begin, _ = _talked_over("Stop the music.", so_far="Stop")
+    session.engine.cfg.conversation.pause_on_speech = False
+    await begin()
+    assert sent[-1] == {"type": "stop", "listen": False, "turn": 1}
+    assert "pause" not in [m["type"] for m in _dicts(sent)]
 
 
 async def test_nothing_is_said_unasked_into_a_held_reply(unasked):

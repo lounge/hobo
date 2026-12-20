@@ -19,6 +19,27 @@ def bare(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text.lower().replace("'", "").replace("\u2019", "")))
 
 
+# A word as `bare` takes it, in the text as it was said: an apostrophe within it is part of
+# it ("don't" is one word), anything else that is not a letter or digit ends it ("7:30",
+# "AC/DC" and "twenty-five" are two).
+WORD = re.compile(r"[^\W_]+(?:['\u2019]+[^\W_]+)*")
+# What Whisper writes between words where the voice paused, besides the space.
+PAUSE = ",.;:!?\u2026-\u2013\u2014"
+
+
+def _after(text: str, count: int) -> int:
+    """Where in `text` its first `count` words end, counted as `bare` counts them. Counted
+    in what is between the spaces, "no, make it 7:30" was one word short, and what came
+    after the "no" was cut from the wrong place, or the whole of it was looked at again,
+    for ever."""
+    seen = 0
+    for word in WORD.finditer(text):
+        seen += len(bare(word.group()).split())
+        if seen >= count:
+            return word.end()
+    return len(text)
+
+
 def plain(text: str) -> str:
     """What was said as bare words, without numbers: "Don't, Hobo!" is "dont hobo"."""
     return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
@@ -116,21 +137,21 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     if named := _named(text):
         if unfinished:
             return None  # what they want of it is still to come
-        rest = text.split(None, named)[named:]
-        rest = rest[0] if rest else ""
+        rest = text[_after(text, named):].lstrip(PAUSE + " ")
         again = cuts_in(rest)  # "Hobo, stop", "Hobo, no, the kitchen"
         return again if again is not None else rest if is_command(rest) else ""
     said = " ".join(words)
     for lead in LEAD:
         if said.startswith(lead + " "):
-            # As it was said, capitals and all, from where the lead-in ends.
-            skipped = len(text.split()) - len(words) + len(lead.split())
-            rest = text.split(None, skipped)[-1]
+            # As it was said, capitals and all, from where the lead-in ends: always
+            # shorter than `text`, so that looking at it again comes to an end.
+            end = _after(text, len(bare(text).split()) - len(words) + len(lead.split()))
+            rest = text[end:].lstrip(PAUSE + " ")
             again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
             if again == "":
                 return ""
             # Whisper writes a comma, or a full stop, where the voice paused.
-            apart = not text.split()[skipped - 1][-1].isalnum()
+            apart = bool(text[end:len(text) - len(rest)].strip())
             if lead in TAKES_AN_OBJECT and not apart:
                 return text  # "stop the music" is that, and not "the music"
             return again if again is not None else rest if is_command(rest) else ""
@@ -147,6 +168,13 @@ def may_cut_in(text: str) -> bool:
     while words and words[0] in POLITE - {"no"}:
         words = words[1:]
     return bool(words) and words[0] in UNSURE
+
+
+def may_take_an_object(text: str) -> bool:
+    """True for a "stop" or a "cancel" and, besides polite words, nothing yet: what may go
+    on "the music" or "my alarm", a command, and not the call for quiet it is so far."""
+    words = [w for w in bare(text).split() if w not in POLITE]
+    return len(words) == 1 and words[0] in TAKES_AN_OBJECT
 
 
 def is_stop(text: str, interrupting: bool = False) -> bool:
