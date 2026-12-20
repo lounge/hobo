@@ -159,8 +159,7 @@ Most prompt rewordings that fixed one case broke another.
   - OV5640: 5 MP (2592 × 1944), a back-lit sensor with better colour, exposure and sharpness; runs warmer. Fixed focus or autofocus, which needs code of its own (`0015/ESP32-OV5640-AF`)
   - Likely a fixed-focus OV5640. The standard lens (about 66°) reads a shopping list; a wide one (120–160°) sees the room
 - [ ] ESP32-S3 camera: a picture on motion, from a PIR sensor
-- [ ] Raspberry Pi bindle
-- [ ] A Pi wakes whatever runs Hobo from sleep
+- [ ] A Bindle wakes whatever runs Hobo from sleep
 - [ ] A better "hey hobo": it hears the recorded voice nine times in ten, strangers eight. Retrain with each person's voice, and with TV and music
 
 ## System
