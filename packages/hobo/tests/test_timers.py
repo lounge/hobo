@@ -1105,3 +1105,115 @@ async def test_an_hour_past_twelve_in_words_passed_as_a_length_is_the_time(heard
     await timers.set_timer(hours=hours, reminder="call mom")
     assert (timers.timers[0].length, timers.timers[0].due) == (0, _at(17, hours).timestamp())
     utterance.set("")
+
+
+async def test_one_that_could_not_be_rung_is_not_tried_over_and_over_beside_another(
+        monkeypatch):
+    # With another timer still to come the clock is looked at often, and each look rang
+    # the one nobody could hear again, doing what it was set to do each time.
+    monkeypatch.setattr("hobo.timers.LOOK_EVERY_S", 0.005)
+    timers = Timers()
+    rang, there = [], False
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return there
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await timers.set_timer(minutes=5, name="pasta")
+    await _until(lambda: rang)
+    await asyncio.sleep(0.1)
+    assert rang == ["egg timer"]
+    there = True
+    timers.retry()  # a bindle connects
+    await _until(lambda: len(timers.timers) == 1)
+    assert rang == ["egg timer", "egg timer"]
+    # And by itself, a while later, should no bindle connect.
+    there = False
+    monkeypatch.setattr("hobo.timers.RETRY_S", 0.05)
+    await timers.set_timer(seconds=0.01, name="tea")
+    await _until(lambda: rang.count("tea timer") == 2)
+    running.cancel()
+
+
+async def test_an_alarm_rung_again_does_what_it_was_set_to_do_once():
+    # Its words could not be said (the bindle went away as they were): it is rung again
+    # when a bindle is there, and the lights it turned on are not turned on again.
+    engine, asked, _, session = _doing(calls=[])
+    timer = Timer(time.time(), "kitchen", command="turn on the lights", kind="alarm")
+    engine.timers.timers.append(timer)
+    said = []
+
+    async def away(text, wanted, sound="chime"):
+        said.append(text)
+        return False
+
+    session.announce = away
+    engine.sessions["kitchen"] = session
+    assert await engine._ring(timer) is False
+    assert await engine._ring(timer) is False
+    assert asked == [("turn on the lights", "kitchen")]
+    # What could not be done is said each time it rings, though it was tried once.
+    failed = "This is your alarm. I could not turn on the lights, as you asked me to do now."
+    assert said == [failed] * 2
+    # Kept with it: a restart in between does not do it again either.
+    assert timer.done_for == timer.due
+
+
+async def test_one_that_rings_once_is_not_done_hours_late():
+    timers, clock = _timers()
+    rang = []
+
+    async def ring(timer):
+        rang.append((timer.label(), timer.done_for == timer.due, timer.failed))
+        return True
+
+    timers.ring = ring
+    utterance.set("play some jazz at 1 pm")
+    await timers.set_timer(at="13:00", command="play some jazz")
+    utterance.set("remind me at 1 pm to call mom")
+    await timers.set_timer(at="13:00", reminder="call mom")
+    clock.now = _at(17, 16)  # Hobo was not running until four
+    running = asyncio.create_task(timers.run())
+    await _until(lambda: len(rang) == 2)
+    # The reminder is said late; the music is not played, and its bindle told why.
+    late = "I did not play some jazz: that was for 13:00, and it is too late now."
+    assert sorted(rang) == [("'play some jazz'", True, late), ("reminder: call mom", False, "")]
+    running.cancel()
+    utterance.set("")
+
+
+async def test_an_alarm_for_another_day_at_the_same_time_is_set_beside_it():
+    timers, _ = _timers()  # Thursday, at noon
+    utterance.set("wake me at 7 tomorrow")
+    await timers.set_timer(at="7 a.m.")
+    utterance.set("set an alarm for 7 on Saturday")
+    said = await timers.set_timer(at="Saturday 7:00")
+    assert "in place of" not in said
+    assert [datetime.fromtimestamp(t.due) for t in timers.timers] == [_at(18, 7), _at(19, 7)]
+    # The same day again is the one set already, set again.
+    utterance.set("wake me at 7 tomorrow")
+    assert "in place of" in await timers.set_timer(at="7 a.m.")
+    assert len(timers.timers) == 2
+    utterance.set("")
+
+
+@pytest.mark.parametrize("kept", [
+    [{"due": None, "name": "egg"}],
+    [{"due": 1000.0, "days": "daily"}],
+    [{"due": 1000.0, "kind": "egg"}],
+    [{"due": 1000.0, "colour": "red"}],
+    {"due": 1000.0},
+    ["egg"],
+])
+async def test_timers_kept_wrong_are_set_aside_not_rung(tmp_path, caplog, kept):
+    # One with no time loaded, and the first look at the clock ended the ringing of all.
+    path = tmp_path / "timers.json"
+    path.write_text(json.dumps(kept))
+    timers, _ = _timers(path=path)
+    assert timers.timers == [] and "cannot be read" in caplog.text
+    assert [p.name.startswith("timers.json.damaged-") for p in tmp_path.iterdir()] == [True]
+    await timers.set_timer(minutes=10, name="pasta")  # and the next is kept as ever
+    assert len(json.loads(path.read_text())) == 1

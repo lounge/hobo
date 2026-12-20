@@ -300,19 +300,31 @@ class Engine:
         if timer.kind == "command":
             # Done whether a bindle is there or not, and without a word: the lights
             # going out says it. Only what could not be done is said.
-            if (failed := await self._do(timer)) and session:
+            if (failed := await self._do_once(timer)) and session:
                 await session.announce(failed, lambda: True)
             return True
         if session is None:
             return False
         # An alarm with something to do ("and turn on the bedroom lights") does it as it
         # rings, and says after its words what could not be done. Not before a bindle is
-        # there to ring on: it is rung again then, and would do it twice.
-        failed = await self._do(timer) if timer.command else ""
+        # there to ring on: the lights would come on with nobody woken. Once only: one that
+        # could not be said is rung again, and does not do it again.
+        failed = await self._do_once(timer) if timer.command else ""
         timers = self.timers
         return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
                                       lambda: timers is not None and timers.has(timer),
                                       sound=timer.sound)
+
+    async def _do_once(self, timer: Timer) -> str:
+        """Carry out the command a timer was set with, if it has not been for this time it
+        is due. Returns what to tell the user of what could not be done, then or before."""
+        if timer.done_for != timer.due:
+            failed = await self._do(timer)
+            if self.timers:
+                self.timers.did(timer, failed)
+            else:
+                timer.done_for, timer.failed = timer.due, failed
+        return timer.failed
 
     async def _do(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, as if it were said now. Returns

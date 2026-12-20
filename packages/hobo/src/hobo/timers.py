@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from contextvars import ContextVar
@@ -16,8 +18,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .config import write_private
-from .tools.base import Tool, ToolError, asker, match_name, utterance
+from .config import set_aside, write_private
+from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
 
 log = logging.getLogger(__name__)
 
@@ -29,8 +31,14 @@ LONGEST = 7 * 24 * 3600  # seconds ahead; anything further is a slip of the mode
 # out meanwhile rang only as long after waking as the machine had slept.
 LOOK_EVERY_S = 1.0
 # A repeating one found this much past its time is not rung but set for its next day:
-# Friday's 6:30 alarm is no use when Hobo starts again on Monday at ten.
+# Friday's 6:30 alarm is no use when Hobo starts again on Monday at ten. Nor is what one
+# that rings once was set to do done so late: "play some jazz at nine" is not for three.
 MISSED_S = 3600
+# One that could not be rung (no bindle heard it) is tried again when a bindle connects,
+# or after this long: not every time the clock is looked at, which did what an alarm was
+# set to do once a second.
+RETRY_S = 60.0
+KINDS = ("timer", "alarm", "reminder", "command")
 
 # Set while the command of a timer that ran out is carried out (`Engine._do`). Nothing
 # can be set for later then: "start a timer for three seconds", kept as the command of
@@ -51,7 +59,6 @@ NOTHING_TO_DO = (". The user asked for nothing to be done when it runs out, and 
 # And when it made one come back that the user did not ask to.
 NOT_AGAIN = ". The user did not ask for it to come back, and it will not: it is set once"
 
-DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 WEEKDAYS, WEEKENDS, EVERY_DAY = [0, 1, 2, 3, 4], [5, 6], list(range(7))
 # In what the user said: that it is to come back. Without one of these a `repeat` from
 # the model is dropped, or an alarm it filled that in for would never end.
@@ -98,6 +105,10 @@ class Timer:
     # the dashboard shows it. Decided as it is set, by what the user said too
     # (`set_timer`); one kept from before there were kinds is given one here.
     kind: str = ""
+    # The `due` its command was last done for, and what of it could not be done then. An
+    # alarm nobody heard is rung again when a bindle is there, and does not do it twice.
+    done_for: float | None = None
+    failed: str = ""
 
     def __post_init__(self) -> None:
         if not self.kind:
@@ -139,6 +150,28 @@ class Timer:
         if self.kind == "alarm":
             return f"This is your {self.title()}."
         return f"Your {self.title()} is done."
+
+
+def _read(entry) -> Timer:
+    """A timer as `timers.json` keeps it. Raises TypeError or ValueError for one that is
+    not: one with a `due` of null loaded, and stopped the ringing of every timer at the
+    first look at the clock."""
+    if not isinstance(entry, dict):
+        raise TypeError(f"not a timer: {entry!r}")
+    timer = Timer(**entry)
+    numbers = (timer.due, timer.length, 0.0 if timer.done_for is None else timer.done_for)
+    if not all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+               for n in numbers):
+        raise TypeError(f"not a time: {entry!r}")
+    if not all(isinstance(text, str) for text in (timer.bindle, timer.name, timer.reminder,
+                                                  timer.command, timer.kind, timer.failed)):
+        raise TypeError(f"not words: {entry!r}")
+    if not isinstance(timer.days, list) or not all(
+            isinstance(d, int) and not isinstance(d, bool) and 0 <= d < 7 for d in timer.days):
+        raise TypeError(f"not days of the week: {entry!r}")
+    if timer.kind not in KINDS:
+        raise ValueError(f"no such kind: {entry!r}")
+    return timer
 
 
 def _days(repeat) -> list[int]:
@@ -263,6 +296,11 @@ def _day(when: datetime, now: datetime) -> str:
 def _clock(timer: Timer) -> str:
     """The time of day it is set for: "07:00"."""
     return f"{datetime.fromtimestamp(timer.due):%H:%M}"
+
+
+def _date(timer: Timer):
+    """The day it is due on."""
+    return datetime.fromtimestamp(timer.due).date()
 
 
 def _on_days(when: datetime, days: list[int], now: datetime) -> datetime:
@@ -429,16 +467,25 @@ class Timers:
         # has the bindles (`Engine`).
         self.ring: Callable[[Timer], Awaitable[bool]] | None = None
         self._changed = asyncio.Event()
+        # Those that could not be rung, and when (time.monotonic()): see `RETRY_S`.
+        self._unrung: dict[Timer, float] = {}
         self._load()
 
     def _load(self) -> None:
         if not self.path or not self.path.exists():
             return
         try:
-            self.timers = [Timer(**t) for t in json.loads(self.path.read_text(encoding="utf-8"))]
-        except (OSError, ValueError, TypeError) as e:
-            # Not worth stopping Hobo for, nor keeping: the timers in it are mostly over.
+            kept = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(kept, list):
+                raise TypeError("not a list of timers")
+            self.timers = [_read(t) for t in kept]
+        except OSError as e:  # not a file, or not Hobo's to read: the timers still ring
             log.warning("%s cannot be read (%s); starting without timers", self.path, e)
+        except (ValueError, TypeError) as e:
+            # Not worth stopping Hobo for, nor overwriting with the next timer set: kept
+            # under another name for the person to look at.
+            if not set_aside(self.path, e, "starting without timers"):
+                self.path = None
 
     def _save(self) -> None:
         self._changed.set()
@@ -457,7 +504,20 @@ class Timers:
 
     def retry(self) -> None:
         """Try again to ring those that have run out: a bindle has connected."""
+        self._unrung.clear()
         self._changed.set()
+
+    def did(self, timer: Timer, failed: str) -> None:
+        """Note that what `timer` was set to do has been done for this time it is due, and
+        what of it could not be (`failed`), to be said when it rings."""
+        timer.done_for, timer.failed = timer.due, failed
+        if self.has(timer):
+            self._save()
+
+    def _waits(self, timer: Timer) -> float:
+        """Seconds until one that could not be rung is tried again; 0 if it may be now."""
+        failed_at = self._unrung.get(timer)
+        return 0.0 if failed_at is None else max(0.0, failed_at + RETRY_S - time.monotonic())
 
     async def run(self) -> None:
         """Ring each timer when it runs out, for as long as Hobo runs.
@@ -471,17 +531,24 @@ class Timers:
                 self._changed.clear()
                 now = self.now().timestamp()
                 for timer in [t for t in self.timers if t.due <= now]:
-                    if timer in ringing:
+                    if timer in ringing or self._waits(timer):
                         continue
-                    if timer.days and now - timer.due > MISSED_S:
+                    if now - timer.due > MISSED_S:
                         # Hobo was not running, or no bindle was there, when it was due.
-                        log.info("the %s was missed; set for its next day", timer.label())
-                        self._again(timer)
-                        continue
+                        if timer.days:
+                            log.info("the %s was missed; set for its next day", timer.label())
+                            self._again(timer)
+                            continue
+                        if timer.command and timer.done_for != timer.due:
+                            log.info("the %s was missed; too late to %s", timer.label(),
+                                     timer.command)
+                            self.did(timer, f"I did not {timer.command}: that was for "
+                                            f"{_clock(timer)}, and it is too late now.")
                     ringing[timer] = task = asyncio.create_task(self._ring(timer))
                     task.add_done_callback(lambda _, t=timer: ringing.pop(t, None))
                 now = self.now().timestamp()
                 ahead = [t.due - now for t in self.timers if t.due > now]
+                ahead += [w for t in self._unrung if (w := self._waits(t)) and self.has(t)]
                 with suppress(TimeoutError):
                     await asyncio.wait_for(self._changed.wait(),
                                            min(*ahead, LOOK_EVERY_S) if ahead else None)
@@ -490,9 +557,16 @@ class Timers:
                 task.cancel()
 
     async def _ring(self, timer: Timer) -> None:
-        # One that cannot be rung stays, and is tried again at the next change: a timer
-        # is not lost to a bindle that was away when it ran out.
-        if self.has(timer) and await self._rang(timer) and self.has(timer):
+        # One that cannot be rung stays, and is tried again when a bindle connects, or a
+        # while later (`RETRY_S`): a timer is not lost to a bindle that was away when it
+        # ran out.
+        if not self.has(timer):
+            return
+        if not await self._rang(timer):
+            self._unrung[timer] = time.monotonic()
+            return
+        self._unrung.pop(timer, None)
+        if self.has(timer):
             if timer.days:
                 self._again(timer)
             else:
@@ -631,11 +705,13 @@ class Timers:
         # "make it recurring" is the alarm just set, set again, and two alarms at one time
         # are one too many. Not one that comes back on other days: 7 on Mondays and 7 on
         # Thursdays are two. Nor one set by how long: two ten minute timers can be meant.
+        # Nor one that rings once on another day: 7 tomorrow and 7 on Saturday are two.
         replaced = [t for t in self.timers
                     if at and not t.length and t.bindle == timer.bindle and t.kind == kind
                     and _clock(t) == _clock(timer)
                     and (kind == "alarm" or t.title() == timer.title())
-                    and (not t.days or set(t.days) & set(days or asked))]
+                    and (set(t.days) & set(days or asked) if t.days
+                         else bool(days) or _date(t) == _date(timer))]
         if replaced:
             # The same one set again keeps its name and what it does, unless given new
             # ones: "make it recurring" lost both, the wakna alarm and its lights.
