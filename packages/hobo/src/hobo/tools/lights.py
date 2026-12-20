@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .base import Tool, ToolError, here, match_name, significant
+from .base import Tool, ToolError, here, match_name, significant, whole_number
 
 # CIE xy coordinates for colour names the LLM may pass.
 COLORS: dict[str, tuple[float, float]] = {
@@ -131,10 +131,13 @@ class Combined:
             raise (real or errors)[0]
         # The colour went to the lights that have colour. The others still take a
         # brightness asked with it, or the answer's brightness would not be true of them.
+        # Their failure is one more: the colour did change, and is to be undone.
         plain = {k: v for k, v in state.items() if k not in COLOUR_KEYS}
         if errors and "brightness" in plain:
-            await asyncio.gather(*(c.set_state(t, **plain) for (c, t), r in zip(parts, results)
-                                   if isinstance(r, Unsupported)))
+            again = await asyncio.gather(
+                *(c.set_state(t, **plain) for (c, t), r in zip(parts, results)
+                  if isinstance(r, Unsupported)), return_exceptions=True)
+            real += [r for r in again if isinstance(r, BaseException)]
         if real:
             # Not said as a plain failure: the lights of the other system did change, and
             # the user is to hear so, and be able to have them put back.
@@ -152,7 +155,12 @@ class Combined:
         return [(c, c.snapshot(t)) for c, t in self._parts(target)]
 
     async def restore(self, snapshot: list) -> None:
-        await asyncio.gather(*(c.restore(s) for c, s in snapshot))
+        # Each system puts its own lights back, whether or not another can: and the
+        # failure is said once both are through, not while one is still at it.
+        results = await asyncio.gather(*(c.restore(s) for c, s in snapshot),
+                                       return_exceptions=True)
+        if failed := [r for r in results if isinstance(r, BaseException)]:
+            raise failed[0]
 
 
 class Lights:
@@ -242,8 +250,8 @@ class Lights:
         t = self._target(target)
         on = _boolean(on)
         state: dict = {}
-        if brightness is not None:
-            brightness = max(0, min(100, int(brightness)))
+        if (brightness := whole_number(brightness, "brightness")) is not None:
+            brightness = max(0, min(100, brightness))
             if brightness == 0:
                 on = False
             else:

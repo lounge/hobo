@@ -243,3 +243,28 @@ async def test_scenes_still_work_through_the_combined_systems():
     lights, hue, _ = _both()
     await lights.activate_scene("relax", room="bedroom")
     assert hue.log == [("recall_scene", "Bedroom", "Relax")]
+
+
+async def test_a_colour_whose_brightness_failed_elsewhere_is_said_so_and_undone(quick_confirm):
+    # The colour changed in Hue, and Plejd's lamps, which have none, then failed to take the
+    # brightness: still a change made, which "undo" is to put back.
+    hue, plejd = FakeHue(), _plejd(deaf=True)
+    lights = Lights(Combined([hue, plejd]))
+    with pytest.raises(ToolError, match="Only some of the lights in Kitchen changed"):
+        await lights.set_lights("kitchen", brightness=20, color="red")
+    assert "Kitchen restored" in await lights.undo_lights()
+    assert hue.log[-1] == ("restore", "Kitchen")
+
+
+async def test_undo_puts_back_what_it_can_when_one_system_fails():
+    lights, hue, plejd = _both()
+    await lights.set_lights("kitchen", brightness="50%")
+    assert plejd.log[-1] == ("on", "Spotlights", 128)
+
+    async def unreachable(snapshot):
+        raise ToolError("the bridge did not answer")
+
+    hue.restore = unreachable
+    with pytest.raises(ToolError, match="bridge did not answer"):
+        await lights.undo_lights()
+    assert plejd.log[-1] == ("on", "Spotlights", 255)  # Plejd's own were still put back
