@@ -43,7 +43,7 @@ Plans and progress: [roadmap.md](roadmap.md).
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
-| "Tell the kitchen dinner is ready" | The kitchen's bindle chimes and says "From the living room: dinner is ready" once nobody is talking to it. "Tell everyone": every other room. |
+| "Tell the living room dinner is ready" | Said in the kitchen: the living room's bindle chimes and says "From the kitchen: dinner is ready" once nobody is talking to it. "Tell everyone": every other room. |
 | "Activate rude mode", "normal mode" | Same help, ruder words. Normal mode forgets what was said before. |
 
 ## Settings
