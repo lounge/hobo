@@ -152,7 +152,7 @@ phone too: see [Hobo on the network](#hobo-on-the-network). It shows, live:
 
 - the models, uptime and whether the page still hears Hobo, and a warning if
   the model thinks before it answers
-- a chart of each turn's time to its first word
+- a chart of each turn's time to its first word (the last 25 on a phone)
 - each bindle, how full its conversation is, and the conversation itself
 - the rooms, their lights and what the speakers play
 - timers, alarms and reminders; point at one to see what it does

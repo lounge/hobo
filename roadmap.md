@@ -73,7 +73,7 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] A web page on Hobo's machine: bindles, turns with timings and tool calls, a chart of time to first word, timers, rooms, what plays, the log, each bindle's conversation, the wake word model
 - [x] Live over server-sent events; React and shadcn/ui, with the built page in git
 - [x] The last 50 turns kept in `config/turns.jsonl`
-- [x] On a phone, over HTTPS (`dashboard_host`): the token given once, for a cookie made from it
+- [x] On a phone, over HTTPS (`dashboard_host`): the token given once, for a cookie made from it. The chart is taller there, over the last 25 turns, with each label of its legend on one line
 
 ### ESP32-S3 bindle
 

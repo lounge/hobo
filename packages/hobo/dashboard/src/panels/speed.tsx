@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useMemo, useSyncExternalStore } from "react"
 import {
   Area,
   CartesianGrid,
@@ -52,6 +52,24 @@ const SAID: Record<(typeof ROWS)[number], string> = {
   done: "carried out",
   thinking: "from there",
   hearing: "hearing it",
+}
+
+// A screen narrower than Tailwind's `sm`, as on a phone, where the chart is drawn
+// taller too. All the turns kept would leave each some 5 pixels, too few to tell one
+// from the next, and the rings would run into each other: it shows the latest half.
+const NARROW = "(width < 40rem)"
+const ON_A_PHONE = 25
+
+/** Whether the screen is narrow, followed as the window is resized or turned. */
+function useNarrow() {
+  return useSyncExternalStore(
+    (changed) => {
+      const query = window.matchMedia(NARROW)
+      query.addEventListener("change", changed)
+      return () => query.removeEventListener("change", changed)
+    },
+    () => window.matchMedia(NARROW).matches
+  )
 }
 
 type Point = {
@@ -124,13 +142,16 @@ function Figure({ label, children }: { label: string; children: string }) {
  * from there. The typical turn is drawn across. A turn that said nothing counts whole.
  * A ring marks when the command was carried out: before the first word as a rule, but
  * after it when rude mode's groan is said at once to cover a look, and the ring stands
- * above the line. */
+ * above the line. A phone shows the latest half of the turns, so that each still has
+ * room to be told apart. */
 export function Speed({ turns }: { turns: Turn[] }) {
+  const narrow = useNarrow()
   // The page is drawn anew every second; the chart only when a turn has been added.
   const latest = turns[0]?.at
   const points = useMemo<Point[]>(
     () =>
       turns
+        .slice(0, narrow ? ON_A_PHONE : undefined)
         .map((t) => {
           const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)
           return {
@@ -144,7 +165,7 @@ export function Speed({ turns }: { turns: Turn[] }) {
         })
         .reverse(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [latest, turns.length]
+    [latest, turns.length, narrow]
   )
   const typical = median(points.map((p) => p.first))
   if (points.length < 2 || typical == null) return null
@@ -168,7 +189,10 @@ export function Speed({ turns }: { turns: Turn[] }) {
             the last {points.length} turns
           </div>
         </div>
-        <ChartContainer config={CHART} className="aspect-auto h-56 w-full">
+        <ChartContainer
+          config={CHART}
+          className="aspect-auto h-72 w-full sm:h-56"
+        >
           <ComposedChart data={points} margin={{ left: 0, right: 8, top: 4 }}>
             <defs>
               {LINES.map((line) => (
@@ -250,8 +274,12 @@ export function Speed({ turns }: { turns: Turn[] }) {
               }}
               isAnimationActive={false}
             />
+            {/* Where the labels do not fit in a row, whole ones move to the next,
+                each kept beside its mark rather than broken word by word. */}
             <ChartLegend
-              content={<ChartLegendContent />}
+              content={
+                <ChartLegendContent className="flex-wrap gap-y-1 *:whitespace-nowrap" />
+              }
               itemSorter={(item) => LEGEND.indexOf(String(item.dataKey))}
             />
           </ComposedChart>
