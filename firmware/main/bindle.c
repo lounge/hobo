@@ -67,6 +67,27 @@ static size_t s_chime_bytes;
 static int s_chime_rate;
 static link_item_t s_item;
 static int16_t s_frame[MIC_FRAME_SAMPLES];
+// What cJSON takes for a message, from one piece of memory had at startup, not from the heap
+// message by message: emptied before each. A message from Hobo is a handful of fields in at
+// most LINK_MOST bytes, and takes about that; one that needs more than this is not one of
+// Hobo's, and cJSON fails on it as on any that is not JSON. cJSON's hooks are the whole
+// firmware's: it is used in this task alone (link.c writes the hello at link_start, here).
+#define JSON_POOL (4 * LINK_MOST)
+static uint8_t *s_pool;
+static size_t s_pool_used;
+
+static void *from_pool(size_t bytes) {
+    size_t at = (s_pool_used + 7) & ~(size_t)7;  // cJSON keeps doubles
+    if (at + bytes > JSON_POOL) {
+        return NULL;
+    }
+    s_pool_used = at + bytes;
+    return s_pool + at;
+}
+
+static void back_to_pool(void *p) {
+    (void)p;  // all of it goes back at once, before the next message
+}
 
 static int64_t now(void) {
     return esp_timer_get_time();
@@ -262,6 +283,7 @@ static bool is_set(const cJSON *m, const char *name) {
 
 // Returns false if Hobo has turned the bindle away.
 static bool on_message(const char *text) {
+    s_pool_used = 0;
     cJSON *m = cJSON_Parse(text);
     const char *kind = field(m, "type");
     const cJSON *turn = cJSON_GetObjectItem(m, "turn");
@@ -411,6 +433,12 @@ static void look_at_the_time(void) {
 }
 
 void bindle_run(const settings_t *s) {
+    s_pool = heap_caps_malloc(JSON_POOL, MALLOC_CAP_SPIRAM);
+    if (!s_pool) {
+        ESP_LOGE(TAG, "no PSRAM for reading Hobo's messages");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
+    cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = from_pool, .free_fn = back_to_pool});
     load_chime();
     wake_word_start();
     audio_start();

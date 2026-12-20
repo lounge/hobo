@@ -19,8 +19,7 @@ void audio_start(void);
 void audio_listen(TaskHandle_t listener);
 // The oldest frame heard and not yet taken, if there is one.
 bool audio_heard(int16_t frame[MIC_FRAME_SAMPLES]);
-// Queue audio for the speaker, 16-bit mono at `rate`; returns at once. It may come in pieces
-// as the network brought it, a sample split between two.
+// Queue audio for the speaker, 16-bit mono at `rate`, in whole samples; returns at once.
 void audio_play(const void *pcm, size_t bytes, int rate);
 // Something is queued, held or still sounding.
 bool audio_playing(void);

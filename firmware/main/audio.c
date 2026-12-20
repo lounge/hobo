@@ -56,8 +56,6 @@ static bool s_paused;
 static bool s_sounding;  // the speaker has been given audio since it last played out
 static bool s_overflowed;  // and some was lost: said once
 static size_t s_most;      // the most it held meanwhile, in bytes
-static uint8_t s_half;  // the first byte of a sample whose second has not come yet
-static bool s_has_half;
 static int16_t s_step[MOST_RATE * STEP_MS / 1000];  // the player's
 
 static void put(const void *data, size_t bytes) {
@@ -173,28 +171,23 @@ void audio_play(const void *pcm, size_t bytes, int rate) {
         ESP_LOGW(TAG, "cannot play audio at %d Hz", rate);
         return;
     }
+    size_t whole = bytes & ~(size_t)1;  // a byte over would be half a sample
+    if (!whole) {
+        return;
+    }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    size_t total = s_has_half + bytes;
-    size_t whole = total & ~(size_t)1;  // a byte over is half a sample: kept for the next
-    if (whole && QUEUED_BYTES - (s_in - s_out) < sizeof(piece_t) + whole) {
+    if (QUEUED_BYTES - (s_in - s_out) < sizeof(piece_t) + whole) {
         if (!s_overflowed) {
             ESP_LOGW(TAG, "the speaker's queue is full: the rest of this is lost");
         }
         s_overflowed = true;
-    } else if (whole) {
+    } else {
         piece_t piece = {.rate = rate, .bytes = whole};
         put(&piece, sizeof(piece));
-        if (s_has_half) {
-            put(&s_half, 1);
-        }
-        put(data, whole - s_has_half);
+        put(data, whole);
         if (s_in - s_out > s_most) {
             s_most = s_in - s_out;
         }
-    }
-    s_has_half = total & 1;
-    if (s_has_half) {
-        s_half = data[bytes - 1];
     }
     xSemaphoreGive(s_lock);
     xTaskNotifyGive(s_player);
@@ -212,7 +205,6 @@ void audio_stop(void) {
     s_out = s_in;
     s_left = 0;
     s_paused = false;
-    s_has_half = false;
     xSemaphoreGive(s_lock);
     xTaskNotifyGive(s_player);
 }
