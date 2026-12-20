@@ -75,6 +75,7 @@ meant.
 | `[conversation] pause_on_speech` | Hold a reply when you say "no", "wait" or "hobo" over it. |
 | `[bindle] id` | The bindle's name. Each needs its own. |
 | `[bindle] room` | Its room. See [The bindle's room](#the-bindles-room). |
+| `[rooms]` | Any bindle's room by its id, over the one it says: a board moved needs no flashing. |
 | `[bindle] echo_cancel` | Lets "stop" be heard over a reply. Off: only the wake word interrupts. |
 | `[bindle] wake_word` | `"hey_hobo"`, `"hey_hobo.tflite"` (microWakeWord), or a model's path. |
 | `[bindle] chime`, `[timers] ring`, `chime` | `false`, or a 16-bit WAV of your own. |
@@ -146,6 +147,19 @@ Commands that name no room are then for that room:
   in the kitchen and the living room" plays the same jazz in step in both.
 - "Tell the kitchen dinner is ready" is said by the bindle whose `room` is the
   kitchen, and says which room it is from. A bindle without a room goes by its `id`.
+
+A board says the room `hobo-board-setup --room` gave it. Carried to another room,
+it can be put there by its id under `[rooms]` in Hobo's `config.toml`, which wins
+over what any bindle says:
+
+```toml
+[rooms]
+"kitchen-board" = "Kitchen"
+```
+
+Hobo reads it as each bindle connects: cut the board's power and start it in the new
+room, and it is there, with no flashing and no restart. The log says so:
+`[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroom)`.
 
 ### Dashboard
 

@@ -28,6 +28,7 @@ are timer cases that fail every time, listed with what is still to come for time
 - [x] Greeting by time of day
 - [x] A British voice, `bf_emma`, which says its words the British way, not "tomayto" and "skedule" (as do the other `b` voices)
 - [x] A bindle knows its room (`room`): lights, scenes and music with no room named are for there
+- [x] Hobo's `[rooms]` puts a bindle in a room by its id, over the room it says, read as each bindle connects: a board carried to another room needs neither flashing nor a restart of Hobo
 - [x] A bindle goes by its machine's name; a wrong token stops it with a message
 - [x] Encrypted beyond its own machine: bindles over `wss://`, the dashboard over HTTPS, trusted by Hobo's own certificate authority, which can vouch for home names only
 

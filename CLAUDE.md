@@ -175,8 +175,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Timers** set by length are due at a timestamp, and `run` looks at the clock every
   `LOOK_EVERY_S`: asyncio's waits stand still while a Mac sleeps. Nothing can be set for
   later while a timer's command runs (`doing`), or it could set itself again for ever.
-- **The bindle's room.** `room` in `hello` becomes `Assistant.room`, `here`, and a prompt
-  line for lights and scenes (`IN_ROOM`). The room for music is worked out by
+- **The bindle's room.** `room` in `hello`, or Hobo's `[rooms]` by the bindle's id over it
+  (`bindle_rooms`, read at each connection: a board moved needs no flashing), becomes
+  `Assistant.room`, `here`, and a prompt line for lights and scenes (`IN_ROOM`). The room for music is worked out by
   `Sonos._speaker`, not the model. The cases are `IN_A_ROOM` in `evaluate.py`.
 - **Adding a tool or changing the prompt** costs speed and accuracy. Add a stand-in to
   `fakes.py` and cases to `CASES` in `evaluate.py`, and run `hobo-eval`. The score moves

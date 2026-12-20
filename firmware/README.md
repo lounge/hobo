@@ -92,7 +92,9 @@ reminders sound as Hobo sends them, as on any bindle.
 
 Run it again to change any of them, or after a new `hobo-ca.pem`: without `--firmware`
 it writes the settings and chime alone, onto the firmware already there. A board set up
-before `--lights` was there lights at 30 until then.
+before `--lights` was there lights at 30 until then. A board carried to another room needs
+none of this: put it there by its name under `[rooms]` in Hobo's `config.toml`, and start
+it up in its new room (see [The bindle's room](../README.md#the-bindles-room)).
 `--firmware other.bin` takes another build. `--port` names the board's port should
 esptool not find it; if it cannot reach the board, hold BOOT while plugging it in.
 `idf.py monitor` shows the board's log.
