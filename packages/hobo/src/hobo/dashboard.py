@@ -106,8 +106,11 @@ def _loopback(address: str | None) -> bool:
 
 def _label(timer: Timer) -> str:
     """What a timer is called beside its icon, which says what kind it is: a named alarm or
-    timer by its name alone ("wake up", "pasta"). "Pasta timer" said it twice. The model is
-    still told it so (`Timer.title`): it has no icon."""
+    timer by its name alone ("wake up", "pasta"), a reminder by what it reminds of ("call
+    mom"). "Pasta timer" and "reminder: call mom" said it twice. The model is still told
+    them so (`Timer.title`): it has no icon."""
+    if timer.kind == "reminder":
+        return timer.reminder or "reminder"
     if timer.kind in ("alarm", "timer") and timer.called():
         return timer.called()
     return timer.title()

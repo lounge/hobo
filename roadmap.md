@@ -52,7 +52,7 @@ are timer cases that fail every time, listed with what is still to come for time
 - [x] The model's odd ways of passing a time (`at: Sunday`, 19 hours for "at seven") are taken as meant; commands it made up are dropped and it is told
 - [x] A 24-hour clock (`[timers] clock`): "at 7" is 07:00 and "at 19" 19:00, whichever the model made of it, so "wake me at 7" said at noon is the morning
 - [x] What was said, where the model passes on less: "cancel the 8 o'clock alarm" passed as "alarm" with two set, a reminder passed as a timer's name, days made part of an alarm's name ("weekend alarm")
-- [x] "Set a kitchen timer" came named "Kitchen timer", and was the "Kitchen timer timer" on the dashboard and when it rang: a timer's name loses the word, as an alarm's does, and the dashboard shows a named timer by its name alone, as it does an alarm
+- [x] "Set a kitchen timer" came named "Kitchen timer", and was the "Kitchen timer timer" on the dashboard and when it rang: a timer's name loses the word, as an alarm's does, and the dashboard shows a named timer by its name alone, as it does an alarm, and a reminder without "reminder:" before it
 
 ### Information
 

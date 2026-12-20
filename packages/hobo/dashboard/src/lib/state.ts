@@ -55,7 +55,8 @@ export type Turn = {
 }
 
 export type Timer = {
-  /** What it is, without when it comes back: "pasta timer", "alarm". */
+  /** What it is called beside its icon, without when it comes back: "pasta", "wake up",
+   * "call mom"; "alarm" or "10 minute timer" for one without a name. */
   label: string
   kind: "timer" | "alarm" | "reminder" | "command"
   /** When it comes back: "every day", "on weekdays"; "" if it rings once. */

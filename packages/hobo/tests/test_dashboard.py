@@ -197,7 +197,7 @@ async def test_it_shows_the_timers_soonest_first(shown):
         # A named timer by its name alone too: "pasta timer" beside the icon said it twice.
         {"label": "pasta", "kind": "timer", "again": "", "length": 600, "due": 1000.0,
          "bindle": "kitchen", "command": "", "says": "Your pasta timer is done."},
-        {"label": "reminder: call mom", "kind": "reminder", "again": "", "length": 0,
+        {"label": "call mom", "kind": "reminder", "again": "", "length": 0,
          "due": 2000.0, "bindle": "hall", "command": "", "says": "Reminder: call mom."},
         {"label": "alarm", "kind": "alarm", "again": "on weekdays", "length": 0, "due": 3000.0,
          "bindle": "bedroom", "command": "", "says": "This is your alarm."},
