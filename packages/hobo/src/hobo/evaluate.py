@@ -9,7 +9,7 @@ import statistics
 from .config import load_config
 from .devices import fake_home
 from .llm import Assistant, new_client
-from .timers import EVERY_DAY
+from .timer_words import EVERY_DAY
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:

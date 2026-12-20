@@ -10,19 +10,8 @@ import pytest
 from hobo.config import Config
 from hobo.fakes import fake_timers
 from hobo.pipeline import Engine
-from hobo.timers import (
-    EVERY_DAY,
-    NOT_AGAIN,
-    NOTHING_TO_DO,
-    WEEKDAYS,
-    WEEKENDS,
-    Timer,
-    Timers,
-    _days,
-    _days_said,
-    clock_time,
-    doing,
-)
+from hobo.timer_words import EVERY_DAY, WEEKDAYS, WEEKENDS, clock_time, repeat_days
+from hobo.timers import NOT_AGAIN, NOTHING_TO_DO, Timer, Timers, _days_said, doing
 from hobo.tools.base import ToolError, asker, utterance
 
 NOON = datetime(2026, 12, 17, 12, 0)
@@ -615,13 +604,13 @@ async def test_several_alarms_and_at_one_time_on_other_days():
     (None, [], ""),
 ])
 def test_the_days_it_comes_back_on(repeat, days, said):
-    assert _days(repeat) == days and _days_said(days) == said
+    assert repeat_days(repeat) == days and _days_said(days) == said
 
 
 @pytest.mark.parametrize("repeat", ["monthly", "every 2 hours", "hourly"])
 def test_what_is_no_days_of_the_week_is_refused(repeat):
     with pytest.raises(ToolError, match="days of the week"):
-        _days(repeat)
+        repeat_days(repeat)
 
 
 async def test_one_that_comes_back_is_set_for_its_first_day():
