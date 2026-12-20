@@ -541,6 +541,26 @@ async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secu
     assert status == 413
 
 
+async def test_a_token_never_sent_keeps_no_one_else_out(secured, monkeypatch, tmp_path):
+    # Its length said and the token never sent: it kept the turn for as long as it stayed
+    # connected, and every other browser was told to try again later.
+    monkeypatch.setattr(dashboard_module, "SENDING_S", 0.5)
+    dashboard, ask = await secured(_engine(FakeAssistant("")))
+    trust = ssl.create_default_context(cafile=str(tmp_path / tls.CA_FILE))
+    answer, stalled = await asyncio.open_connection("127.0.0.1", dashboard.port, ssl=trust,
+                                                    server_hostname="hobo.local")
+    stalled.write(b"POST /login HTTP/1.1\r\nHost: hobo.local\r\nContent-Type: "
+                  b"application/json\r\nContent-Length: 40\r\n\r\n{\"tok")
+    await stalled.drain()
+    await asyncio.sleep(0.1)
+    try:
+        assert (await ask("/login", "POST", json={"token": "not-for-a-screen"}))[0] == 204
+        # And it is itself given up on, not kept.
+        assert (await asyncio.wait_for(answer.readline(), 2)).startswith(b"HTTP/1.1 408")
+    finally:
+        stalled.close()
+
+
 async def test_this_machine_needs_no_token_but_another_cannot_pass_for_it(secured, monkeypatch):
     _, ask = await secured(_engine(FakeAssistant("")))
     assert (await ask("/state", host="localhost"))[0] == 200

@@ -67,6 +67,9 @@ COOKIE_DAYS = 400
 WRONG_S = 1.0
 # The most a request may send: the token, in a line of JSON.
 MOST_SENT = 4096
+# How long the token may take to arrive. A line of JSON takes a moment; one sent more
+# slowly than this is given up on (aiohttp would wait for ever).
+SENDING_S = 5.0
 # What anyone may have without the token: the page, which then asks for it, and
 # the certificate to trust Hobo by.
 OPEN = {"/", "/login", "/hobo-ca.crt"}
@@ -364,12 +367,19 @@ class Dashboard:
             raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
         return web.Response(status=204)
 
-    async def _check_token(self, request: web.Request) -> None:
-        """Raises unless the request gives Hobo's token; slowly, if it gives another."""
+    @staticmethod
+    async def _given(request: web.Request) -> object:
+        """The token a request gives, read in at most `SENDING_S`."""
         try:
-            given = (await request.json())["token"]
+            async with asyncio.timeout(SENDING_S):
+                return (await request.json())["token"]
+        except TimeoutError:
+            raise web.HTTPRequestTimeout(text="The token took too long to send.") from None
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(text='Expected {"token": "..."}.') from None
+
+    async def _check_token(self, given: object) -> None:
+        """Raises unless `given` is Hobo's token; slowly, if it is another."""
         token = self.engine.cfg.server.token.encode("utf-8", "surrogatepass")
         if not (token and isinstance(given, str) and hmac.compare_digest(
                 given.encode("utf-8", "surrogatepass"), token)):
@@ -381,12 +391,15 @@ class Dashboard:
         that lets it see the rest. Changes nothing of Hobo's."""
         if not self.tls:
             raise web.HTTPNotFound  # this machine sees it without
+        # Read before the turn is taken: one that sent its length and never the token
+        # kept every other browser out for as long as it stayed connected.
+        given = await self._given(request)
         if self._trying:
             raise web.HTTPTooManyRequests(text="Another token is being tried: try again in a "
                                                "moment.")
         self._trying = True
         try:
-            await self._check_token(request)
+            await self._check_token(given)
         finally:
             self._trying = False
         response = web.Response(status=204)
