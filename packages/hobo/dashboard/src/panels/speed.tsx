@@ -1,4 +1,4 @@
-import { useId, useMemo, useSyncExternalStore } from "react"
+import { memo, useId, useSyncExternalStore } from "react"
 import {
   Area,
   CartesianGrid,
@@ -17,7 +17,7 @@ import {
   ChartTooltip,
   type ChartConfig,
 } from "@/components/ui/chart"
-import { clock, median, ms } from "@/lib/format"
+import { clock, hhmm, median, ms } from "@/lib/format"
 import type { Turn } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -60,16 +60,18 @@ const SAID: Record<(typeof ROWS)[number], string> = {
 const NARROW = "(width < 40rem)"
 const ON_A_PHONE = 25
 
+// Made once: given another at each drawing, React would stop following the window and
+// follow it anew every time.
+function followNarrow(changed: () => void) {
+  const query = window.matchMedia(NARROW)
+  query.addEventListener("change", changed)
+  return () => query.removeEventListener("change", changed)
+}
+const isNarrow = () => window.matchMedia(NARROW).matches
+
 /** Whether the screen is narrow, followed as the window is resized or turned. */
 function useNarrow() {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = window.matchMedia(NARROW)
-      query.addEventListener("change", changed)
-      return () => query.removeEventListener("change", changed)
-    },
-    () => window.matchMedia(NARROW).matches
-  )
+  return useSyncExternalStore(followNarrow, isNarrow)
 }
 
 type Point = {
@@ -144,31 +146,26 @@ function Figure({ label, children }: { label: string; children: string }) {
  * after it when rude mode's groan is said at once to cover a look, and the ring stands
  * above the line. A phone shows the latest half of the turns, so that each still has
  * room to be told apart. */
-export function Speed({ turns }: { turns: Turn[] }) {
+export const Speed = memo(function Speed({ turns }: { turns: Turn[] }) {
   const narrow = useNarrow()
   // The fills' ids are the page's, not the chart's: "first" alone could be another's.
   const ids = useId()
-  // The page is drawn anew every second; the chart only when a turn has been added.
-  const latest = turns[0]?.at
-  const points = useMemo<Point[]>(
-    () =>
-      turns
-        .slice(0, narrow ? ON_A_PHONE : undefined)
-        .map((t) => {
-          const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)
-          return {
-            at: t.at,
-            heard: t.heard,
-            hearing: t.stt_ms,
-            thinking: first - t.stt_ms,
-            first,
-            done: t.done_ms ?? null,
-          }
-        })
-        .reverse(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [latest, turns.length, narrow]
-  )
+  // The page is drawn anew every second, for its clock. The chart is not (`memo`): only
+  // when Hobo sends the turns anew, as one is added, or the screen turns narrow or wide.
+  const points: Point[] = turns
+    .slice(0, narrow ? ON_A_PHONE : undefined)
+    .map((t) => {
+      const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)
+      return {
+        at: t.at,
+        heard: t.heard,
+        hearing: t.stt_ms,
+        thinking: first - t.stt_ms,
+        first,
+        done: t.done_ms ?? null,
+      }
+    })
+    .reverse()
   const typical = median(points.map((p) => p.first))
   if (points.length < 2 || typical == null) return null
   return (
@@ -223,7 +220,9 @@ export function Speed({ turns }: { turns: Turn[] }) {
             <CartesianGrid vertical={false} strokeOpacity={0.5} />
             <XAxis
               dataKey="at"
-              tickFormatter={(at: number) => clock(at).slice(0, 5)}
+              // Not `clock` cut to five letters: where the hour has one
+              // digit, as in Japanese, that kept the colon after the minutes.
+              tickFormatter={hhmm}
               tickLine={false}
               axisLine={false}
               minTickGap={60}
@@ -289,4 +288,4 @@ export function Speed({ turns }: { turns: Turn[] }) {
       </CardContent>
     </Card>
   )
-}
+})

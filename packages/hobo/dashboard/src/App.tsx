@@ -106,6 +106,9 @@ export function App() {
   return <Dashboard onRefused={refused} />
 }
 
+/** Drawn anew every second, for Hobo's clock. The parts that do not count time are
+ * `memo`, drawn again only when Hobo sends what they show anew: what is not sent keeps
+ * its place in the state as it was. */
 function Dashboard({ onRefused }: { onRefused: () => void }) {
   const { state, live } = useHobo(onRefused)
   return (

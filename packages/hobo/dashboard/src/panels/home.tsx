@@ -5,6 +5,7 @@ import {
   TriangleAlert,
   Volume2,
 } from "lucide-react"
+import { memo } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -106,7 +107,7 @@ function OneRoom({ room }: { room: Room }) {
   )
 }
 
-export function Home({ home }: { home: State["home"] }) {
+export const Home = memo(function Home({ home }: { home: State["home"] }) {
   return (
     <Panel title="Home">
       <div className="grid gap-4">
@@ -128,7 +129,7 @@ export function Home({ home }: { home: State["home"] }) {
       </div>
     </Panel>
   )
-}
+})
 
 type Group = { title: string; artist: string; rooms: string[] }
 
@@ -147,7 +148,7 @@ function groups(rooms: Room[]): Group[] {
 }
 
 /** What the speakers play and where. Not shown in a home without speakers. */
-export function Playing({ rooms }: { rooms: Room[] }) {
+export const Playing = memo(function Playing({ rooms }: { rooms: Room[] }) {
   if (!rooms.some((room) => room.music)) return null
   const playing = groups(rooms)
   return (
@@ -181,10 +182,10 @@ export function Playing({ rooms }: { rooms: Room[] }) {
       )}
     </Panel>
   )
-}
+})
 
 /** What the model can do: the tools it is given, by name. */
-export function Tools({ tools }: { tools: string[] }) {
+export const Tools = memo(function Tools({ tools }: { tools: string[] }) {
   return (
     <Panel
       title="Tools"
@@ -209,4 +210,4 @@ export function Tools({ tools }: { tools: string[] }) {
       )}
     </Panel>
   )
-}
+})

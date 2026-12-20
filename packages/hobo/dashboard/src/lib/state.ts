@@ -54,6 +54,8 @@ export type Talk = {
 export type Call = {
   name: string
   ok: boolean
+  /** By name. A turn kept from before Hobo refused any other (`_run_tool` in `llm.py`)
+   * may hold a string, a list or null. */
   arguments: Record<string, unknown>
   /** What the tool answered the model, cut short if it was long. */
   result: string
@@ -177,8 +179,9 @@ const AGAIN_MS = 5_000
 /** What Hobo last sent of each part, and whether its stream (`/events`) is open and
  * being written to. Hobo sends everything when the stream opens, then each part as it
  * changes and the lines the log has gained. What was last shown stays up while Hobo is
- * away; the browser opens the stream again by itself, and this page one gone silent or
- * given up on. `onRefused` is called when Hobo asks for its token instead.
+ * away; the browser opens the stream again by itself, and this page one gone silent,
+ * given up on, or that sent what it could not read. `onRefused` is called when Hobo asks
+ * for its token instead.
  *
  * `now` is Hobo's clock, ticking here between its messages: timers count down by it
  * whatever this machine's own clock says. */
@@ -195,7 +198,7 @@ export function useHobo(onRefused: () => void): {
   useEffect(() => {
     let stream: EventSource
     let heard = 0 // Date.now() when the stream last said anything
-    let shut = 0 // Date.now() when the browser gave up on it
+    let shut = 0 // Date.now() when the browser, or this page, gave up on it
     // The first message of a stream holds everything, the log from its start.
     let first = true
     const open = () => {
@@ -221,9 +224,25 @@ export function useHobo(onRefused: () => void): {
         )
       }
       stream.onmessage = (message) => {
+        let news: Partial<State>
+        try {
+          news = JSON.parse(message.data)
+        } catch (error) {
+          // What it held is not sent again until it changes, and the message after, of
+          // the changes alone, is no whole to start from: one taken as the first left
+          // every part empty. Opened anew a while later, as one the browser gave up on,
+          // the stream begins with everything again.
+          console.error("Hobo sent what is not JSON:", error)
+          setLive(false)
+          stream.close()
+          shut = Date.now()
+          return
+        }
         heard = Date.now()
         setLive(true)
-        const news: Partial<State> = JSON.parse(message.data)
+        // Not at the next tick: back after a while, Hobo's timers were counted for a
+        // moment from when it went away.
+        setNow(Date.now() / 1000)
         const whole = first
         first = false
         if (news.now != null) setAhead(news.now - Date.now() / 1000)

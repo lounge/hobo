@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react"
+import { memo } from "react"
 
 import {
   Collapsible,
@@ -14,7 +15,13 @@ import { Empty, Panel } from "./panel"
 
 /** One tool call: what it was asked, what it answered and how long it took. */
 function Detail({ call }: { call: Call }) {
-  const asked = Object.entries(call.arguments)
+  // Anything but an object, as it came: as entries, a string was listed letter by
+  // letter, and null took the panel down.
+  const named =
+    typeof call.arguments === "object" &&
+    call.arguments !== null &&
+    !Array.isArray(call.arguments)
+  const asked = named ? Object.entries(call.arguments) : []
   return (
     <div className="rounded-lg bg-muted/50 p-3">
       <div className="flex items-baseline gap-2">
@@ -35,6 +42,11 @@ function Detail({ call }: { call: Call }) {
             </div>
           ))}
         </dl>
+      )}
+      {!named && (
+        <div className="mt-1.5 font-mono text-xs wrap-anywhere">
+          {JSON.stringify(call.arguments)}
+        </div>
       )}
       <pre className="mt-1.5 max-h-40 overflow-auto font-mono text-xs whitespace-pre-wrap text-muted-foreground">
         {call.result}
@@ -139,7 +151,7 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
   )
 }
 
-export function Turns({ turns }: { turns: Turn[] }) {
+export const Turns = memo(function Turns({ turns }: { turns: Turn[] }) {
   const longest = Math.max(1, ...turns.map((t) => t.total_ms))
   return (
     <Panel
@@ -166,4 +178,4 @@ export function Turns({ turns }: { turns: Turn[] }) {
       )}
     </Panel>
   )
-}
+})

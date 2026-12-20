@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { memo, useLayoutEffect, useRef, useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -24,7 +24,7 @@ const LEVELS: Record<string, (level: string) => boolean> = {
 // As near the end as this counts as being at it.
 const NEAR_PX = 30
 
-export function Log({ lines }: { lines: LogLine[] }) {
+export const Log = memo(function Log({ lines }: { lines: LogLine[] }) {
   const [level, setLevel] = useState("all")
   const [words, setWords] = useState("")
   const area = useRef<HTMLDivElement>(null)
@@ -118,4 +118,4 @@ export function Log({ lines }: { lines: LogLine[] }) {
       </ScrollArea>
     </Panel>
   )
-}
+})
