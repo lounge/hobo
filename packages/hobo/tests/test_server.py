@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import socket
 import ssl
 from types import SimpleNamespace as NS
@@ -324,6 +325,21 @@ async def test_a_bindle_names_the_room_it_is_in(monkeypatch):
         assert ws.sent == [{"type": "ready"}]
     # Commands that name no room are for it; one that is no name is none.
     assert rooms == ["kitchen", "", ""]
+
+
+async def test_hobos_rooms_put_a_bindle_in_one_over_the_room_it_says(monkeypatch, caplog):
+    # A board says the room it was set up with, which is in its flash. Carried to another,
+    # it is there by [rooms], read as each bindle connects: without flashing it again.
+    rooms, kept = [], {"board": "Kitchen"}
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, **has: rooms.append(
+        has["room"]) or NS(close=lambda: asyncio.sleep(0)))
+    with caplog.at_level(logging.INFO, logger="hobo"):
+        for name in ("board", "mac", "board"):
+            await handle(FakeSocket(encode(Msg.HELLO, id=name, room="Bedroom")), _engine(),
+                         rooms=lambda: dict(kept))
+            kept["board"] = "Hall"  # moved again, and powered up there
+    assert rooms == ["Kitchen", "Bedroom", "Hall"]
+    assert "[board] connected, in Hall ([rooms]: it says Bedroom)" in caplog.text
 
 
 async def test_hobo_knows_which_bindles_are_connected_and_rings_what_waited_for_one():

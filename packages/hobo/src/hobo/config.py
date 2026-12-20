@@ -176,9 +176,11 @@ def _read(path: Path) -> dict:
 
 # Each bindle's own token, by its `id`, in secrets.toml (`bindle_token`).
 BINDLES = "bindles"
+# The room of each bindle Hobo is told of, by its `id`, over the room it says (`bindle_rooms`).
+ROOMS = "rooms"
 # The sections the files may have beside Hobo's own: the bindle's, which reads the same
-# files on Hobo's machine, and the bindles' own tokens.
-OTHERS = {"bindle", BINDLES}
+# files on Hobo's machine, the bindles' own tokens, and their rooms.
+OTHERS = {"bindle", BINDLES, ROOMS}
 
 
 def _fits(value, hint) -> bool:
@@ -250,6 +252,12 @@ def load_config() -> Config:
         music=dict(settings.get("music", {})),
         news=dict(settings.get("news", {})),
     )
+    for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
+        rooms = table.get(ROOMS, {})
+        if not isinstance(rooms, dict) or not all(isinstance(r, str) for r in rooms.values()):
+            # Said as Hobo starts: read again as each bindle connects, it would be passed over.
+            raise ConfigError(f"[{ROOMS}] in {d / file} is to give bindles their rooms, each "
+                              'by its id, in quotes: kitchen-board = "Kitchen"')
     token = cfg.server.token
     if token != token.strip():
         # Taken as it is, a token of spaces let anyone in who sent spaces; and a bindle
@@ -274,6 +282,22 @@ def bindle_tokens() -> dict[str, str]:
     if not isinstance(table, dict):
         return {}
     return {str(k): v for k, v in table.items() if isinstance(v, str) and v}
+
+
+def bindle_rooms() -> dict[str, str]:
+    """The rooms [rooms] puts bindles in, by their `id`, over the room each says: a board
+    says the one it was set up with, which is in its flash. Read anew each time, so that a
+    board carried to another room is in it once it starts up there, with neither the board
+    set up again nor Hobo restarted."""
+    rooms = {}
+    for name in ("config.toml", "secrets.toml"):
+        try:
+            table = _read(config_dir() / name).get(ROOMS, {})
+        except (OSError, ConfigError):
+            continue  # being edited, as for the tokens: the bindle's own room is taken
+        if isinstance(table, dict):
+            rooms |= {str(k): r.strip() for k, r in table.items() if isinstance(r, str)}
+    return rooms
 
 
 def bindle_token(bindle: str, new: bool = False) -> str:

@@ -244,7 +244,8 @@ def main(argv: list[str] | None = None) -> None:
                     "chime it listens with and how bright its lights are. The Wi-Fi "
                     "password is asked for.")
     p.add_argument("id", help="the bindle's name; each needs its own")
-    p.add_argument("--room", default="", help="its room, as [bindle] room")
+    p.add_argument("--room", default="",
+                   help="its room, as [bindle] room; Hobo's [rooms] can put it in another")
     p.add_argument("--wifi", required=True, metavar="NETWORK", help="the Wi-Fi it joins")
     p.add_argument("--open", action="store_true",
                    help="the Wi-Fi has no password: none is asked for")

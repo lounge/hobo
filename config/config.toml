@@ -107,6 +107,12 @@ camera = 1              # the camera "what do you see?" looks through: its numbe
                         # A picture is taken only when asked for. Remove the line
                         # for no camera
 
+[rooms]
+# Each bindle's room, by its id, over the room it says itself: a board says the one
+# hobo-board-setup --room gave it. Read as each bindle connects, so a board carried to
+# another room is there once it starts up in it: no flashing, and no restarting Hobo.
+# "Bedroom" = "Living room"
+
 [vision]
 model = "qwen3.5-35b-a3b"   # the model that looks at the picture, on the same server as
                             # the one that talks: here that one, which sees better than

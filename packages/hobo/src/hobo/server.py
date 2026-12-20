@@ -14,7 +14,7 @@ from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
 
 from . import tls
-from .config import Config, ServerConfig, bindle_tokens, config_dir, load_config
+from .config import Config, ServerConfig, bindle_rooms, bindle_tokens, config_dir, load_config
 from .devices import connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
@@ -107,8 +107,10 @@ async def _greeted(ws, door: Door) -> dict | None:
     return None
 
 
-async def handle(ws, engine: Engine, door: Door | None = None) -> None:
-    """Serve one bindle until it disconnects."""
+async def handle(ws, engine: Engine, door: Door | None = None,
+                 rooms: Callable[[], dict[str, str]] = dict) -> None:
+    """Serve one bindle until it disconnects. `rooms`: the rooms Hobo puts bindles in, by
+    their id, over the one each says ([rooms], `bindle_rooms`), read as each connects."""
     door = door or Door(engine.cfg.server)
     if door.unknown >= MOST_UNKNOWN:
         await ws.close(1013, "busy: try again")
@@ -122,13 +124,15 @@ async def handle(ws, engine: Engine, door: Door | None = None) -> None:
         return
 
     name = str(hello.get("id", "bindle"))
-    room = hello.get("room")
-    room = room.strip() if isinstance(room, str) else ""
+    said = hello.get("room")
+    said = said.strip() if isinstance(said, str) else ""
+    room = rooms().get(name, said)
     wake_word = hello.get("wake_word")
     session = Session(engine, ws.send, name, camera=bool(hello.get("camera")), room=room,
                       wake_word=wake_word if isinstance(wake_word, str) else "")
     await ws.send(encode(Msg.READY))
-    log.info("[%s] connected%s", name, f", in {room}" if room else "")
+    log.info("[%s] connected%s%s", name, f", in {room}" if room else "",
+             f" ([rooms]: it says {said or 'none'})" if room != said else "")
     if name in engine.sessions:
         # The newer is the one asked for pictures and given timers. Right for a bindle
         # come back before its old connection was found to have gone; for two of one
@@ -240,17 +244,19 @@ async def build_engine(cfg: Config, dry_run: bool = False):
 
 
 def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None = None,
-           own_tokens: Callable[[], dict[str, str]] = dict):
+           own_tokens: Callable[[], dict[str, str]] = dict,
+           rooms: Callable[[], dict[str, str]] = dict):
     """The WebSocket server, to use as `async with`; over TLS if given a context.
-    `own_tokens`: the bindles' own tokens (see `Door`), read at each connection."""
+    `own_tokens`: the bindles' own tokens (see `Door`), and `rooms` the rooms Hobo puts
+    them in (see `handle`), each read at each connection."""
     import websockets
 
     door = Door(engine.cfg.server, own_tokens, engine.turned_away)
     # A bindle sends no Origin header; a browser always does, and lets any web page
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
-    return websockets.serve(lambda ws: handle(ws, engine, door), host, port, max_size=2**22,
-                            origins=[None], ssl=secure)
+    return websockets.serve(lambda ws: handle(ws, engine, door, rooms), host, port,
+                            max_size=2**22, origins=[None], ssl=secure)
 
 
 async def supervised(what: str, job: Callable[[], Awaitable[None]]) -> None:
@@ -344,7 +350,7 @@ async def serve(cfg: Config, dry_run: bool) -> None:
         # Before the bindles are let in, so that its log has them connecting.
         dashboard = await _dashboard(engine, home, dry_run, secure)
         bindles = secure if beyond_this_machine(s.host) else None
-        async with listen(engine, s.host, s.port, bindles, bindle_tokens):
+        async with listen(engine, s.host, s.port, bindles, bindle_tokens, bindle_rooms):
             log.info("listening on %s://%s:%d%s", "wss" if bindles else "ws", s.host, s.port,
                      " (pretend home)" if dry_run else "")
             # In the background: a model that is still loading must not keep the

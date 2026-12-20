@@ -4,7 +4,7 @@ cannot go by."""
 import logging
 
 import pytest
-from hobo.config import ConfigError, load_config
+from hobo.config import ConfigError, bindle_rooms, load_config
 
 
 def _files(tmp_path, monkeypatch, config="", secrets=""):
@@ -76,3 +76,22 @@ def test_a_secrets_file_broken_while_hobo_runs_lets_no_own_token_in_and_stops_no
     assert bindle_tokens() == {"kitchen": "its own"}
     (tmp_path / "secrets.toml").write_text('[bindles\nkitchen = "its own"\n')
     assert bindle_tokens() == {}
+
+
+def test_the_rooms_of_bindles_are_read_anew_and_a_broken_file_stops_nothing(
+        tmp_path, monkeypatch, caplog):
+    # Read as each bindle connects, as the tokens are: a board carried to another room
+    # is there once [rooms] says so, without Hobo being restarted.
+    _files(tmp_path, monkeypatch, '[rooms]\nboard = " Kitchen "\n"the hall" = "Hall"\n')
+    with caplog.at_level(logging.WARNING):
+        load_config()
+    assert "[rooms]" not in caplog.text  # a section Hobo reads
+    assert bindle_rooms() == {"board": "Kitchen", "the hall": "Hall"}
+    (tmp_path / "config.toml").write_text('[rooms\nboard = "Kitchen"\n')
+    assert bindle_rooms() == {}  # each bindle's own, until the file can be read again
+
+
+def test_a_room_that_is_no_name_is_said_as_hobo_starts(tmp_path, monkeypatch):
+    _files(tmp_path, monkeypatch, "[rooms]\nboard = 7\n")
+    with pytest.raises(ConfigError, match=r"\[rooms\] in .*config.toml is to give bindles"):
+        load_config()
