@@ -427,7 +427,10 @@ void bindle_run(const settings_t *s) {
                 link_stop();
                 ESP_LOGE(TAG, "turned away: Hobo's token is not this one. Set the board up "
                          "again with hobo-board-setup");
-                return;
+                // Not returned from: this is app_main's task, which ESP-IDF deletes when
+                // app_main returns, and the microphone's task, once Hobo has been there,
+                // goes on telling it of each frame.
+                vTaskSuspend(NULL);
             }
         }
         while (audio_heard(s_frame)) {

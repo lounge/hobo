@@ -12,6 +12,7 @@ Skipped without ESP-IDF and its QEMU (`firmware/README.md`). It builds the firmw
 which takes minutes the first time and a second or two after."""
 
 import asyncio
+import contextlib
 import logging
 import re
 import shutil
@@ -87,6 +88,13 @@ class Board:
         except TimeoutError:
             pass
         raise AssertionError(f"the board never said {text!r}:\n{self.log}")
+
+    async def read_for(self, seconds: float) -> None:
+        """Take in what the board says for `seconds`."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                while line := await self.run.stdout.readline():
+                    self.lines.append(COLOURS.sub("", line.decode(errors="replace")))
 
     async def type(self, line: str) -> None:
         self.run.stdin.write(f"{line}\r".encode())
@@ -306,14 +314,21 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
             nobody.bind(("127.0.0.1", 0))
             early_url = f"wss://{HOBO_AT}:{nobody.getsockname()[1]}"
         early = partial(_flash, name="qemu-early", authority=authority.folder, url=early_url)
-        wrong_token, wrong_authority, too_early = await asyncio.gather(
+        wrong_token, wrong_authority, too_early, later = await asyncio.gather(
             run("qemu-token", authority.folder, "not Hobo's token", "turned away"),
             run("qemu-authority", stranger, TOKEN, "vouches for"),
-            _early(firmware, early, tmp_path / "qemu-early"))
+            _early(firmware, early, tmp_path / "qemu-early"),
+            _turned_away_later(firmware, tmp_path, authority))
 
     # A wrong token: Hobo said so, and the board stopped, as the Python bindle does.
     assert "bindle: Hobo: not authorized" in wrong_token
     assert "bindle: turned away" in wrong_token
+    # Turned away by a Hobo whose token has changed since it let the board in: stopped there
+    # too, without returning from app_main, whose task ESP-IDF then deletes while the
+    # microphone's task, started once Hobo was there, goes on telling it of each frame.
+    assert "bindle: turned away" in later
+    assert "Returned from app_main" not in later
+    assert "Guru Meditation" not in later and later.count("ESP-ROM:") == 1, later
     # Another authority: the board would not connect, so Hobo never had its hello.
     assert "is not one its hobo-ca.pem vouches for" in wrong_authority
     assert "connected to wss://" not in wrong_authority
@@ -321,6 +336,25 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
     assert "[qemu-authority]" not in caplog.text
     # Nothing there yet: it says it will try again, and blames no certificate.
     assert "vouches for" not in too_early
+
+
+async def _turned_away_later(firmware, tmp_path, authority):
+    """A board let in by Hobo, and turned away when Hobo starts again with a new token: its
+    log, for a few seconds after."""
+    with socket.socket() as free:  # one port for both Hobos
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    flash = _flash(firmware, "qemu-later", authority.folder, f"wss://{HOBO_AT}:{port}")
+    async with _board(flash, tmp_path / "qemu-later") as on_board:
+        async with listen(_hobo().engine, "127.0.0.1", port, authority.tls):
+            await on_board.until("bindle: idle")  # let in, and hearing
+        await on_board.until("Hobo closed the connection: trying again")
+        changed = _hobo()
+        changed.engine.cfg.server.token = "Hobo's new token"
+        async with listen(changed.engine, "127.0.0.1", port, authority.tls):
+            await on_board.until("turned away")
+            await on_board.read_for(3)
+    return on_board.log
 
 
 async def _early(firmware, flash, folder):

@@ -4,7 +4,7 @@
 
 #include "settings.h"
 
-// Serve Hobo, in the calling task, which needs 8 KB of stack: it sends over TLS. Returns
-// only if Hobo turns the bindle away (its token is not Hobo's), as the Python bindle stops
-// then: it would be turned away every time.
+// Serve Hobo, in the calling task, which needs 8 KB of stack: it sends over TLS. Never
+// returns. If Hobo turns the bindle away (its token is not Hobo's) it stops serving and
+// waits there, as the Python bindle stops then: it would be turned away every time.
 void bindle_run(const settings_t *s);
