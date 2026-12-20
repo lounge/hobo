@@ -275,7 +275,7 @@ class FakeSpotify:
             return [i for i in items if words & set(
                 f"{i.title} {self.RELATED.get(i.title, '')}".lower().split())][:count]
         found = match_name(query, items, lambda i: i.title)
-        return [found] if found else []
+        return [found][:count] if found else []
 
     def tracks(self, item: Item, shuffle: bool) -> Iterator[list[str]]:
         # In parts, as the real one gives them. Everything here is short: one part.

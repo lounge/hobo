@@ -6,16 +6,18 @@ PLAYLIST = Item("playlist", "Everything", "spotify:playlist:everything")
 ALBUM = Item("album", "Box Set", "spotify:album:box")
 
 
-def _library(tracks: int, unplayable: frozenset[int] = frozenset()):
-    """A library whose every album and playlist holds `tracks` tracks, and the requests made."""
+def _library(tracks: int, unplayable: frozenset[int] = frozenset(),
+             episodes: frozenset[int] = frozenset()):
+    """A library whose every album and playlist holds `tracks` tracks, and the requests made.
+    Those numbered in `episodes` are a podcast's, which is no music to play."""
     asked: list[tuple[int, int]] = []
 
     def call(method: str, args: list) -> dict:
         args = dict(args)
         index, count = args["index"], min(args["count"], PAGE)
         asked.append((index, count))
-        page = [{"itemType": "track", "title": f"Track {n}", "id": f"spotify:track:{n}",
-                 "trackMetadata": {"canPlay": n not in unplayable}}
+        page = [{"itemType": "episode" if n in episodes else "track", "title": f"Track {n}",
+                 "id": f"spotify:track:{n}", "trackMetadata": {"canPlay": n not in unplayable}}
                 for n in range(index, min(index + count, tracks))]
         # As the service does: one result is not wrapped in a list.
         return {"getMetadataResult": {"total": tracks,
@@ -78,3 +80,13 @@ def test_a_song_is_itself():
     song = Item("track", "Free Bird", "spotify:track:free")
     assert list(library.tracks(song, shuffle=True)) == [["spotify:track:free"]]
     assert asked == []
+
+
+def test_what_is_left_out_of_a_page_does_not_have_the_next_read_twice():
+    library, asked = _library(250, episodes=frozenset({3, 120}))
+    ids = [t for part in library.tracks(ALBUM, shuffle=False) for t in part]
+    assert len(ids) == len(set(ids)) == 248
+    assert asked == [(0, PAGE), (100, PAGE), (200, PAGE)]
+    library, _ = _library(250, episodes=frozenset({3, 120}))
+    titles = [p.title for p in library.playlists()]  # here, a playlist for each "track"
+    assert len(titles) == len(set(titles))

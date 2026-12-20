@@ -73,36 +73,48 @@ class SpotifyLibrary:
         return library
 
     @staticmethod
-    def _items(result: dict) -> list[Item]:
+    def _entries(result: dict) -> list[dict]:
+        """Everything in a result, of any kind."""
         out = []
         for key in ("mediaCollection", "mediaMetadata"):
             entries = result.get(key) or []
-            if isinstance(entries, dict):  # a single result is not wrapped in a list
-                entries = [entries]
-            for m in entries:
-                if m.get("itemType") in ("playlist", "album", "artist", "track"):
-                    track = m.get("trackMetadata") or {}
-                    out.append(Item(
-                        m["itemType"], m.get("title", ""), m["id"],
-                        m.get("artist") or track.get("artist", ""),
-                        str(track.get("canPlay", "true")).lower() != "false",
-                    ))
+            out += [entries] if isinstance(entries, dict) else entries  # one is not in a list
         return out
 
-    def _browse(self, id: str, index: int = 0, count: int = PAGE) -> tuple[int, list[Item]]:
+    @classmethod
+    def _items(cls, result: dict) -> list[Item]:
+        """What in a result can be played: not a podcast's episode, nor a folder."""
+        out = []
+        for m in cls._entries(result):
+            if m.get("itemType") in ("playlist", "album", "artist", "track"):
+                track = m.get("trackMetadata") or {}
+                out.append(Item(
+                    m["itemType"], m.get("title", ""), m["id"],
+                    m.get("artist") or track.get("artist", ""),
+                    str(track.get("canPlay", "true")).lower() != "false",
+                ))
+        return out
+
+    def _browse(self, id: str, index: int = 0,
+                count: int = PAGE) -> tuple[int, int, list[Item]]:
+        """How many there are in all, how many this page read, and what in it can be
+        played. The next page starts after what was read, not after what was kept: a
+        playlist with an episode in it was read again from before it, twice over."""
         result = self._ms.soap_client.call(
             "getMetadata", [("id", id), ("index", index), ("count", count), ("recursive", 0)]
         )["getMetadataResult"]
-        return int(result.get("total") or 0), self._items(result)
+        return int(result.get("total") or 0), len(self._entries(result)), self._items(result)
 
     def playlists(self, refresh: bool = False) -> list[Item]:
         """The user's own and followed playlists."""
         if self._playlists is None or refresh:
             items: list[Item] = []
+            start = 0
             while True:
-                total, page = self._browse("playlists", len(items))
+                total, read, page = self._browse("playlists", start)
                 items += page
-                if not page or len(items) >= total:
+                start += read
+                if not read or start >= total:
                     break
             self._playlists = items
         return self._playlists
@@ -130,8 +142,8 @@ class SpotifyLibrary:
         container = item.id.replace("spotify:artist:", "spotify:artistTopTracks:")
 
         def playable(start: int, count: int = PAGE) -> tuple[int, int, list[str]]:
-            total, page = self._browse(container, start, count)
-            return total, len(page), [t.id for t in page if t.kind == "track" and t.playable]
+            total, read, page = self._browse(container, start, count)
+            return total, read, [t.id for t in page if t.kind == "track" and t.playable]
 
         if not shuffle:
             start = 0
