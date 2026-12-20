@@ -107,9 +107,12 @@ static void start(const settings_t *s) {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_address, NULL));
+    // Copied whole, and without their end where they fill their fields: a name of 32 bytes,
+    // and a key of 64 hex digits, which Wi-Fi tells from a passphrase by its length.
     wifi_config_t config = {0};
-    strlcpy((char *)config.sta.ssid, s->wifi_ssid, sizeof(config.sta.ssid));
-    strlcpy((char *)config.sta.password, s->wifi_pass, sizeof(config.sta.password));
+    memcpy(config.sta.ssid, s->wifi_ssid, strnlen(s->wifi_ssid, sizeof(config.sta.ssid)));
+    memcpy(config.sta.password, s->wifi_pass,
+           strnlen(s->wifi_pass, sizeof(config.sta.password)));
     config.sta.threshold.authmode = s->wifi_pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
