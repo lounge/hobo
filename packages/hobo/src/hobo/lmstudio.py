@@ -150,10 +150,17 @@ class Keeper:
         try:
             if instance:
                 await self._post(http, "unload", {"instance_id": instance["id"]}, 30)
-            loaded = await self._post(http, "load", body, LOAD_TIMEOUT_S)
+            try:
+                loaded = await self._post(http, "load", body, LOAD_TIMEOUT_S)
+            except Refused:
+                # LM Studio's own no to the load. Not anything else, which says nothing of
+                # the context (LM Studio quitting as it loads, a load that took too long,
+                # an unload that failed): taken for a no, it left the model with LM
+                # Studio's 4096 tokens until Hobo was started again.
+                if context:
+                    self._refused.add(model)
+                raise
         except (aiohttp.ClientError, TimeoutError, Refused) as e:
-            if context:
-                self._refused.add(model)
             self._warn(model, "LM Studio could not load %s%s: %s", model,
                        f" with {context} tokens of context" if context else "", e)
             return None

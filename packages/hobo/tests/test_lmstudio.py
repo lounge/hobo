@@ -17,6 +17,8 @@ class FakeLMStudio:
         self.loaded = {name.replace("_", "/"): context for name, context in loaded.items()}
         self.asked: list[tuple] = []
         self.refuse = 0  # loads with more context than this are refused; 0: none are
+        # Requests cut off once each, by kind ("load", "unload"), as when LM Studio quits.
+        self.cut_off: list[str] = []
         self.headers: list[str] = []
         self.app = web.Application()
         self.app.router.add_get("/api/v1/models", self.models)
@@ -31,9 +33,18 @@ class FakeLMStudio:
             ] if context else []}
             for key, context in self.loaded.items()]})
 
+    def _cuts_off(self, request, kind: str) -> bool:
+        if kind not in self.cut_off:
+            return False
+        self.cut_off.remove(kind)
+        request.transport.abort()
+        return True
+
     async def load(self, request):
         body = await request.json()
         self.asked.append(("load", body["model"], body.get("context_length")))
+        if self._cuts_off(request, "load"):
+            return web.Response()
         context = body.get("context_length", 4096)
         if self.refuse and context > self.refuse:
             return web.json_response({"error": {"message": "not enough memory"}}, status=400)
@@ -44,6 +55,8 @@ class FakeLMStudio:
     async def unload(self, request):
         body = await request.json()
         self.asked.append(("unload", body["instance_id"]))
+        if self._cuts_off(request, "unload"):
+            return web.Response()
         self.loaded[body["instance_id"]] = None
         return web.json_response({"instance_id": body["instance_id"]})
 
@@ -138,6 +151,21 @@ async def test_a_load_refused_is_warned_of_once_and_not_unloaded_for_again(serve
     assert cfg.llm.context == 4096
     assert caplog.text.count("could not load q/talk with 16384 tokens of context: 400 not "
                              "enough memory\n") == 1
+
+
+@pytest.mark.parametrize("cut_off", ["load", "unload"])
+async def test_a_load_cut_off_is_tried_again_with_the_context_asked_for(serve, cut_off):
+    # LM Studio quit as it loaded the model, say. Taken for a no to the context, it left
+    # the model loaded with LM Studio's 4096 tokens until Hobo was started again.
+    lm = FakeLMStudio(q_talk=4096, q_look=4096)
+    lm.cut_off = [cut_off]
+    cfg = await serve(lm.app)
+    keeper = Keeper(cfg)
+    await keeper.check()
+    lm.loaded["q/talk"] = None  # LM Studio started again
+    await keeper.check()
+    assert lm.asked[-1] == ("load", "q/talk", CONTEXT)
+    assert cfg.llm.context == CONTEXT
 
 
 async def test_one_model_for_both_is_loaded_once(serve):
