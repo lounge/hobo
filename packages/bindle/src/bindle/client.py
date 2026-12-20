@@ -260,9 +260,12 @@ class Bindle:
         if connect is None:
             import websockets
 
+            # Once: a certificate authority that cannot be read is no lost link, to be
+            # tried every two seconds for ever (`main` says so before it starts).
+            secure = encryption(self.cfg)
+
             def connect():
-                return websockets.connect(self.cfg.hobo_url, max_size=2**22,
-                                          **encryption(self.cfg))
+                return websockets.connect(self.cfg.hobo_url, max_size=2**22, **secure)
 
         while True:
             try:

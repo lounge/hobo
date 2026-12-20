@@ -6,11 +6,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import ssl
 import sys
 
 from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
-from .client import Bindle, TurnedAway, in_the_clear_to_another_machine
+from .client import Bindle, TurnedAway, encryption, in_the_clear_to_another_machine
 from .config import load_config
 from .wakeword import load, phrase
 
@@ -23,6 +24,12 @@ async def _run(args: argparse.Namespace) -> str | None:
     if in_the_clear_to_another_machine(cfg.hobo_url):
         raise SystemExit(f"{cfg.hobo_url} would send the token unencrypted: Hobo on another "
                          "machine is reached over wss://, as in wss://hobo.local:8765")
+    try:
+        encryption(cfg)
+    except (OSError, ssl.SSLError) as e:
+        raise SystemExit(f"Hobo's certificate authority {cfg.ca} cannot be read ({e}): copy "
+                         "Hobo's config/hobo-ca.pem into this machine's config folder, or set "
+                         "`ca` under [bindle] to where it is.") from None
     wake = load(cfg.wake_word, cfg.wake_threshold)
     if args.wav_in:
         audio = WavAudio(args.wav_in, args.wav_out)
