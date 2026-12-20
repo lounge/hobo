@@ -466,7 +466,8 @@ class Info:
             raise ToolError(f"Got no usable answer from {what}.", final=True) from None
 
     async def get_weather(self, when: str | None = "today", place: str | None = "") -> str:
-        when, place = when or "today", place or ""  # a model may send null for "left out"
+        # A model may send null for "left out", and a number for a place with one in it.
+        when, place = when or "today", str(place or "")
         if when not in WHEN:
             raise ToolError(f"Unknown 'when': {when}. Use one of: {', '.join(WHEN)}")
         latitude, longitude, where = self.weather.latitude, self.weather.longitude, ""
@@ -565,7 +566,7 @@ class Info:
         return found
 
     async def read_more(self, item: str) -> str:
-        found = self._find(item)
+        found = self._find(str(item))  # "the headline's number" may come as a number: 2
         if isinstance(found, str):
             pages = (await self._json("Wikipedia", WIKIPEDIA_URL, {
                 "action": "query", "format": "json", "titles": found, "prop": "extracts",

@@ -192,6 +192,17 @@ async def test_read_more_falls_back_to_the_feeds_summary(info):
         "Traffic is moving again after two days.")
 
 
+async def test_a_headline_given_as_a_number_is_that_headline(info):
+    # "The headline's number", as the model may send it: it was no string to look in.
+    await info.get_news()
+    assert (await info.read_more(3)).startswith("Central bank holds its rate (Daily Planet)")
+
+
+async def test_a_place_given_as_a_number_is_looked_up(info):
+    with pytest.raises(ToolError, match="No place called '10001'"):
+        await info.get_weather("now", 10001)
+
+
 async def test_a_number_in_a_title_is_not_a_position(info):
     await info.get_news()
     with pytest.raises(ToolError, match="Nothing like '2 killed in storm'"):
