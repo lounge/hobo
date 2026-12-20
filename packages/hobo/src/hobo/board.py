@@ -56,12 +56,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from esp_idf_nvs_partition_gen import nvs_partition_gen as nvs
 from protocol import sounds
 
 from . import tls
-from .config import Config, bindle_token, config_dir, load_config, write_private
+from .config import Config, bindle_token, bindle_tokens, config_dir, load_config, write_private
 
 PARTITION = "bindle"  # the partition's label, and the settings' namespace in it
 LAYOUT = 1
@@ -87,11 +88,16 @@ class SetupError(Exception):
     """Something the person setting up a board must put right: said as it is."""
 
 
-def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
-             url: str = "", token: str = "", lights: int = LIGHTS) -> dict[str, str | int]:
-    """A board's settings but the Wi-Fi password, from Hobo's own: the bindle's `token`
-    (Hobo's own if none is given), Hobo's certificate authority, and its address on the
-    home network, unless `url` says otherwise. Checked before the password is asked for."""
+def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str, token: str,
+             url: str = "", lights: int = LIGHTS) -> dict[str, str | int]:
+    """A board's settings but the Wi-Fi password, from Hobo's own: the bindle's own
+    `token`, Hobo's certificate authority, and its address on the home network, unless
+    `url` says otherwise. Checked before the password is asked for.
+
+    The token is never Hobo's own, which once stood in when none was given: on the board
+    it is in the clear, for whoever has the board and a cable to read."""
+    if not token:
+        raise ValueError("a board is given a token of its own (config.bindle_token)")
     if not bindle.strip():
         raise SetupError("The bindle needs a name.")
     if not 1 <= len(wifi.encode()) <= MOST["wifi_ssid"]:
@@ -105,19 +111,42 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
     if not ca.exists():
         raise SetupError(f"There is no {ca} yet. Hobo makes it the first time it listens "
                          "beyond this machine: set [server] host = \"0.0.0.0\" and start it.")
-    url = url or f"wss://{tls.local_name()}:{cfg.server.port}"
+    usual = f"wss://{tls.local_name()}:{cfg.server.port}"
+    url = url or usual
     if not url.startswith("wss://"):
         raise SetupError("A board reaches Hobo over wss:// only, or it would send the token "
                          "for anyone on the network to read.")
+    _usable(url, usual)
     values = {"layout": LAYOUT, "wifi_ssid": wifi, "id": bindle.strip(), "room": room.strip(),
-              "lights": lights, "hobo_url": url, "token": token or cfg.server.token,
-              "ca": ca.read_text()}
+              "lights": lights, "hobo_url": url, "token": token, "ca": ca.read_text()}
     for key, what in (("id", "The bindle's name"), ("room", "Its room"),
                       ("hobo_url", "Hobo's address"), ("token", "The token")):
         if len(str(values[key]).encode()) > MOST[key]:
             raise SetupError(f"{what} is longer than the board has room for: "
                              f"{MOST[key]} bytes at most.")
     return values
+
+
+def _usable(url: str, example: str) -> None:
+    """Raises unless the board can reach Hobo at `url`, a wss:// address: one it cannot
+    would only be found out on the board, which can say so by its lights alone."""
+    if not (url.isascii() and url.isprintable()) or " " in url:
+        raise SetupError(f"Hobo's address {url!r} has a space, or a letter a board cannot "
+                         f"send, in it: give it as {example}.")
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # a "[" without its "]"
+        parts = None
+    if parts is None or not parts.hostname:
+        raise SetupError(f"Hobo's address {url!r} has no name or address of a machine in "
+                         f"it: give it as {example}.")
+    try:
+        port = parts.port
+    except ValueError:  # not a number, or above 65535
+        port = 0
+    if port == 0 or parts.netloc.endswith(":"):
+        raise SetupError(f"Hobo's address {url!r} has a port that is no number from 1 to "
+                         f"65535: give it as {example}.")
 
 
 def wifi_password(password: str) -> str:
@@ -277,19 +306,27 @@ def main(argv: list[str] | None = None) -> None:
               f"\"{cfg.server.host}\"). Set host = \"0.0.0.0\" and restart it, or the board "
               "cannot reach it.", file=sys.stderr)
     try:
-        # Checked with Hobo's own token first, so that nothing is kept for a board that
-        # cannot be set up.
-        settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
-                 url=args.hobo_url, lights=args.lights)
-        # Kept before the board is written: a board with a token Hobo does not know would
-        # be turned away, and stop.
-        values = settings(cfg, config_dir(), bindle=args.id, room=args.room, wifi=args.wifi,
-                          url=args.hobo_url, lights=args.lights,
-                          token=bindle_token(args.id.strip(), new=args.new_token))
+        # All that can be found wrong here is found before a token is kept for the board,
+        # or a new one shuts out the board that has the old: a setting the board has no
+        # room for, a chime that cannot be played, firmware not built or not the bindle's,
+        # the password not given. Checked with the token the board keeps; a new one, 32
+        # characters, always has room.
+        bindle = args.id.strip()
+        kept = "" if args.new_token else bindle_tokens().get(bindle, "")
+        checked = settings(cfg, config_dir(), bindle=bindle, room=args.room, wifi=args.wifi,
+                           url=args.hobo_url, lights=args.lights, token=kept or "a new one")
         chime = chime_image(args.chime)
         firmware = _firmware(args.firmware) if args.firmware else None
-        values["wifi_pass"] = "" if args.open else wifi_password(
+        if firmware is not None:  # its partitions, and room in them for the chime
+            _placed(firmware[TABLE_AT:TABLE_AT + TABLE_SIZE], checked, chime)
+        password = "" if args.open else wifi_password(
             getpass.getpass(f"Password for {args.wifi} (empty for an open network): "))
+        # Kept before the board is written: a board with a token Hobo does not know would
+        # be turned away, and stop. Without --firmware the board's own partition table is
+        # read only after this: a board esptool cannot reach, or with no room for the
+        # chime, is found out with the token kept.
+        values = {**checked, "token": bindle_token(bindle, new=args.new_token),
+                  "wifi_pass": password}
         if args.out and firmware is not None:
             written = args.out / "flash.bin"
             write_private(written, "")  # owner-only before the secrets go in

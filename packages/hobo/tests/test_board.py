@@ -27,6 +27,7 @@ from hobo.config import bindle_tokens, load_config
 from protocol import sounds
 
 TOKEN = "a-token-for-the-tests-only"
+OWN = "the-boards-own-token"  # as config.bindle_token keeps it
 
 
 @pytest.fixture
@@ -86,13 +87,46 @@ class Board:
 
 def test_a_board_is_given_what_it_needs_to_reach_hobo(hobo, monkeypatch):
     monkeypatch.setattr(tls, "local_name", lambda: "hobos-mac.local")
-    values = settings(load_config(), hobo, bindle=" kitchen ", room="Kitchen", wifi="Home")
+    values = settings(load_config(), hobo, bindle=" kitchen ", room="Kitchen", wifi="Home",
+                      token=OWN)
     assert values == {
         "layout": 1, "wifi_ssid": "Home", "id": "kitchen", "room": "Kitchen", "lights": 30,
-        "hobo_url": "wss://hobos-mac.local:8765", "token": TOKEN,
+        "hobo_url": "wss://hobos-mac.local:8765", "token": OWN,
         "ca": (hobo / tls.CA_FILE).read_text()}
     # Every key is one ESP-IDF's NVS takes: 15 characters at most.
     assert all(len(key) <= 15 for key in [*values, "wifi_pass"])
+
+
+def test_a_board_is_never_given_hobos_own_token(hobo):
+    # Given none, it was given Hobo's, in the clear for whoever has the board and a cable.
+    with pytest.raises(ValueError, match="token of its own"):
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token="")
+
+
+@pytest.mark.parametrize("url, said", [
+    ("wss://", "no name or address"),
+    ("wss://:8765", "no name or address"),
+    ("wss://[fd00::1:8765", "no name or address"),
+    ("wss://hobo.local:", "no number from 1 to 65535"),
+    ("wss://hobo.local:0", "no number from 1 to 65535"),
+    ("wss://hobo.local:65536", "no number from 1 to 65535"),
+    ("wss://hobo.local:87a5", "no number from 1 to 65535"),
+    ("wss://hobo local:8765", "a space"),
+    ("wss://hobo.local:8765 ", "a space"),
+    ("wss://köket.local:8765", "a letter a board cannot send"),
+])
+def test_an_address_the_board_could_not_reach_hobo_by_is_refused(hobo, url, said):
+    # The board would find out only once set up, and say so by its lights alone.
+    with pytest.raises(SetupError, match=said):
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                 url=url)
+
+
+@pytest.mark.parametrize("url", ["wss://hobo.local:8765", "wss://192.168.0.30",
+                                 "wss://[fd00::1]:8765/", "wss://hobo.local:443/bindle"])
+def test_an_address_the_board_can_reach_hobo_by_is_taken(hobo, url):
+    assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                    url=url)["hobo_url"] == url
 
 
 @pytest.mark.parametrize("change, said", [
@@ -102,27 +136,27 @@ def test_a_board_is_given_what_it_needs_to_reach_hobo(hobo, monkeypatch):
 def test_a_board_is_not_set_up_without_hobos_token_and_certificate(hobo, change, said):
     change(hobo)
     with pytest.raises(SetupError, match=said):
-        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home")
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN)
 
 
 def test_a_board_reaches_hobo_over_wss_only(hobo):
     with pytest.raises(SetupError, match="wss://"):
-        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
                  url="ws://192.168.0.30:8765")
     with pytest.raises(SetupError, match="name"):
-        settings(load_config(), hobo, bindle=" ", room="", wifi="Home")
+        settings(load_config(), hobo, bindle=" ", room="", wifi="Home", token=OWN)
     with pytest.raises(SetupError, match="1 to 32 bytes"):
-        settings(load_config(), hobo, bindle="kitchen", room="", wifi="x" * 33)
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="x" * 33, token=OWN)
 
 
 def test_a_boards_lights_are_as_bright_as_asked_or_off(hobo, monkeypatch):
     for lights in (0, 100):
         assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
-                        lights=lights)["lights"] == lights
+                        token=OWN, lights=lights)["lights"] == lights
     for lights in (-1, 101):
         with pytest.raises(SetupError, match="0 to 100 percent"):
             settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
-                     lights=lights)
+                     token=OWN, lights=lights)
     usb = Board(TABLE)
     monkeypatch.setattr(board, "_esptool", usb.esptool)
     board.main(["kitchen", "--wifi", "Home", "--open", "--lights", "0"])
@@ -145,7 +179,7 @@ def test_wifi_passwords_wifi_would_refuse(password):
 
 def test_the_settings_are_made_as_esp_idfs_own_tool_makes_them(hobo, tmp_path):
     values = {**settings(load_config(), hobo, bindle="kitchen", room="Kitchen, by the door",
-                         wifi="Home"), "wifi_pass": "not a real one"}
+                         wifi="Home", token=OWN), "wifi_pass": "not a real one"}
     rows = tmp_path / "settings.csv"
     with rows.open("w", newline="") as f:
         out = csv.writer(f)
@@ -294,8 +328,8 @@ def test_the_firmware_settings_and_chime_go_on_in_one_go(hobo, monkeypatch, caps
 
 def test_the_settings_and_chime_may_lie_beyond_the_firmwares_end(hobo):
     far = _table(("bindle", 1, 2, 0x100000, 0x6000), ("chime", 1, 6, 0x106000, 0x3B000))
-    values = {**settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home"),
-              "wifi_pass": ""}
+    values = {**settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home",
+                         token=OWN), "wifi_pass": ""}
     flash = board.flash_image(_firmware(hobo, far).read_bytes(), values, chime_image())
     assert flash[0x60000:0x60010] == b"the bindle's app" and flash[0x60010:0x100000] == (
         b"\xff" * (0x100000 - 0x60010))
@@ -347,7 +381,7 @@ def test_a_board_set_up_again_keeps_its_token_and_a_new_one_shuts_out_the_old(ho
 ])
 def test_what_the_board_has_no_room_for_is_refused_here(hobo, change, said):
     # The board would say only that its settings could not be read.
-    values = {"bindle": "kitchen", "room": "", "wifi": "Home", **change}
+    values = {"bindle": "kitchen", "room": "", "wifi": "Home", "token": OWN, **change}
     with pytest.raises(SetupError, match=said):
         settings(load_config(), hobo, **values)
 
@@ -357,6 +391,25 @@ def test_nothing_is_kept_for_a_board_that_cannot_be_set_up(hobo, monkeypatch):
     with pytest.raises(SystemExit, match="longer"):
         board.main(["k" * 64, "--wifi", "Home"])
     assert "bindles" not in (hobo / "secrets.toml").read_text()
+
+
+@pytest.mark.parametrize("more, password, said", [
+    (["--chime", "missing.wav"], "a wifi password", "Cannot chime"),
+    (["--firmware", "nothing.bin"], "a wifi password", "There is no firmware"),
+    ([], "short", "8 to 63"),
+])
+def test_a_board_keeps_its_token_when_its_replacement_cannot_be_set_up(
+        hobo, monkeypatch, more, password, said):
+    # A new token was kept first, and the board still in its room was shut out by a
+    # mistake in what came after: a chime, firmware not built, the Wi-Fi password.
+    monkeypatch.setattr(board, "_esptool", Board(TABLE).esptool)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "a wifi password")
+    board.main(["kitchen", "--wifi", "Home"])
+    first = _own()
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: password)
+    with pytest.raises(SystemExit, match=said):
+        board.main(["kitchen", "--wifi", "Home", "--new-token", *more])
+    assert _own() == first
 
 
 def test_the_limits_are_what_the_firmware_has_room_for():
