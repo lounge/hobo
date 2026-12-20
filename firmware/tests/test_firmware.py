@@ -47,6 +47,11 @@ SILENCE = bytes(FRAME_BYTES)
 VOICE = b"\x01\x00" * 2400  # what the stand-in for the voice says for any sentence: 0.1 s
 LONG = b"\x01\x00" * 24000 * 3  # or, for a reply to talk over, 3 s
 LONGER = b"\x01\x00" * 24000 * 6  # or, for one longer than Hobo sends ahead, 6 s
+# A rate whose pieces of a reply, 3850 bytes each (pipeline.SPEAK_CHUNK_MS), fill the board's
+# inbox for what Hobo sends (link.c) to its last byte, leaving no room even to say that the
+# link is lost; and a reply at it still coming when the link stalls, 40 s.
+FILLING_RATE = 19250
+LONGEST = b"\x01\x00" * FILLING_RATE * 40
 TOKEN = "the test Hobo's token"
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
 MEMORY = re.compile(r"memory free: (\d+) bytes inside, \d+ at the least, and (\d+) in PSRAM; "
@@ -57,12 +62,14 @@ HOBO_AT = "10.0.2.2"
 
 
 class Assistant:
-    def __init__(self, replies=None):
+    def __init__(self, replies=None, thinks=0.0):
         self.asked = []
         self.replies = replies or {}  # what it says to a command, if not "Done."
+        self.thinks = thinks  # seconds before it answers
 
     async def ask(self, text, on_text=None):
         self.asked.append(text)
+        await asyncio.sleep(self.thinks)
         reply = self.replies.get(text, "Done.")
         on_text(reply)
         return Turn(reply=reply)
@@ -127,12 +134,16 @@ def authority(tmp_path):
     return NS(folder=folder, tls=tls.server_context(folder, [HOBO_AT]))
 
 
-def _flash(firmware: bytes, name: str, authority: Path, url: str, token: str = TOKEN) -> bytes:
+def _flash(firmware: bytes, name: str, authority: Path, url: str, token: str = TOKEN,
+           **written) -> bytes:
+    """A board's flash, set up as hobo-board-setup would, but for what is `written` over
+    that: settings it would refuse."""
     settings = Config()
     settings.server.token = token
     values = board.settings(settings, authority, bindle=name, room="Kitchen",
-                            wifi="QEMU's Ethernet", url=url)
+                            wifi="QEMU's Ethernet", url=url, token=token)
     values["wifi_pass"] = ""
+    values.update(written)
     return board.flash_image(firmware, values, board.chime_image())
 
 
@@ -148,15 +159,17 @@ async def _board(flash: bytes, folder: Path):
         await run.wait()
 
 
-def _hobo(hears=("",), voice=VOICE, replies=None, **conversation) -> NS:
+def _hobo(hears=("",), voice=VOICE, replies=None, rate=24000, thinks=0.0,
+          **conversation) -> NS:
     """Hobo's engine, hearing `hears` one text after another, and the last again for
-    anything said after, and answering as `replies` says: `heard` is what it was given to
-    hear, `asked` what it took for commands."""
+    anything said after, and answering as `replies` says, `thinks` seconds after it is asked,
+    in `voice` at `rate`: `heard` is what it was given to hear, `asked` what it took for
+    commands."""
     cfg = Config()
     cfg.server.token = TOKEN
     for key, value in conversation.items():
         setattr(cfg.conversation, key, value)
-    heard, texts, assistant = [], iter(hears), Assistant(replies)
+    heard, texts, assistant = [], iter(hears), Assistant(replies, thinks)
 
     def transcribe(pcm):
         heard.append(pcm)
@@ -165,7 +178,7 @@ def _hobo(hears=("",), voice=VOICE, replies=None, **conversation) -> NS:
     engine = Engine(
         cfg=cfg,
         stt=NS(transcribe=transcribe),
-        tts=NS(sample_rate=24000, synthesize=lambda text: voice),
+        tts=NS(sample_rate=rate, synthesize=lambda text: voice),
         # Hobo's own end-of-speech logic, told what is speech by the frames' content.
         new_endpointer=lambda: Endpointer(cfg.vad, lambda chunk: float(any(chunk)),
                                           len(SILENCE)),
@@ -259,11 +272,26 @@ async def _a_reply_held_while_the_room_talks(on_board, hobo):
     await on_board.until("bindle: idle")
 
 
+async def _a_reply_held_before_it_comes(on_board, hobo):
+    await on_board.type("wake")
+    await on_board.until("bindle: waiting")  # and Hobo thinks for a while
+    await on_board.type("say")  # not for Hobo
+    await on_board.until("bindle: holding the reply")
+    await on_board.until("bindle: speaking")
+    await on_board.until("bindle: idle")
+
+
+async def _a_reply_it_cannot_play(on_board, hobo):
+    await on_board.type("wake")
+    await on_board.until("bindle: speaking")
+    await on_board.until("bindle: idle")
+
+
 async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, caplog):
     caplog.set_level(logging.INFO)
     run = partial(_with_hobo, firmware, tmp_path, authority)
-    (turn, turn_hobo), (asks, asks_hobo), (cut, cut_hobo), (held, held_hobo) = (
-        await asyncio.gather(
+    (turn, turn_hobo), (asks, asks_hobo), (cut, cut_hobo), (held, held_hobo), \
+        (early, early_hobo), (unplayable, _) = await asyncio.gather(
             run("qemu-turn", _a_turn_and_a_timer, ["what time is it"]),
             run("qemu-asks", _a_question_and_its_answer, ["what time is it", "lights off"],
                 replies={"what time is it": "In which city?"}, keep_listening=True),
@@ -271,7 +299,10 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
                 ["what time is it", "Stop.", "what is the weather", "lights off"],
                 voice=LONG),
             run("qemu-held", _a_reply_held_while_the_room_talks,
-                ["what time is it", "Not now, darling."], voice=LONG, pause_on_speech=True)))
+                ["what time is it", "Not now, darling."], voice=LONG, pause_on_speech=True),
+            run("qemu-thinking", _a_reply_held_before_it_comes,
+                ["what time is it", "Not now, darling."], pause_on_speech=True, thinks=6),
+            run("qemu-rate", _a_reply_it_cannot_play, ["what time is it"], rate=60000))
 
     # Its hello carried its name, room and wake word, and Hobo let it in.
     assert "[qemu-turn] connected, in Kitchen" in caplog.text, turn.log
@@ -318,6 +349,15 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
     # its end, unanswered.
     assert held_hobo.asked == ["what time is it"], held.log
     assert "bindle: stopped" not in held.log
+    # And held from its start, talked over while Hobo was still working on it: the lights
+    # said so then, as they do over a reply, and as the dashboard does.
+    assert early_hobo.asked == ["what time is it"], early.log
+    assert "lights: held" in early.between("bindle: waiting", "bindle: speaking"), early.log
+    assert "bindle: stopped" not in early.log
+    # A reply at a rate the board cannot play: not played, said once rather than for each
+    # piece of it, and the turn went on to its end.
+    assert unplayable.log.count("a reply at a rate that cannot be played") == 1, unplayable.log
+    assert "60000 Hz" not in unplayable.log
 
 
 async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, authority, caplog):
@@ -328,21 +368,25 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
     async with listen(_hobo().engine, "127.0.0.1", 0, authority.tls) as server:
         url = f"wss://{HOBO_AT}:{server.sockets[0].getsockname()[1]}"
 
-        async def run(name, authority, token, until):
-            async with _board(_flash(firmware, name, authority, url, token),
+        async def run(name, authority, token, until, **written):
+            async with _board(_flash(firmware, name, authority, url, token, **written),
                               tmp_path / name) as on_board:
                 await on_board.until(until)
+                await on_board.read_for(3)  # and stays so
             return on_board.log
 
         with socket.socket() as nobody:  # an address where nothing listens, as before Hobo starts
             nobody.bind(("127.0.0.1", 0))
             early_url = f"wss://{HOBO_AT}:{nobody.getsockname()[1]}"
         early = partial(_flash, name="qemu-early", authority=authority.folder, url=early_url)
-        wrong_token, wrong_authority, too_early, later = await asyncio.gather(
+        wrong_token, wrong_authority, too_early, later, no_address = await asyncio.gather(
             run("qemu-token", authority.folder, "not Hobo's token", "lights: broken"),
             run("qemu-authority", stranger, TOKEN, "lights: broken"),
             _early(firmware, early, tmp_path / "qemu-early"),
-            _turned_away_later(firmware, tmp_path, authority))
+            _turned_away_later(firmware, tmp_path, authority),
+            # One hobo-board-setup now refuses, written by an older one.
+            run("qemu-address", authority.folder, TOKEN, "lights: broken",
+                hobo_url=f"wss://{HOBO_AT}:99999"))
 
     # A wrong token: Hobo said so, and the board stopped, as the Python bindle does.
     assert "bindle: Hobo: not authorized" in wrong_token
@@ -362,6 +406,10 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
     # say it is offline, not that a person must set it up again, as they do for the others.
     assert "vouches for" not in too_early
     assert "lights: offline" in too_early and "lights: broken" not in too_early
+    # An address the board cannot use: it says what to do, and stops there, as for settings
+    # it cannot read, rather than starting again and again.
+    assert "set the board up again with hobo-board-setup" in no_address
+    assert "Guru Meditation" not in no_address and no_address.count("ESP-ROM:") == 1, no_address
 
 
 async def _turned_away_later(firmware, tmp_path, authority):
@@ -394,10 +442,11 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
                                                                      authority, monkeypatch):
     # A reply longer than what Hobo sends ahead, without a test minutes long.
     monkeypatch.setattr("hobo.pipeline.REPLY_AHEAD_SECONDS", 1.0)
-    (long, long_hobo), (away, memory) = await asyncio.gather(
+    (long, long_hobo), (away, memory), stalled = await asyncio.gather(
         _with_hobo(firmware, tmp_path, authority, "qemu-long", _a_long_reply,
                    ["tell me about africa"], voice=LONGER),
-        _hobo_going_away(firmware, tmp_path, authority, times=3))
+        _hobo_going_away(firmware, tmp_path, authority, times=3),
+        _a_way_up_that_stalls(firmware, tmp_path, authority))
 
     # All of the reply was said, and no more of it waited on the board than Hobo sends
     # ahead: Hobo kept pace with the board's speaker.
@@ -416,6 +465,81 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
     stacks = {task: int(left) for task, left in re.findall(r" (\S+) (\d+)", free[-1][2])}
     assert {"main", "websocket_task", "speaker", "microphone", "lights"} <= stacks.keys()
     assert min(stacks.values()) >= 512, stacks
+
+    # Its way up stalled while the reply kept coming. A send of its own failed, and waited
+    # to say so for the lock the client's task held, until that task found the link lost,
+    # with the inbox full to its last byte. Neither task waited for the other for ever: the
+    # bindle was told once it had taken what came before, and the board came back to Hobo.
+    assert "the bindle is not taking what Hobo sends" in stalled
+    assert "the bindle is told once it has taken what came before" in stalled
+    assert "esp_transport_write() returned" in stalled
+    assert stalled.count("the connection to Hobo was lost") == 1
+
+
+@asynccontextmanager
+async def _relay(port: int):
+    """A TCP relay to Hobo at `port` on this machine, for a board to connect through.
+    `stall()` stops it taking what the board sends on the connections open then, as when a
+    board's way up stalls, while what Hobo sends goes on reaching the board. Later
+    connections go through."""
+    open_, pumps = [], set()
+
+    async def pump(reader, writer):
+        with contextlib.suppress(ConnectionError, OSError):
+            while data := await reader.read(2**16):
+                writer.write(data)
+                await writer.drain()
+
+    async def relay(board_reader, board_writer):
+        hobo_reader, hobo_writer = await asyncio.open_connection("127.0.0.1", port)
+        open_.append(board_writer.transport)
+        both = {asyncio.create_task(pump(board_reader, hobo_writer)),
+                asyncio.create_task(pump(hobo_reader, board_writer))}
+        pumps.update(both)
+        try:
+            await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in both:
+                task.cancel()
+            board_writer.close()
+            hobo_writer.close()
+
+    def stall():
+        for transport in open_:
+            transport.pause_reading()
+        open_.clear()
+
+    sock = socket.socket()
+    # Little kept here of what the board sends once it is not taken, so that the board's own
+    # buffers fill soon after.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    sock.bind(("127.0.0.1", 0))
+    server = await asyncio.start_server(relay, sock=sock)
+    try:
+        yield NS(port=sock.getsockname()[1], stall=stall)
+    finally:
+        server.close()
+        for task in pumps:
+            task.cancel()
+
+
+async def _a_way_up_that_stalls(firmware, tmp_path, authority):
+    """A board whose way up to Hobo stalls during a long reply, while the reply goes on
+    coming: a send of its own fails, and waits to say so, as more of the reply comes than
+    its inbox holds and the link is lost. Its log."""
+    hobo = _hobo(["what time is it"], voice=LONGEST, rate=FILLING_RATE)
+    async with (listen(hobo.engine, "127.0.0.1", 0, authority.tls) as server,
+                _relay(server.sockets[0].getsockname()[1]) as relay):
+        flash = _flash(firmware, "qemu-stall", authority.folder, f"wss://{HOBO_AT}:{relay.port}")
+        async with _board(flash, tmp_path / "qemu-stall") as on_board:
+            await on_board.until("bindle: idle")  # Hobo is there
+            await on_board.type("wake")
+            await on_board.until("bindle: speaking")
+            relay.stall()
+            await on_board.until("esp_transport_write() returned", 60)
+            await on_board.until("the connection to Hobo was lost", 30)
+            await on_board.until("bindle: idle", 30)  # back, over a new connection
+    return on_board.log
 
 
 def test_qemu_reaches_hobo_here_by_this_machines_address():

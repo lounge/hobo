@@ -52,7 +52,8 @@ static bool s_hearing;   // the microphone has been started
 // Counts the wakes sent. Hobo marks what it sends with the number of the wake it answers,
 // so what is left of an interrupted turn can be told apart.
 static int s_turn;
-static int s_rate = VOICE_RATE;  // of the reply being played: Hobo says it in speak_start
+// Of the reply being played, as Hobo says it in speak_start: 0 if it cannot be played.
+static int s_rate = VOICE_RATE;
 static bool s_held;  // Hobo has said to hold the reply: someone is talking over it
 static int64_t s_last_heard;  // when Hobo last sent anything, µs
 // The reply has all come, and is being played out, before listening on or going idle.
@@ -176,7 +177,8 @@ static void light_up(void) {
         show = s_answering ? LIGHTS_ANSWER : LIGHTS_LISTENING;
         break;
     case WAITING:
-        show = LIGHTS_WAITING;
+        // A reply can be held before it comes, when someone talks over Hobo's work on it.
+        show = s_held ? LIGHTS_HELD : LIGHTS_WAITING;
         break;
     case SPEAKING:
         // A reply that says something was not done is amber from its speak_end, which comes
@@ -342,8 +344,10 @@ static bool on_message(const char *text) {
     if (!kind[0]) {
         ESP_LOGW(TAG, "not a protocol message: %.80s", text);
     } else if (cJSON_IsNumber(turn) && turn->valueint != s_turn) {
-        // Left over from a turn that was interrupted or given up on. Its audio is not
-        // played either: only a speak_start let through leads to speaking.
+        // Left over from a turn that was interrupted. Its audio is not played either: only
+        // a speak_start let through leads to speaking. A turn given up on (STUCK_US) keeps
+        // its number: the bindle stops waiting for it, but a reply that comes later for that
+        // turn is still played.
         ESP_LOGD(TAG, "ignoring %s from an earlier turn", kind);
     } else if (!strcmp(kind, "ready")) {
         s_ready = true;
@@ -369,8 +373,17 @@ static bool on_message(const char *text) {
             // being heard.
             ESP_LOGD(TAG, "ignoring the rest of an earlier reply");
         } else {
+            // As the Python bindle: a reply at a rate that cannot be played is not, and the
+            // turn goes on.
             const cJSON *rate = cJSON_GetObjectItem(m, "rate");
-            s_rate = cJSON_IsNumber(rate) ? rate->valueint : VOICE_RATE;
+            s_rate = !rate ? VOICE_RATE
+                     : cJSON_IsNumber(rate) && rate->valuedouble == rate->valueint
+                               && audio_can_play(rate->valueint)
+                         ? rate->valueint
+                         : 0;
+            if (!s_rate) {
+                ESP_LOGW(TAG, "Hobo sent a reply at a rate that cannot be played: %.80s", text);
+            }
             s_failed = false;
             set_state(SPEAKING);
         }
@@ -440,7 +453,7 @@ static bool on_message(const char *text) {
 }
 
 static void on_audio(const char *data, size_t length) {
-    if (s_state == SPEAKING) {
+    if (s_state == SPEAKING && s_rate) {
         audio_play(data, length, s_rate);
     }
 }
@@ -457,6 +470,16 @@ static void on_lost(bool refused) {
     if (mid_turn) {
         turn_over("the connection to Hobo was lost");
     }
+}
+
+// Stop serving, for what only setting the board up again puts right, and say so with the
+// lights. Not returned from: this is app_main's task, which ESP-IDF deletes when app_main
+// returns, and the microphone's task, once Hobo has been there, goes on telling it of each
+// frame.
+static void stop_for_good(void) {
+    s_broken = true;
+    light_up();
+    vTaskSuspend(NULL);
 }
 
 // What is not done on a message or a frame, but when the time has come.
@@ -498,7 +521,9 @@ void bindle_run(const settings_t *s) {
     load_chime();
     wake_word_start();
     audio_start();
-    link_start(s, xTaskGetCurrentTaskHandle());
+    if (!link_start(s, xTaskGetCurrentTaskHandle())) {
+        stop_for_good();
+    }
     for (;;) {
         ulTaskNotifyTake(pdTRUE, LOOK_EVERY);
         while (link_receive(&s_item)) {
@@ -511,12 +536,7 @@ void bindle_run(const settings_t *s) {
                 link_stop();
                 ESP_LOGE(TAG, "turned away: Hobo's token is not this one. Set the board up "
                          "again with hobo-board-setup");
-                s_broken = true;
-                light_up();
-                // Not returned from: this is app_main's task, which ESP-IDF deletes when
-                // app_main returns, and the microphone's task, once Hobo has been there,
-                // goes on telling it of each frame.
-                vTaskSuspend(NULL);
+                stop_for_good();
             }
         }
         while (audio_heard(s_frame)) {

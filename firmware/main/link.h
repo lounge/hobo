@@ -28,8 +28,9 @@ typedef struct {
 
 // Connect, say hello, and stay connected, connecting again whenever the link is lost. Each
 // thing Hobo sends is told to `listener` with a task notification. At startup: it stops the
-// board if there is no memory for what comes in.
-void link_start(const settings_t *s, TaskHandle_t listener);
+// board if there is no memory for what comes in. False, having said what to do, if Hobo's
+// address in the settings is not one the client can use.
+bool link_start(const settings_t *s, TaskHandle_t listener);
 // The next thing that came from Hobo, if there is one.
 bool link_receive(link_item_t *item);
 // Send a message, or a frame of the microphone's audio. False if it could not be sent: the

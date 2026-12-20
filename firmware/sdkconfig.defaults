@@ -14,5 +14,6 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 # The bindle's task sends over the WebSocket while the client's own task, holding the lock
 # it receives under, waits for the bindle to take what Hobo sent. With one lock for both,
-# each would wait for the other.
+# each would wait for the other. A send that fails still takes that lock, to say so: the
+# client's task waits for the bindle no longer than the send is given (main/link.c).
 CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y

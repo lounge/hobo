@@ -162,12 +162,17 @@ bool audio_heard(int16_t frame[MIC_FRAME_SAMPLES]) {
     return xQueueReceive(s_frames, frame, 0) == pdTRUE;
 }
 
+bool audio_can_play(int rate) {
+    // At least a sample a step, or the speaker would never get to the end of it.
+    return rate >= 1000 / STEP_MS && rate <= MOST_RATE;
+}
+
 void audio_play(const void *pcm, size_t bytes, int rate) {
     const uint8_t *data = pcm;
     if (!bytes) {
         return;
     }
-    if (rate <= 0 || rate > MOST_RATE) {
+    if (!audio_can_play(rate)) {
         ESP_LOGW(TAG, "cannot play audio at %d Hz", rate);
         return;
     }

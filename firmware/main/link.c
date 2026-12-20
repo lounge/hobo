@@ -21,6 +21,9 @@ sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and b
 // How long the WebSocket's task waits for room in it, and the bindle to send: past that,
 // something is wrong with the link, and it is better lost than waited for.
 #define WAIT pdMS_TO_TICKS(2000)
+// How long it waits at a time for room to say that the link is lost, before it looks again
+// whether the bindle has begun a send (put_in).
+#define LOST_SLICE pdMS_TO_TICKS(50)
 // The hello, with its id, token and room escaped: at most six bytes for each of theirs.
 #define HELLO_MOST (6 * (sizeof(((settings_t *)0)->id) + sizeof(((settings_t *)0)->token) \
                          + sizeof(((settings_t *)0)->room) + 64) + 128)
@@ -50,14 +53,48 @@ static uint8_t s_half;
 static bool s_has_half;
 // The connection failed on Hobo's certificate, as the next LINK_LOST is to say.
 static uint8_t s_refused;
+// The tick by which the bindle's task gives up the send it is in, or 0 while it is in none.
+// It takes nothing from the inbox meanwhile, and a send that fails waits, to say so, for the
+// lock the WebSocket's task holds while it hands on what Hobo sent, or that the link is lost:
+// room in the inbox is waited for no longer than the send is given (to say the link is lost,
+// not at all), or each task would wait for the other for ever.
+static volatile TickType_t s_sending_until;
+// That the link is lost, when there was no room in the inbox to say so: told by link_receive
+// once the bindle has taken what came before it. 0 if not, else 1 + the byte LINK_LOST holds.
+static volatile uint8_t s_lost;
 
 // Hand on what s_putting holds: its kind, then `length` bytes.
 static void put_in(size_t length) {
     // That the link is lost is never dropped: the bindle would take what follows for the
     // same connection. The rest is, if the bindle does not take it in time.
-    TickType_t wait = s_putting[0] == LINK_LOST ? portMAX_DELAY : WAIT;
-    if (xMessageBufferSend(s_inbox, s_putting, 1 + length, wait) == 0) {
-        ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: some of it is lost");
+    bool lost = s_putting[0] == LINK_LOST;
+    bool in;
+    if (xTaskGetCurrentTaskHandle() == s_listener) {
+        // A send of its own failed, and it alone takes from the inbox.
+        in = xMessageBufferSend(s_inbox, s_putting, 1 + length, 0) != 0;
+    } else if (lost) {
+        // Waited for only while the bindle is in no send, looked at again a slice at a time:
+        // a send it begins as this waits, and that fails, waits for the lock this task holds.
+        do {
+            in = xMessageBufferSend(s_inbox, s_putting, 1 + length, LOST_SLICE) != 0;
+        } while (!in && !s_sending_until);
+    } else {
+        TickType_t wait = WAIT;
+        TickType_t until = s_sending_until;
+        if (until) {
+            int32_t left = (int32_t)(until - xTaskGetTickCount());
+            wait = left <= 0 ? 0 : (TickType_t)left < wait ? (TickType_t)left : wait;
+        }
+        in = xMessageBufferSend(s_inbox, s_putting, 1 + length, wait) != 0;
+    }
+    if (!in) {
+        if (lost) {
+            s_lost = 1 + s_putting[1];
+            ESP_LOGW(TAG, "the link is lost: the bindle is told once it has taken what came "
+                     "before");
+        } else {
+            ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: some of it is lost");
+        }
     }
     xTaskNotifyGive(s_listener);
 }
@@ -173,7 +210,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
     }
 }
 
-void link_start(const settings_t *s, TaskHandle_t listener) {
+bool link_start(const settings_t *s, TaskHandle_t listener) {
     s_settings = s;
     s_listener = listener;
     // The storage is one byte longer than the buffer, as FreeRTOS has it.
@@ -200,17 +237,29 @@ void link_start(const settings_t *s, TaskHandle_t listener) {
     };
     s_client = esp_websocket_client_init(&config);
     if (!s_client) {
-        ESP_LOGE(TAG, "the WebSocket client could not be made for %s: set the board up "
-                 "again with hobo-board-setup", s->hobo_url);
-        ESP_ERROR_CHECK(ESP_FAIL);
+        // Its address, as the client logs above: restarting would not mend it.
+        ESP_LOGE(TAG, "Hobo cannot be reached at %s: set the board up again with "
+                 "hobo-board-setup, giving --hobo-url as wss://<name or address>:<port>",
+                 s->hobo_url);
+        return false;
     }
     ESP_ERROR_CHECK(esp_websocket_register_events(s_client, WEBSOCKET_EVENT_ANY, on_event,
                                                   NULL));
     ESP_ERROR_CHECK(esp_websocket_client_start(s_client));
+    return true;
 }
 
 bool link_receive(link_item_t *item) {
     size_t length = xMessageBufferReceive(s_inbox, s_taking, sizeof(s_taking), 0);
+    uint8_t lost = s_lost;
+    if (!length && lost) {
+        // A loss there was no room to say, now that what came before it has been taken, and
+        // before what the next connection brings: it is made reconnect_timeout_ms after.
+        s_lost = 0;
+        s_taking[0] = LINK_LOST;
+        s_taking[1] = lost - 1;
+        length = 2;
+    }
     if (!length) {
         return false;
     }
@@ -221,15 +270,26 @@ bool link_receive(link_item_t *item) {
     return true;
 }
 
+// Send `length` bytes of `data`, as text or as binary, in the bindle's task.
+static bool send_to_hobo(const char *data, size_t length, bool text) {
+    if (!esp_websocket_client_is_connected(s_client)) {
+        return false;
+    }
+    // As long as the WebSocket's task waits for room in the inbox meanwhile: WAIT for the
+    // lock on sending, and WAIT for the network to take it.
+    s_sending_until = (xTaskGetTickCount() + 2 * WAIT) | 1;
+    int sent = text ? esp_websocket_client_send_text(s_client, data, length, WAIT)
+                    : esp_websocket_client_send_bin(s_client, data, length, WAIT);
+    s_sending_until = 0;
+    return sent >= 0;
+}
+
 bool link_send(const char *message) {
-    return esp_websocket_client_is_connected(s_client)
-           && esp_websocket_client_send_text(s_client, message, strlen(message), WAIT) >= 0;
+    return send_to_hobo(message, strlen(message), true);
 }
 
 bool link_send_audio(const int16_t *pcm, size_t samples) {
-    return esp_websocket_client_is_connected(s_client)
-           && esp_websocket_client_send_bin(s_client, (const char *)pcm,
-                                            samples * sizeof(int16_t), WAIT) >= 0;
+    return send_to_hobo((const char *)pcm, samples * sizeof(int16_t), false);
 }
 
 void link_stop(void) {
