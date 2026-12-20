@@ -33,7 +33,9 @@ model = "distil-large-v3"
 device = "mps"          # Mac GPU. On the PC use "cuda"; "cpu" works anywhere but is slow.
 # compute_type = "default"   # the precision faster-whisper runs the model at, such as
                              # "float16" or "int8"; "default" is the one it was saved with
-# language = "en"       # the language commands are spoken in
+# language = "en"       # the language Whisper hears commands in, so it need not guess it.
+                        # Hobo understands and answers English alone; distil-large-v3
+                        # knows no other
 
 [tts]
 voice = "bf_emma"       # any Kokoro voice, e.g. af_heart, am_michael. One whose name starts
