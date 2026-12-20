@@ -5,6 +5,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "sdkconfig.h"
@@ -49,19 +50,54 @@ static void start(const settings_t *s) {
 
 #else
 
+#define RETRY_US (1000 * 1000LL)  // not as fast as it can, into a router refusing it
+
+static esp_timer_handle_t s_retry;
+static const char *s_ssid;
+
+static void retry(void *arg) {
+    (void)arg;
+    esp_wifi_connect();
+}
+
+// What a person can do about it, for the reasons a setting is the likely cause; "" for the
+// others, which pass by themselves (the router restarting, the board out of range).
+static const char *what_to_do(uint8_t reason) {
+    switch (reason) {
+    case WIFI_REASON_NO_AP_FOUND:
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        return ": no network of that name answers. If it is spelt wrong, set the board up "
+               "again with hobo-board-setup";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+        return ": the password may be wrong. If so, set the board up again with "
+               "hobo-board-setup";
+    default:
+        return "";
+    }
+}
+
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *lost = data;
-        ESP_LOGW(TAG, "not on the Wi-Fi (reason %d): trying again", lost->reason);
+        ESP_LOGW(TAG, "not on %s (reason %d)%s: trying again", s_ssid, lost->reason,
+                 what_to_do(lost->reason));
         xEventGroupClearBits(s_events, GOT_ADDRESS);
-        vTaskDelay(pdMS_TO_TICKS(1000));  // not as fast as it can, into a router refusing it
-        esp_wifi_connect();
+        // Later, from a timer: this handler runs in the system's event loop, which would
+        // wait meanwhile with every other event of the network.
+        esp_timer_start_once(s_retry, RETRY_US);
     }
 }
 
 static void start(const settings_t *s) {
+    s_ssid = s->wifi_ssid;
+    const esp_timer_create_args_t retrying = {.callback = retry, .name = "wifi retry"};
+    ESP_ERROR_CHECK(esp_timer_create(&retrying, &s_retry));
     esp_netif_t *netif = esp_netif_create_default_wifi_sta();
     esp_netif_set_hostname(netif, s->id);  // as the router lists it
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
