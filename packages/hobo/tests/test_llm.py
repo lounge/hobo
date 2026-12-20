@@ -1102,3 +1102,18 @@ async def test_a_command_with_another_number_is_another_command():
     await assistant.ask("Remind me at 7.")
     await assistant.ask("Remind me at 8.")
     assert _said(client.requests[1]) == ["Remind me at 7.", "Remind me at 8."]
+
+
+async def test_two_turns_asked_at_once_are_taken_one_after_the_other():
+    # A turn of a connection that has gone may still be ending when its bindle's next
+    # connection asks: the history is to be each turn's whole, one after the other.
+    class Thinking(ScriptedClient):
+        async def _create(self, **kwargs):
+            await asyncio.sleep(0.01)  # as a model does before its first word
+            return await super()._create(**kwargs)
+
+    assistant, _ = _assistant(Thinking([_chunk("One.")], [_chunk("Two.")]))
+    first, second = await asyncio.gather(assistant.ask("first"), assistant.ask("second"))
+    assert (first.reply, second.reply) == ("One.", "Two.")
+    assert [m["content"] for m in assistant.history] == ["first", "One.", "second", "Two."]
+

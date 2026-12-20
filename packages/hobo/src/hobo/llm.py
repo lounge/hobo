@@ -355,6 +355,7 @@ class Assistant:
         self.history: list[dict] = []
         self._last_turn = time.monotonic()
         self._said = ""  # what the user has said in the exchange so far, for the tools
+        self._asking = asyncio.Lock()  # one turn at a time: see `ask`
 
     @property
     def system(self) -> str:
@@ -514,7 +515,16 @@ class Assistant:
         return getattr(getattr(answer, "usage", None), "prompt_tokens", None)
 
     async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Turn:
-        """Handle one user request. `on_text` receives reply text as it is generated."""
+        """Handle one user request. `on_text` receives reply text as it is generated.
+
+        One at a time. A bindle's conversation outlives its connection
+        (`Engine.assistant_for`), and a turn of the connection before may still be
+        ending when the next one's first begins: two at once would write the history
+        in turns."""
+        async with self._asking:
+            return await self._ask(text, on_text)
+
+    async def _ask(self, text: str, on_text: Callable[[str], None] | None) -> Turn:
         start = time.perf_counter()
         turn = Turn()
         self._forget_old()
