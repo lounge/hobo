@@ -48,6 +48,11 @@ SPEAKER_SPARE_SECONDS = 1.0
 # What is said unasked is sent at most this far ahead of the bindle's speaker. An alarm
 # rings for minutes, which sent at once is megabytes for the bindle to hold.
 AHEAD_SECONDS = 3.0
+# And a reply at most this far: a long answer ("tell me about Africa") is made in seconds
+# and takes minutes to say, more than a board holds (firmware/main/audio.c). Further ahead
+# than what is said unasked, so that the next sentence is always made before the speaker
+# has said the last, however busy the voice is with other bindles.
+REPLY_AHEAD_SECONDS = 20.0
 # A bindle sends audio for as long as it holds a reply. One that has sent none for this
 # long holds nothing: the `pause` reached it after it had played the reply out, and it
 # let it pass. Without this, nothing would be said unasked until its next wake word.
@@ -742,7 +747,7 @@ class Session:
         await self._tell(Msg.SPEAK_START, None, rate=rate)
         step = rate * 2 * SPEAK_CHUNK_MS // 1000
         for i in range(0, len(pcm), step):
-            await self._keep_ahead()
+            await self._keep_ahead(AHEAD_SECONDS)
             await self._play(pcm[i:i + step], rate)
         await self._tell(Msg.SPEAK_END, None, listen=False)
         # Sent in a moment, but it takes its length to play, and longer if it is held
@@ -763,12 +768,15 @@ class Session:
         once = ring(rate, t.ring, 1)
         return once * max(1, math.ceil(t.alarm_minutes * 60 * rate * 2 / max(1, len(once))))
 
-    async def _keep_ahead(self) -> None:
-        """Wait while the bindle has more than `AHEAD_SECONDS` of it still to play. While
-        it holds what it has, that is what it held, which nothing plays until it lets go."""
+    async def _keep_ahead(self, seconds: float) -> float:
+        """Wait while the bindle has more than `seconds` of speech still to play, and say
+        how long that was. While it holds what it has, that is what it held, which nothing
+        plays until it lets go."""
+        start = time.monotonic()
         while (ahead := self._left if self._held else
-               self._quiet_at - time.monotonic()) > AHEAD_SECONDS:
-            await asyncio.sleep(min(ahead - AHEAD_SECONDS, 0.5))
+               self._quiet_at - time.monotonic()) > seconds:
+            await asyncio.sleep(min(ahead - seconds, 0.5))
+        return time.monotonic() - start
 
     async def _respond(self, no: int | None = None, audio: bytes = b"",
                        text: str | None = None) -> None:
@@ -834,9 +842,10 @@ class Session:
         # Speech is synthesized sentence by sentence while the LLM is still writing.
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
         first_audio_ms: float | None = None
+        paced_ms = 0.0  # spent waiting for the bindle's speaker, not on the reply
 
         async def speak() -> None:
-            nonlocal first_audio_ms
+            nonlocal first_audio_ms, paced_ms
             while (sentence := await sentences.get()) is not None:
                 try:
                     pcm = await exclusive(e.tts_lock, e.tts.synthesize, sentence)
@@ -852,6 +861,7 @@ class Session:
                     await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
                 step = e.tts.sample_rate * 2 * SPEAK_CHUNK_MS // 1000
                 for i in range(0, len(pcm), step):
+                    paced_ms += await self._keep_ahead(REPLY_AHEAD_SECONDS) * 1000
                     if reply != self._reply:
                         return
                     await self._play(pcm[i:i + step], e.tts.sample_rate)
@@ -891,12 +901,14 @@ class Session:
         tool_ms = None if turn.first_tool_at is None else stt_ms + turn.first_tool_at * 1000
         done_ms = None if turn.done_at is None else stt_ms + turn.done_at * 1000
         # Times count from the end of speech detection, which itself comes
-        # end_silence_ms after the person stopped talking.
+        # end_silence_ms after the person stopped talking. The whole of it leaves out the
+        # time spent waiting for the bindle to say a long reply: it took no making.
+        total_ms = since() - paced_ms
         log.info(
             "[%s] %r -> %s | %r | stt=%s tool=%s done=%s first_audio=%s total=%s "
             "(+%dms endpoint wait)",
             self.name, text, [c.name for c in turn.calls], turn.reply, f(stt_ms), f(tool_ms),
-            f(done_ms), f(first_audio_ms), f(since()), e.cfg.vad.end_silence_ms,
+            f(done_ms), f(first_audio_ms), f(total_ms), e.cfg.vad.end_silence_ms,
         )
         e.turns.append({
             "at": time.time(), "bindle": self.name, "heard": text, "reply": turn.reply,
@@ -906,5 +918,5 @@ class Session:
                        "result": c.result[:KEPT_RESULT], "ms": c.took * 1000}
                       for c in turn.calls],
             "stt_ms": stt_ms, "tool_ms": tool_ms, "done_ms": done_ms,
-            "first_audio_ms": first_audio_ms, "total_ms": since(),
+            "first_audio_ms": first_audio_ms, "total_ms": total_ms,
         })

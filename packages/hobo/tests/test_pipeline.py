@@ -848,6 +848,30 @@ async def test_what_is_said_unasked_is_sent_no_further_ahead_than_it_needs(unask
     assert max(ahead) <= 0.2 + SPEAK_CHUNK_MS / 1000 + 0.02 and min(ahead) > 0
 
 
+async def test_a_long_reply_is_sent_no_further_ahead_than_it_needs(monkeypatch):
+    # "Tell me about Africa": made in seconds, said over minutes, and a board holds less.
+    monkeypatch.setattr("hobo.pipeline.REPLY_AHEAD_SECONDS", 0.3)
+    session, sent, _ = _session("tell me about africa", "It is big. It is old. It is hot.",
+                                ["end"])
+    session.engine.tts.synthesize = lambda text: bytes(9600)  # 0.2 s a sentence
+    ahead, send = [], session.send
+
+    async def noted(message):
+        if isinstance(message, bytes):
+            ahead.append(session._quiet_at - time.monotonic())
+        await send(message)
+
+    session.send = noted
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn
+    assert sum(len(m) for m in sent if isinstance(m, bytes)) == 3 * 9600  # all of it
+    assert max(ahead) <= 0.3 + SPEAK_CHUNK_MS / 1000 + 0.02 and min(ahead) > 0
+    assert sent[-1] == {"type": "speak_end", "listen": False}
+    # Its time on the dashboard is what it took to make, not to say.
+    assert session.engine.turns[-1]["total_ms"] < 150
+
+
 async def test_what_rang_and_the_wake_word_cut_off_is_said_again_after_the_chime(unasked):
     session, sent, assistant = _session("lights off", "Done.", ["end"])
     session.engine.cfg.timers.ring_times = 10

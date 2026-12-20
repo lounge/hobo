@@ -16,6 +16,11 @@ is: it would be turned away every time.
 A turn:  bindle `wake` + audio  ->  Hobo `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 
+Hobo sends the reply's audio sentence by sentence as it is made, but no more than 20
+seconds of it ahead of the bindle's speaker, as far as it can tell from what it sent and
+when: a long answer is made in seconds and takes minutes to say. A bindle must be able
+to hold that much, and more if its speaker may start late.
+
 A `speak_end` with `listen` set means the reply asked the person something, or
 that Hobo keeps listening for the next command. The
 bindle then plays the reply out and sends `wake` with `follow_up` set and

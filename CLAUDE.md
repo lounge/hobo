@@ -148,7 +148,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`, and messages
   from another room, through `Engine._tell`) waits until the bindle is free and its
   speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and the wake word cut it
-  off, and sends at most `AHEAD_SECONDS` ahead.
+  off, and sends at most `AHEAD_SECONDS` ahead. A reply is sent at most
+  `REPLY_AHEAD_SECONDS` (20 s) ahead, so that a long one fits a board's queue (`audio.c`,
+  87 s); the turn's time on the dashboard leaves out that wait.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
   a failure the LLM should explain (`final=True` stops further calls). A tool with
   `speaks=True` (`look`) speaks its own reply. `match_name` resolves spoken names.

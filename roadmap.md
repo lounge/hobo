@@ -84,6 +84,7 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] Its turns, as the Python bindle takes them (`bindle.c` follows `client.py` step for step): the wake word, the answer to a question without it, "stop" and the wake word over a reply, a reply held while someone talks over it and played on, what Hobo says unasked, turn numbers, and the link made again. The reply waits in PSRAM. Stand-ins for the microphone and speaker until the board's are read: under QEMU, `wake` and `say` typed on its console. `test_firmware.py` runs seven boards side by side, each against a Hobo of its own, in about 20 s
 - [x] Its wake word: the Mac bindle's `hey_hobo.tflite`, built in with its manifest, on TensorFlow Lite Micro (esp-tflite-micro) and microWakeWord's front end (ESPHome's esp-micro-speech-features). Its features are the Mac's value for value, and under QEMU it wakes to "Hey Hobo" in Hobo's voice on the frame the Mac wakes on, or the next, and not to the command alone. 6 ms of each 80 ms frame under QEMU; 26 KB for the model and 0.8 KB for its state
 - [x] A Hobo not yet started is no longer taken for a certificate the board refused: the WebSocket client's first error carries whatever was on the stack where TLS's verdict goes
+- [x] A long reply ("tell me about Africa") fits: Hobo sends a reply at most 20 s ahead of the bindle's speaker (`REPLY_AHEAD_SECONDS`), where it sent all of it as fast as it was made, which could fill a board's 87 s queue and lose the rest
 
 ### LM Studio
 
