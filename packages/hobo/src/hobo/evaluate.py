@@ -245,6 +245,17 @@ def _matches(expected: tuple, actual: tuple) -> bool:
     return True
 
 
+def done_as_expected(expected: list, actions: list) -> bool:
+    """Whether `actions` are what was expected, each met by an action of its own: two
+    expected alike ("the kitchen", and any room) are not both met by one, with another
+    action that meets neither let through beside it."""
+    def meet(i: int, free: frozenset[int]) -> bool:
+        return i == len(expected) or any(
+            _matches(expected[i], actions[j]) and meet(i + 1, free - {j}) for j in free)
+
+    return len(actions) == len(expected) and meet(0, frozenset(range(len(actions))))
+
+
 async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
     cfg = load_config()
     if model:
@@ -261,9 +272,7 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         assistant.rude = rude
         for said in [text] if isinstance(text, str) else text:
             turn = await assistant.ask(said)
-        ok = len(actions) == len(expected) and all(
-            any(_matches(e, a) for a in actions) for e in expected
-        )
+        ok = done_as_expected(expected, actions)
         passed += ok
         if i:  # the first request includes model load and prompt caching
             totals.append(turn.total)
