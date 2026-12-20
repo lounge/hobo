@@ -78,7 +78,7 @@ meant.
 | `[bindle] echo_cancel` | Lets "stop" be heard over a reply. Off: only the wake word interrupts. |
 | `[bindle] wake_word` | `"hey_hobo"`, `"hey_hobo.tflite"` (microWakeWord), or a model's path. |
 | `[bindle] chime`, `[timers] ring`, `chime` | `false`, or a 16-bit WAV of your own. |
-| `[bindle] camera` | A camera number or a picture's path. See [Camera](#camera). |
+| `[bindle] camera` | A camera number, `true` for the first, or a picture's path. See [Camera](#camera). |
 | `[weather]` | Your latitude and longitude. |
 | `[music]` | Names for Spotify links: `dinner = "https://open.spotify.com/..."` |
 | `[server] dashboard_port` | The [dashboard](#dashboard)'s port, 8767. `0` for none. |
@@ -235,7 +235,8 @@ see [firmware/README.md](firmware/README.md).
      `config/hobo-ca.pem` in Keychain Access and set it to *Always Trust*.
 3. Open `https://<hobo's machine>.local:8767` (or its address), and give the
    token once. The browser keeps a cookie made from it, for 400 days or until
-   the token changes.
+   the token changes. Hobo takes one try at a time and answers a wrong token
+   slowly, so that it cannot be guessed.
 
 The fingerprint the phone shows among the certificate's details should be the
 one in Hobo's log. A browser on Hobo's own machine, at `localhost`, needs no

@@ -68,23 +68,32 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **`hobo`**: the server.
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
     its place. `build_engine` loads the models and the home once; each connection gets a
-    `Session`.
+    `Session`. `Door` lets a bindle in by its own token (`[bindles]`) or Hobo's; what runs
+    for as long as Hobo does (timers, `Keeper`) runs `supervised`, started again on failure.
   - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
     sentence by sentence while the LLM writes, listening for "stop" over it. `Engine` holds
-    what all bindles share; `exclusive` runs each blocking model call in a thread, one at a
-    time per model.
+    what all bindles share, and each bindle's `Assistant` by its id (`assistant_for`), so a
+    conversation outlives a connection; `exclusive` runs each blocking model call in a
+    thread, one at a time per model.
+  - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
+    `asks_to_look`, `awaits_answer`...), for `pipeline.py` and `llm.py`; `timer_words.py`
+    the same for timers.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
-    and starts each tool as soon as its arguments are complete. `Thinking` (one, in
-    `Engine`) notices a model that thinks though told not to: the log and the dashboard.
+    and starts each tool as soon as its arguments are complete; one turn at a time
+    (`_asking`). `Thinking` (one, in `Engine`) notices a model that thinks though told not
+    to: the log and the dashboard.
   - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carrying on
     without any that fail, into a `Home` (tools and a description for the prompt).
     `fake_home` is the pretend home.
   - `tools/`: one module per integration, each with `tools()` and usually `describe()`.
     `lights.py` is one interface over Hue and Plejd (`PartlyDone` when one system fails).
+    `sonos.py` is the speakers, `sonos_queue.py` what is queued on them, `sonos_words.py`
+    which room and genre were said. `base.py` has the shared helpers: `whole_number` for
+    a number the model may pass as `"40%"`, `squash`, `DAYS`.
   - `timers.py`: timers, alarms, reminders and commands for later (`Timer.kind`), kept in
     `config/timers.json`; `run` rings each in its own task. Added by `build_engine`, not
-    `connect_home`. Much of it corrects the model's calls from what was said; the cases are
-    in `test_timers.py`.
+    `connect_home`. Much of it corrects the model's calls from what was said
+    (`timer_words.py`); the cases are in `test_timers.py`.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by
     `[vision] model`, which is now the model that talks.
   - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
@@ -105,7 +114,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
     `id`, `room`, Hobo's address, token and `hobo-ca.pem`) and its listening chime (from
     `protocol.sounds`) into its flash over USB, with `--firmware` the firmware too. Its
-    docstring is the layout the firmware reads; keep the two in step.
+    docstring is the layout the firmware reads; keep the two in step (`MOST` is tested
+    against `settings.h`). The token it writes is the board's own (`config.bindle_token`).
 - **`firmware/`**: the bindle on an ESP32-S3 board, in C. `settings.c` reads what
   `board.py` writes, `network.c` joins Wi-Fi (Ethernet under QEMU, `sdkconfig.qemu`), and
   `link.c` keeps the link over `wss://`. `bindle.c` takes the turns as `client.py` does,
@@ -126,9 +136,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   conversation (`_keep_started`, `_cut_short`): a call left without a result makes the
   model server refuse every later request.
 - **Holding** (`pause_on_speech`): `_hold` pauses a reply on "no", "wait" or "hobo"
-  (`may_cut_in`), then sends `stop` or `resume`. A command heard whole over a held reply is
-  answered at the next `wake` (`_carry`). Every way a turn ends lets go of a hold on both
-  sides.
+  (`may_cut_in`), then sends `stop` or `resume`, or lets go of a hold the bindle stopped
+  keeping (`_watch_hold`). A command heard whole over a held reply is answered at the next
+  `wake` (`_carry`). Every way a turn ends lets go of a hold on both sides.
 - **Two bindles.** The Python bindle and `firmware/` are two clients of one protocol. A
   change to the protocol, or to what a bindle does (not how the Mac does it), goes into
   both: into the firmware where it already does that part, and into the roadmap's ESP32
@@ -174,12 +184,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
   numbers.
 - **The dashboard's page.** `src/lib/state.ts` mirrors `Dashboard.state` (add a new field
-  there too) and listens to `/events`. Each panel in `src/panels/` sits in a `Guard`.
-  `src/components/ui/` is shadcn's: add with `npx shadcn@latest add <name>`, never edit by
-  hand. What is shown goes in as text, never HTML (`test_dashboard.py` checks). Black and
-  white, cyan (`--highlight`) for what is alive or lit, amber and red for what is wrong.
-  The content policy (`POLICY`) blocks anything not served by Hobo, so fonts and icons come
-  from npm.
+  there too: `test_dashboard.py` compares the two) and listens to `/events`. Each panel in
+  `src/panels/` sits in a `Guard`. `src/components/ui/` is shadcn's: add with
+  `npx shadcn@latest add <name>`, never edit by hand. What is shown goes in as text, never HTML
+  (`test_dashboard.py` checks). Black and white, cyan (`--highlight`) for what is alive or
+  lit, amber and red for what is wrong. The content policy (`POLICY`) blocks anything not
+  served by Hobo, so fonts and icons come from npm.
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
   `--dry-run` and `hobo-eval`), with a log of actions to assert on.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
@@ -193,10 +203,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 
 ## Configuration and files
 
-- `config/config.toml` is in git. `secrets.toml`, `sonos_tokens.json`, `plejd_site.json`,
-  `memory.json`, `timers.json`, `turns.jsonl`, `hobo-ca.pem` and `hobo-signer.pem` are
-  not. `HOBO_CONFIG_DIR` moves the
+- `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
+  token), `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`,
+  `turns.jsonl`, `hobo-ca.pem` and `hobo-signer.pem` are not. `HOBO_CONFIG_DIR` moves the
   folder, which is `config/` in the current directory: run commands from the repo root.
+- `load_config` refuses a key that is not a field of its section's dataclass, or a value
+  of another type: a new setting is a field there, with its type.
 - `models/` and `rec/` are not in git.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
   scripts that download about 28 GB and run for hours: do not run them casually.

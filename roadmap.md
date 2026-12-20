@@ -4,7 +4,8 @@ What Hobo does, what was tried and dropped, and what is still to come.
 
 Every tool added to the prompt costs the LLM speed and accuracy: run
 `uv run hobo-eval` when adding one. The score moves by a command from run to
-run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
+run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX). The two lost
+are timer cases that fail every time, listed with what is still to come for timers.
 
 ## Done
 
@@ -74,6 +75,9 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] Live over server-sent events; React and shadcn/ui, with the built page in git
 - [x] The last 50 turns kept in `config/turns.jsonl`
 - [x] On a phone, over HTTPS (`dashboard_host`): the token given once, for a cookie made from it. The chart is taller there, over the last 25 turns, with each label of its legend on one line
+- [x] Login takes one token at a time and answers a wrong one slowly; its cookie is `__Host-` (this host, HTTPS, every path), and every answer, refusals too, carries the page's content policy
+- [x] For a screen reader and without colour: the log's warnings and errors say so in words, Hobo going away and a wrong token are read out, each turn's button is named by what was heard, a timer tabbed to shows it
+- [x] What Hobo sends and what the page reads are checked against each other (`test_dashboard.py` reads `state.ts`)
 
 ### ESP32-S3 bindle
 
@@ -88,6 +92,17 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 - [x] A board comes back after Hobo restarts: the WebSocket client stopped for good once Hobo closed the connection, as it does when it stops, until `enable_close_reconnect`. Found under QEMU, by a test that takes Hobo away half-way through a reply
 - [x] Its memory, logged each time it falls idle and measured under QEMU through turns and Hobo restarting: nothing kept from one turn or connection to the next, 146 KB of internal RAM free at the least (189 KB when idle), and every stack at least 700 bytes short of full (ESP-IDF's event task the closest; TLS leaves 4 KB of its 8 KB)
 
+### Security and keeping going
+
+- [x] Each bindle its own token (`[bindles]` in `secrets.toml`; `hobo-bindle-token`, and `hobo-board-setup` writes it): one lost or stolen is shut out with `--new` alone. A wrong token is answered after a wait, and few unknown bindles try at once
+- [x] Settings spelt wrong or of the wrong kind stop Hobo with the file and what was meant, where a section spelt wrong was not read at all; a token with spaces round it is refused
+- [x] What runs beside the turns, ringing the timers and keeping the models loaded, starts again after a failure, and says so; it stopped for good
+- [x] A bindle that connects anew goes on with its conversation, and a message for another room waits for it to come back
+- [x] A tool still running when the model's stream broke is waited for and kept in the conversation, where its call was left without a result and the model server refused every request after
+- [x] A held reply whose bindle never says `resume` or `stop` is let go of after `HOLD_LOST_SECONDS`, where Hobo was busy with it until the bindle reconnected
+- [x] Music "everywhere" and lights in several systems say what was done and where it failed, room by room; a speaker that does not answer no longer stops the rest; volume and brightness said as "40%" are taken
+- [x] A page Wikipedia or the news link to is fetched only from a public address, checked on the connection itself, so a name that answers otherwise when fetched gets no further
+
 ### LM Studio
 
 - [x] Qwen3.5 35B A3B (MLX) in place of `qwen3-8b`: 119 of 121 against 120, 490 ms to the tool call against 410, 640 ms a turn against 690, and a light and the weather in one breath. Its thinking is off by a line in its chat template, as it ignores `reasoning_effort`
@@ -97,11 +112,13 @@ run; the last full run was 128 of 130 with Qwen3.5 35B A3B (MLX).
 ### Testing
 
 - [x] Pretend home (`--dry-run`) and model comparison (`hobo-eval`)
+- [x] What `hobo-board-setup` writes is checked against the room the firmware has for it (`settings.h`), and `hobo-eval` matches each expected action to one done
 
 ## Tried and dropped
 
 Most prompt rewordings that fixed one case broke another.
 
+- **A challenge and answer with HMAC in place of sending the token:** TLS with Hobo's own authority already keeps the token from anyone listening and proves Hobo to the bindle, which is what it would add. What was missing was a token for each bindle, so that one taken from a board does not open the others
 - **Hobo on the PC** (RTX 4080, 16 GB): the 35B is larger than its card, and LM Studio has no MLX there. The Mac has the memory and is quieter, so Hobo runs there. `feature/hobo-pc-qwen-8b` (`qwen3-8b`, 121 of 122 on its last run) is kept as it was on 19 December 2026
 - **A room handing the rooms it leads to another the Sonos app's way** (`DelegateGroupCoordinationTo`), to leave them sooner: 3.1 and 10.6 s, against 2.3 and 7.6 s for leaving them as now
 - **Replies spoken by the room's Sonos speaker** (`speak_in_room`): removed, as each bindle is to have a speaker of its own. It meant no "stop" over a reply and a port open on the network
@@ -124,6 +141,8 @@ Most prompt rewordings that fixed one case broke another.
 - [ ] Reminders beyond the coming week ("on the 3rd")
 - [ ] "In ten seconds, turn on the lights" is done at once. Rewording the tool made "wake me at 7" a command
 - [ ] A named timer mid-conversation is sometimes given a command nobody asked for, and then does that instead of ringing
+- [ ] "Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom lights and call it a wake up alarm" turns the bedroom lights on now as well: the alarm is set with the lights as its command, and then they are turned on. 10 in 10 in `hobo-eval`
+- [ ] "Set an alarm for 8 am", then "make it recurring": the model cancels the first alarm and sets a daily one. One daily alarm is what was meant, but `hobo-eval` expects no `cancel_timer` between the two `set_timer` calls, so the case is lost 10 in 10. The case may be too strict rather than the model wrong
 
 ## Music
 
@@ -147,6 +166,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ## Devices
 
+- [ ] Devices are found when Hobo starts: a Hue bridge or Sonos speaker that comes later, or one away at the start, waits for a restart
 - [ ] PS5: wake it from rest, say whether it is on, resting or off
 - [ ] Send things to the phone ("send that to my phone")
 
@@ -167,4 +187,4 @@ Most prompt rewordings that fixed one case broke another.
 - [ ] The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - [ ] A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - [ ] A command said over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room
-- [ ] Tidy the long parts, once a bindle has run on its own hardware for a while, least risky first: the music half of `sonos.py`, the camera out of `Session`, `Assistant._answer`, holding and overhearing out of `Session`, and `_say_unasked` with a reply's `speak`
+- [ ] Tidy the long parts, once a bindle has run on its own hardware for a while, least risky first: the camera out of `Session`, `Assistant._answer`, holding and overhearing out of `Session` as states of their own (a hold now lets itself go, `_watch_hold`), and `Engine.__post_init__` handing the timers, camera and intercom their ways to the bindles. The queue and the words are out of `sonos.py` (`sonos_queue.py`, `sonos_words.py`), the words out of `pipeline.py`, `llm.py` (`heard.py`) and `timers.py` (`timer_words.py`)

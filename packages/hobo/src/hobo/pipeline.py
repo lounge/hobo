@@ -123,6 +123,9 @@ class Engine:
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
         self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
+        # The timers, the camera and the intercom reach the bindles through this Engine,
+        # and are tools of the assistants it makes: made first, they are given its ways to
+        # the bindles here. Each still works alone, as a stand-in does in a test.
         if self.timers:
             self.timers.ring = self._ring
         if self.vision:
