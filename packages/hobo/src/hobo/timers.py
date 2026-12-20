@@ -48,6 +48,7 @@ from .timer_words import (
     repeat_days,
     repeats_said,
     tidy,
+    when_only,
 )
 from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
 
@@ -467,6 +468,8 @@ class Timers:
             name = " ".join(AGAIN.sub(" ", name if called else DAY_WORDS.sub(" ", name)).split())
         elif kind == "timer":
             name = " ".join(TIMERS.sub(" ", name).split())  # "Kitchen timer" is "Kitchen"
+        if at and not called and when_only(name):
+            name = ""  # its time is said with it already: "the for 12 midnight alarm"
         if at:
             due = clock_time(at, now, heard, days or on,
                              morning=bool(days or weekly) and kind == "alarm", clock=self.clock)
@@ -506,6 +509,15 @@ class Timers:
                 days, not_again = old.days, ""
                 due = on_days(due, days, now)
                 timer.days, timer.due = days, due.timestamp()
+        # An alarm to ring once, at the time one that comes back rings that day, is not set:
+        # both rang, the one after the other had been stopped. Unless it does more than that.
+        rings = next((t for t in self.timers
+                      if kind == "alarm" and at and not days and t.kind == "alarm" and t.days
+                      and t.bindle == timer.bindle and _clock(t) == _clock(timer)
+                      and due.weekday() in t.days and timer.command in ("", t.command)), None)
+        if rings:
+            return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
+                    f"{_day(due, now)} already")
         if len(self.timers) - len(replaced) >= MAX_TIMERS:
             raise ToolError("Too many timers are set. Ask the user which to cancel first.",
                             final=True)
@@ -535,7 +547,12 @@ class Timers:
             return f"{timer.label()}, {_left(left)} left" if left > 0 else f"{timer.label()}, done"
         again = f" {timer.again()}" if timer.days else ""
         also = f", and then {timer.command}" if timer.command and timer.kind != "command" else ""
-        return f"{timer.title()}, at {datetime.fromtimestamp(timer.due):%H:%M}{again}{also}"
+        when, now = datetime.fromtimestamp(timer.due), self.now()
+        # And the day, for one that rings once and not the next time the clock shows its
+        # time: one for Sunday at 8 was listed as "at 08:00", and taken for tomorrow's.
+        first = on_days(datetime.combine(now.date(), when.time()), [], now)
+        day = f" {_day(when, now)}" if not timer.days and first.date() != when.date() else ""
+        return f"{timer.title()}, at {when:%H:%M}{day}{again}{also}"
 
     async def list_timers(self) -> str:
         if not self.timers:
@@ -573,9 +590,10 @@ class Timers:
 
     def _which(self, said: str) -> list[Timer]:
         """The timers `said` names, as the model passes on what the user said: by name,
-        or by what it is, its time of day and the days it comes back on ("the 8 o'clock
-        alarm", "alarm, at 08:00" from the list, "the weekday alarm"). Two alarms both
-        called "alarm" were told apart by nothing, and neither could be cancelled."""
+        or by what it is, its time of day and the days it rings on ("the 8 o'clock alarm",
+        "alarm, at 08:00" from the list, "the weekday alarm", "the Sunday reminder"). Two
+        alarms both called "alarm" were told apart by nothing, and neither could be
+        cancelled."""
         # Its name as it is, first: "alarm" is the one with no name, not every alarm.
         bare = re.sub(r"[^a-z0-9]", "", re.sub(r"^(the|my)\s+", "", said.lower()))
         if len(exact := [t for t in self.timers if bare in (
@@ -600,11 +618,17 @@ class Timers:
                 and (not half or (due.hour >= 12) == (half[1] == "p")))]
         if days := repeats_said(words):
             found = [t for t in found if t.days == days]
+        elif on := day_names(words, whole=True):
+            # Or a day it rings on, once or not: "the Sunday reminder" was none that was set,
+            # as one that rings once has no days, and its day was taken for its name.
+            found = [t for t in found
+                     if set(on) & set(t.days or [datetime.fromtimestamp(t.due).weekday()])]
         # What is left of it is a name: "the wake up alarm", "pasta".
         rest = HOUR.sub(" ", re.sub(
             r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
             r"one|called|named|call(ed)? it|name(d)? it|"
-            r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days|week ?ends|day)\b",
+            r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days|week ?ends|day|"
+            r"(mon|tues|wednes|thurs|fri|satur|sun)days?)\b",
             " ", words))
         if rest := "".join(re.findall(r"[a-z0-9]+", rest)):
             named = [t for t in found if rest in re.sub(r"[^a-z0-9]", "", t.label().lower())]

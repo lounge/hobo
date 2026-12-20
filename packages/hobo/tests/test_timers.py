@@ -82,6 +82,29 @@ def test_on_a_12_hour_clock_at_7_is_whichever_seven_comes_first(at, now, said, m
     assert clock_time(at, now, said, morning=morning, clock=12) == expected
 
 
+@pytest.mark.parametrize("clock", [24, 12])
+@pytest.mark.parametrize("said", ["set an alarm for 12 midnight", "remind me at 12 tonight",
+                                  "wake me at 12 at night"])
+@pytest.mark.parametrize("at", ["12", "00:00", "0:00", "12:00 am"])
+def test_twelve_said_of_the_night_is_midnight_not_noon(at, said, clock):
+    # "At 12 tonight", passed on as "12", was read as the evening's pm: noon the next day.
+    # And "00:00" was put back to the 12 that was said, which on a 24-hour clock is noon.
+    assert clock_time(at, _at(17, 20), said, clock=clock) == _at(18, 0)
+
+
+@pytest.mark.parametrize("clock", [24, 12])
+@pytest.mark.parametrize("at", ["12:30", "00:30", "0:30", "12:30 am"])
+def test_half_past_twelve_said_of_the_night_is_half_past_midnight(at, clock):
+    said = "remind me at 12:30 tonight"
+    assert clock_time(at, _at(17, 20), said, clock=clock) == _at(18, 0, 30)
+
+
+@pytest.mark.parametrize("clock", [24, 12])
+@pytest.mark.parametrize("said", ["remind me at 12 pm", "remind me at 12 in the afternoon"])
+def test_twelve_said_of_the_afternoon_is_noon(said, clock):
+    assert clock_time("12", _at(17, 9), said, clock=clock) == _at(17, 12)
+
+
 @pytest.mark.parametrize("at", ["soon", "25:00", "7:75", "", "next week"])
 def test_what_is_no_time_of_day_is_refused(at):
     with pytest.raises(ToolError, match="not a time of day"):
@@ -1029,6 +1052,24 @@ async def test_the_days_are_no_name_unless_the_user_gave_it(heard, name, label):
     utterance.set("")
 
 
+@pytest.mark.parametrize("heard, at, name, label", [
+    # As it came: the alarm was called "For 12 midnight".
+    ("Set an alarm for 12 midnight", "12:00 am", "alarm for 12 midnight", "alarm"),
+    ("set an alarm at 7", "7", "At 7", "alarm"),
+    ("wake me up at 8 am tomorrow", "8:00", "for 8 am tomorrow", "alarm"),
+    ("set a timer for 7 pm", "19:00", "timer for 7 pm", "timer"),
+    # A name with more in it than its time is a name.
+    ("set an alarm at 7 for the gym", "7", "7 gym", "7 gym alarm"),
+    ("set an alarm for 7 and call it 7 am", "7", "", "7 am alarm"),
+])
+async def test_when_it_rings_is_no_name(heard, at, name, label):
+    timers, _ = _timers()
+    utterance.set(heard)
+    await timers.set_timer(at=at, name=name)
+    assert timers.timers[0].label() == label
+    utterance.set("")
+
+
 async def test_an_alarm_with_no_name_among_named_ones_is_the_alarm():
     # As it came: "cancel the alarm alarm" and "the one named Alarm" asked which, and
     # "the one at 8 o'clock" and "at 8 o'clock on weekends" came as `at` and were refused.
@@ -1207,6 +1248,53 @@ async def test_an_alarm_for_another_day_at_the_same_time_is_set_beside_it():
     assert "in place of" in await timers.set_timer(at="7 a.m.")
     assert len(timers.timers) == 2
     utterance.set("")
+
+
+async def test_an_alarm_set_once_when_one_that_comes_back_rings_is_not_set_twice():
+    # Both rang at 07:00, the one after the other had been stopped.
+    timers, _ = _timers()  # Thursday, at noon
+    asker.set("bedroom")
+    utterance.set("set an alarm for 7 every weekday")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("wake me at 7 tomorrow")
+    assert await timers.set_timer(at="7") == (
+        "OK: no other alarm set, as the alarm on weekdays rings at 07:00 tomorrow already")
+    assert [t.label() for t in timers.timers] == ["alarm on weekdays"]
+    # It is set on a day that one does not ring, on another bindle, or to do more.
+    utterance.set("wake me at 7 on Saturday")
+    assert "set for 07:00 on Saturday" in await timers.set_timer(at="Saturday 7")
+    utterance.set("wake me at 7 tomorrow and turn on the lights")
+    assert "set for 07:00 tomorrow" in await timers.set_timer(
+        at="7", command="turn on the lights")
+    asker.set("kitchen")
+    utterance.set("wake me at 7 tomorrow")
+    assert "set for 07:00 tomorrow" in await timers.set_timer(at="7")
+    assert len(timers.timers) == 4
+    utterance.set("")
+
+
+async def test_one_that_rings_once_on_another_day_is_listed_and_cancelled_by_its_day():
+    # Listed as "at 08:00", the one for Sunday was taken for tomorrow's; and "the Sunday
+    # reminder" was none that was set, as one that rings once has no days.
+    timers, _ = _timers()  # Thursday, at noon
+    utterance.set("remind me on Sunday at 8 to call mom")
+    await timers.set_timer(at="Sunday 08:00", reminder="call mom")
+    utterance.set("remind me tomorrow at 9 to water the plants")
+    await timers.set_timer(at="09:00", reminder="water the plants")
+    utterance.set("set an alarm for 7 every Sunday")
+    await timers.set_timer(at="7", repeat="sunday")
+    # Tomorrow's at 9 is the next 09:00 there is: that needs no day.
+    assert await timers.list_timers() == (
+        "reminder: water the plants, at 09:00; alarm, at 07:00 on Sundays; "
+        "reminder: call mom, at 08:00 on Sunday")
+    utterance.set("cancel the reminder on Sunday")
+    assert await timers.cancel_timer("reminder") == "OK: cancelled reminder: call mom"
+    utterance.set("remind me on Sunday at 8 to call mom")
+    await timers.set_timer(at="Sunday 08:00", reminder="call mom")
+    utterance.set("")
+    assert await timers.cancel_timer("the Sunday reminder") == "OK: cancelled reminder: call mom"
+    assert [t.label() for t in timers.timers] == ["reminder: water the plants",
+                                                  "alarm on Sundays"]
 
 
 @pytest.mark.parametrize("kept", [

@@ -191,6 +191,10 @@ WHEN = {"on", "at", "every", "each", "next", "this", "in", "the", "today", "toni
         "weekday", "weekdays", "weekend", "weekends", "workday", "workdays"}
 _MORNING = re.compile(r"^morning$")
 _EVENING = re.compile(r"^(afternoon|evening|tonight|night)$")
+# Twelve said of the night ("12 tonight", "12 at night", "12 midnight") is 00:00. Read as an
+# evening's pm it was noon the next day, and a "00:00" from the model was put back to the
+# 12 that was said, which is noon on a 24-hour clock.
+_MIDNIGHT = re.compile(r"^(tonight|night|midnight)$")
 # Not "tomorrow's meeting": that is what to be reminded of, not when.
 _TOMORROW = re.compile(r"^tomorrow$")
 _TODAY = re.compile(r"^(today|tonight)$")
@@ -218,6 +222,14 @@ def _near(word: re.Pattern, said: str, hour: int) -> bool:
     return any(abs(i - j) <= _NEAR for i in found for j in hours)
 
 
+def when_only(name: str) -> bool:
+    """Whether `name` says nothing but when it rings: "for 12 midnight", "at 7", "8 am".
+    "Alarm for 12 midnight" came as the name, and rang as the "For 12 midnight alarm"."""
+    rest = re.findall(r"[a-z']+", HOUR.sub(" ", name).lower())
+    return bool(HOUR.search(name)) and all(
+        word in WHEN or word in ("for", "midnight", "noon") for word in rest)
+
+
 def bare_clock(at: str) -> str:
     """`at` as `CLOCK` reads it: "8 o'clock" is "8"."""
     return re.sub(r"o'?clock", "", at, flags=re.IGNORECASE).strip()
@@ -241,10 +253,11 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
 
     "At 7" is seven in the morning or in the evening. The model cannot tell which, and
     does not know what time it is now, so it is settled here: by "pm" or "in the morning"
-    in what was said. Failing that, on a 24-hour `clock`, by the hour as it was said: 7 is
-    07:00 and 19 is 19:00, whichever the model made of it. On a 12-hour one it is
-    whichever of the two comes first; or with `morning`, the morning: for an alarm that
-    comes back, which comes first today says nothing of the days after."""
+    in what was said, and twelve "tonight" or "midnight" is 00:00. Failing that, on a
+    24-hour `clock`, by the hour as it was said: 7 is 07:00 and 19 is 19:00, whichever the
+    model made of it. On a 12-hour one it is whichever of the two comes first; or with
+    `morning`, the morning: for an alarm that comes back, which comes first today says
+    nothing of the days after."""
     found = CLOCK.fullmatch(bare_clock(at))
     hour, minute = (int(found[1]), int(found[2] or 0)) if found else (99, 0)
     if hour > 23 or minute > 59:
@@ -254,6 +267,8 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
         # "7 pm" said of this hour, not of another one in the same breath.
         half = next((m[2].lower() for m in _HALF.finditer(said)
                      if int(m[1]) % 12 == hour % 12), "")
+    if not half and hour % 12 == 0 and _near(_MIDNIGHT, said, hour):
+        half = "a"  # twelve in the night: 00:00
     if not half:
         half = "a" if _near(_MORNING, said, hour) else "p" if _near(_EVENING, said, hour) else ""
     if not half and clock != 12:
