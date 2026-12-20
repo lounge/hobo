@@ -68,15 +68,19 @@ Each `wake` carries a `turn` number, and Hobo puts it on everything it sends for
 that command. What is left of an interrupted turn can still be on its way when the next
 one starts; the bindle drops any message whose number is not the current turn's.
 
-Hobo also speaks without having been asked, when a timer runs out: `speak_start`,
-audio and `speak_end` as for a reply, but with no `turn`, as they answer no command,
-and with `listen` unset (`failed` is set when it says what the timer was to do and could
-not). It does so only once no command is being heard or answered
+Hobo also speaks without having been asked: when a timer runs out, and to say what was
+asked in another room to be said in this one ("tell the kitchen dinner is ready").
+`speak_start`, audio and `speak_end` as for a reply, but with no `turn`, as they answer
+no command, and with `listen` unset (`failed` is set when it says what the timer was to
+do and could not). It does so only once no command is being heard or answered
 and the bindle has had time to play the last reply out, so a bindle waiting for the
 wake word plays it at once, and can be interrupted over it as over a reply. A bindle
 that is hearing a command when it arrives ignores it, as it does the rest of an
 earlier reply: the wake word was said just as it was sent. Hobo sees that from the
-`wake` and says it again when that command is over.
+`wake` and says it again when that command is over. The `pause`, `resume` and `stop`
+Hobo sends over what it says unasked carry the `turn` of the bindle's last `wake`, and
+none before its first: that is still the bindle's current turn, so they are not to be
+dropped as an earlier turn's.
 
 `event` is kept for what a bindle notices by itself, such as someone at the door. No
 bindle sends one yet, and Hobo only logs it.
@@ -106,7 +110,8 @@ class Msg(StrEnum):
     # These carry the `turn` of the wake they belong to, up to `idle`.
     LISTENING_END = "listening_end"  # the command is complete
     TRANSCRIPT = "transcript"  # text
-    SPEAK_START = "speak_start"  # rate; without `turn` if nobody asked (a timer)
+    # rate; without `turn` if nobody asked (a timer, or a message from another room)
+    SPEAK_START = "speak_start"
     SPEAK_END = "speak_end"  # listen; asked, failed: only when set
     STOP = "stop"  # listen; be quiet at once, and then listen for a command if `listen`
     LOOK = "look"  # take a picture and send it as `image`
