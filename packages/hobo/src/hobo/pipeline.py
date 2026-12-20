@@ -266,6 +266,7 @@ class Engine:
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
+        self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
         if self.timers:
             self.timers.ring = self._ring
         if self.vision:
@@ -274,6 +275,14 @@ class Engine:
         if self.intercom:
             self.intercom.bindles = lambda: {n: s.room for n, s in self.sessions.items()}
             self.intercom.tell = self._tell
+
+    def assistant_for(self, bindle: str) -> Assistant:
+        """The conversation with `bindle`, for as long as Hobo runs. Made anew for each
+        connection, it was lost each time a bindle's Wi-Fi dropped: "Which room?", and
+        after it "The kitchen." answered nothing, and rude mode was over."""
+        if bindle not in self._assistants:
+            self._assistants[bindle] = self.new_assistant()
+        return self._assistants[bindle]
 
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to."""
@@ -390,9 +399,10 @@ class Session:
         self.wake_word = wake_word  # the model it wakes with, if it has said: for the dashboard
         self.camera = camera  # the bindle has one, and sends a picture when asked
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
-        self.assistant = engine.new_assistant()
-        if room:  # what is asked for with no room named is meant for there
-            self.assistant.room = room
+        self.assistant = engine.assistant_for(name)
+        # What is asked for with no room named is meant for there. Said by the bindle at
+        # each connection: one that is moved, or set up again, says another.
+        self.assistant.room = room
         self._endpointer: Endpointer | None = None
         self._answering = False  # listening for the answer to a question just asked
         self._asked = False  # the last reply ended in a question

@@ -1214,3 +1214,14 @@ async def test_something_said_unasked_that_is_held_and_not_kept_held_ends(
     assert await asyncio.wait_for(saying, 2)
     assert await asyncio.wait_for(session.announce("Another timer."), 2)
 
+
+async def test_a_bindle_that_connects_anew_goes_on_with_its_conversation():
+    session, _, _ = _session("unused", "unused", [])
+    engine = session.engine
+    made = []
+    engine.new_assistant = lambda: made.append(FakeAssistant("")) or made[-1]
+    first = Session(engine, session.send, name="kitchen", room="Kitchen")
+    again = Session(engine, session.send, name="kitchen", room="Kitchen")  # its Wi-Fi dropped
+    other = Session(engine, session.send, name="bedroom")
+    assert first.assistant is again.assistant and other.assistant is not first.assistant
+    assert len(made) == 2 and first.assistant.room == "Kitchen" and other.assistant.room == ""

@@ -129,7 +129,7 @@ def _session(camera=True):
         sent.append(message)
 
     engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: None)
+                    new_assistant=lambda: NS(room=""))
     return Session(engine, send, "kitchen", camera=camera), sent
 
 
@@ -173,7 +173,7 @@ async def test_a_bindle_that_cannot_look_says_why(monkeypatch, caplog):
 async def test_hobo_looks_through_the_bindle_that_is_being_talked_to():
     vision = Vision(VisionConfig("eyes"), Model())
     engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: None, vision=vision)
+                    new_assistant=lambda: NS(room=""), vision=vision)
 
     async def look():
         return JPEG
