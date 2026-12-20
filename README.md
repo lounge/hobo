@@ -120,12 +120,13 @@ The log says so: `[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroo
 <http://127.0.0.1:8767> while Hobo runs; on your phone, see
 [Hobo on the network](#hobo-on-the-network). Live and read-only, it shows the models and
 uptime (and a warning if the model thinks before answering), a chart of each turn's time to
-its first word, each bindle with its conversation and its ring of lights as a board shows
-it, the bindles with a token of their own that are not connected (amber, or red when turned
-away for a wrong token and in need of setting up again), the rooms' lights and music, the
-timers, the last turns with their timings and tool calls, and the log. `d` switches dark
-mode. The last 50 turns are kept in `config/turns.jsonl`; delete it to forget them. To
-change the page, see [its README](packages/hobo/dashboard/README.md).
+its first word, each bindle with its conversation, how long it has been connected and its
+ring of lights as a board shows it, the bindles with a token of their own that are not
+connected (amber, or red when turned away for a wrong token and in need of setting up
+again), the rooms' lights and music, the timers, the last turns with their timings and tool
+calls, and the log. `d` switches dark mode. The last 50 turns are kept in
+`config/turns.jsonl`; delete it to forget them. To change the page, see
+[its README](packages/hobo/dashboard/README.md).
 
 ### Hobo on the network
 

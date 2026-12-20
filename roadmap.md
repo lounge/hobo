@@ -73,6 +73,7 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 - `test_dashboard.py` checks what Hobo sends against `state.ts`
 - Each bindle's ring of lights as a board shows it (`Session._light`, as `light_up`), for the Mac's bindle too, still for a browser that asks for less motion. Violet (`--answer`) for listening for an answer, in the chart too. Bindles with their own token that are away listed, red when turned away (`Engine.turned_away`). What only a board knows (a refused certificate, a turn given up) it cannot show
 - A failed tool call is a warning in the log, as it is red on its turn; a tool that broke an error
+- Each bindle's time up, since it connected, as Hobo's since it started: a board that restarts or loses its Wi-Fi starts again from 0
 
 ### ESP32-S3 bindle
 
