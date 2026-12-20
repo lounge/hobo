@@ -25,8 +25,14 @@ export function Timers({ timers, now }: { timers: Timer[]; now: number }) {
     <Panel title="Timers">
       {timers.length ? (
         <ul className="divide-y">
-          {timers.map((t, n) => (
-            <OneTimer key={n} timer={t} now={now} />
+          {timers.map((t) => (
+            // By what it is and not where: by its place, a row that moved up when the
+            // one above rang kept that one's open tooltip.
+            <OneTimer
+              key={`${t.due} ${t.bindle} ${t.label}`}
+              timer={t}
+              now={now}
+            />
           ))}
         </ul>
       ) : (
@@ -42,7 +48,10 @@ function OneTimer({ timer: t, now }: { timer: Timer; now: number }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <li tabIndex={0} className="py-3 outline-none first:pt-0 last:pb-0">
+        <li
+          tabIndex={0}
+          className="rounded-sm py-3 outline-none first:pt-0 last:pb-0 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
           <Row timer={t} now={now} name={name} Icon={Icon} />
         </li>
       </TooltipTrigger>

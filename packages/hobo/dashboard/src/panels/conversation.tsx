@@ -59,7 +59,9 @@ function useTranscript(bindle: Bindle, open: boolean) {
   const [found, setFound] = useState<Transcript | null>(null)
   const [failed, setFailed] = useState(false)
   const { name } = bindle
-  const { messages } = bindle.talk
+  // Asked again after each turn. The count of messages alone stayed the same when the
+  // oldest half was dropped and grew back to it, and the old one was left showing.
+  const { messages, used, rude } = bindle.talk
 
   useEffect(() => {
     if (!open) return
@@ -78,7 +80,7 @@ function useTranscript(bindle: Bindle, open: boolean) {
     return () => {
       gone = true
     }
-  }, [open, name, messages])
+  }, [open, name, messages, used, rude])
 
   return { found, failed }
 }

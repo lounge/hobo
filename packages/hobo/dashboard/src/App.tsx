@@ -36,7 +36,9 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
         <h1 className="font-heading text-2xl font-semibold tracking-tight">
           Hobo
         </h1>
+        {/* Told to a screen reader when it changes: Hobo going away is not seen. */}
         <div
+          role="status"
           className={cn(
             "flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs",
             live

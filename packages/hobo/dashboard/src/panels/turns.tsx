@@ -100,7 +100,8 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
           </div>
           <CollapsibleTrigger
             className="group flex shrink-0 cursor-pointer items-center gap-1 rounded-md py-0.5 pl-2 text-muted-foreground hover:text-foreground"
-            aria-label="Where its time went and what its tools did"
+            // Each its own: a list of buttons all named alike says nothing of which.
+            aria-label={`Where the time went for “${turn.heard}”, and what its tools did`}
           >
             <span className="font-medium text-foreground tabular-nums">
               {ms(turn.first_audio_ms ?? turn.total_ms)}

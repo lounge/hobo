@@ -105,6 +105,12 @@ export function Log({ lines }: { lines: LogLine[] }) {
           {shown.map((line) => (
             <div key={line.n} className={LOOKS[line.level]}>
               <span className="text-muted-foreground">{clock(line.at)} </span>
+              {/* Said in words too: not everyone tells amber and red from the rest. */}
+              {line.level in LOOKS && (
+                <span className="font-semibold">
+                  {line.level.toUpperCase()}{" "}
+                </span>
+              )}
               {line.from} {line.said}
             </div>
           ))}

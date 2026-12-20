@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react"
+import { useId, useMemo, useSyncExternalStore } from "react"
 import {
   Area,
   CartesianGrid,
@@ -146,6 +146,8 @@ function Figure({ label, children }: { label: string; children: string }) {
  * room to be told apart. */
 export function Speed({ turns }: { turns: Turn[] }) {
   const narrow = useNarrow()
+  // The fills' ids are the page's, not the chart's: "first" alone could be another's.
+  const ids = useId()
   // The page is drawn anew every second; the chart only when a turn has been added.
   const latest = turns[0]?.at
   const points = useMemo<Point[]>(
@@ -198,7 +200,7 @@ export function Speed({ turns }: { turns: Turn[] }) {
               {LINES.map((line) => (
                 <linearGradient
                   key={line}
-                  id={line}
+                  id={`${ids}${line}`}
                   x1="0"
                   y1="0"
                   x2="0"
@@ -250,7 +252,7 @@ export function Speed({ turns }: { turns: Turn[] }) {
                 type="monotone"
                 stroke={`var(--color-${line})`}
                 strokeWidth={line === "first" ? 2 : 1.5}
-                fill={`url(#${line})`}
+                fill={`url(#${ids}${line})`}
                 activeDot={{ r: 3.5, stroke: "var(--card)", strokeWidth: 2 }}
                 isAnimationActive={false}
               />

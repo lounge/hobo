@@ -10,6 +10,14 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 
+/** What Hobo's refusals mean: it takes one token at a time, and answers a wrong one
+ * slowly (`_login` in `dashboard.py`). */
+const TROUBLE: Record<number, string> = {
+  401: "That is not Hobo's token.",
+  429: "Another token is being tried just now: try again in a moment.",
+  413: "That is far longer than Hobo's token.",
+}
+
 /** Asks a browser on another machine for Hobo's token, once: Hobo answers with a
  * cookie that lets it see the rest, which this page cannot read and which is not the
  * token (`_login` in `dashboard.py`). */
@@ -30,11 +38,7 @@ export function Login({ onIn }: { onIn: () => void }) {
       })
       if (answer.ok) onIn()
       else
-        setTrouble(
-          answer.status === 401
-            ? "That is not Hobo's token."
-            : `Hobo answered ${answer.status}.`
-        )
+        setTrouble(TROUBLE[answer.status] ?? `Hobo answered ${answer.status}.`)
     } catch {
       setTrouble("Hobo does not answer.")
     } finally {
@@ -75,9 +79,18 @@ export function Login({ onIn }: { onIn: () => void }) {
               autoFocus
               value={token}
               aria-invalid={trouble !== "" || undefined}
+              aria-describedby="trouble"
               onChange={(event) => setToken(event.target.value)}
             />
-            {trouble && <p className="text-destructive">{trouble}</p>}
+            {/* Always there, so that a screen reader is told when something is put in
+             * it: one added with its words is not read out. */}
+            <p
+              id="trouble"
+              role="alert"
+              className="text-destructive empty:hidden"
+            >
+              {trouble}
+            </p>
             <Button type="submit" disabled={asking || token === ""}>
               Open the dashboard
             </Button>
