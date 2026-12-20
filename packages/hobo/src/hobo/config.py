@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import difflib
 import json
 import logging
 import math
@@ -12,7 +13,9 @@ import secrets
 import tempfile
 import time
 import tomllib
-from dataclasses import dataclass, field
+import types
+import typing
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -156,21 +159,84 @@ class Config:
     news: dict[str, str] = field(default_factory=dict)
 
 
+class ConfigError(SystemExit):
+    """A setting Hobo cannot go by: said with where it is and what to write instead, and
+    not as a traceback from far away, or, for a name spelt wrong, not at all."""
+
+
 def _read(path: Path) -> dict:
     if not path.exists():
         return {}
     with path.open("rb") as f:
-        return tomllib.load(f)
+        try:
+            return tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError(f"{path} is not TOML that can be read: {e}") from None
+
+
+# Each bindle's own token, by its `id`, in secrets.toml (`bindle_token`).
+BINDLES = "bindles"
+# The sections the files may have beside Hobo's own: the bindle's, which reads the same
+# files on Hobo's machine, and the bindles' own tokens.
+OTHERS = {"bindle", BINDLES}
+
+
+def _fits(value, hint) -> bool:
+    """Whether `value`, as TOML gives it, is of the type a setting is declared with."""
+    if hint is bool:
+        return isinstance(value, bool)
+    if hint is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if hint is float:  # "1" in TOML is an integer, and as good
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    if hint is str:
+        return isinstance(value, str)
+    if hint is type(None):
+        return value is None
+    if typing.get_origin(hint) in (types.UnionType, typing.Union):
+        return any(_fits(value, kind) for kind in typing.get_args(hint))
+    if hint is dict or typing.get_origin(hint) is dict:
+        return isinstance(value, dict)
+    return True
+
+
+def _kind(hint) -> str:
+    if typing.get_origin(hint) in (types.UnionType, typing.Union):
+        return " or ".join(_kind(k) for k in typing.get_args(hint) if k is not type(None))
+    return {bool: "true or false", int: "a whole number", float: "a number",
+            str: "a string in quotes", dict: "a table"}.get(hint, getattr(hint, "__name__", ""))
 
 
 def load_config() -> Config:
     d = config_dir()
     settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
+    known = {f.name for f in fields(Config)}
+    for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
+        for name in set(table) - known - OTHERS:
+            close = difflib.get_close_matches(name, known | OTHERS, n=1)
+            log.warning("[%s] in %s is no section Hobo reads%s", name, d / file,
+                        f": did you mean [{close[0]}]?" if close else "")
 
     def section(cls, name: str):
-        return cls(**{**settings.get(name, {}), **secrets.get(name, {})})
+        values = {}
+        for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
+            part = table.get(name, {})
+            if not isinstance(part, dict):
+                raise ConfigError(f"{name} in {d / file} is to be a section: [{name}]")
+            values |= {key: (value, file) for key, value in part.items()}
+        hints = typing.get_type_hints(cls)
+        for key, (value, file) in values.items():
+            where = f"[{name}] {key} in {d / file}"
+            if key not in hints:
+                close = difflib.get_close_matches(key, hints, n=1)
+                raise ConfigError(f"{where} is no setting of Hobo's" + (
+                    f": did you mean {close[0]}?" if close else
+                    f". There are: {', '.join(hints)}."))
+            if not _fits(value, hints[key]):
+                raise ConfigError(f"{where} is {value!r}, and is to be {_kind(hints[key])}.")
+        return cls(**{key: value for key, (value, _) in values.items()})
 
-    return Config(
+    cfg = Config(
         hue=section(HueConfig, "hue"),
         llm=section(LLMConfig, "llm"),
         stt=section(STTConfig, "stt"),
@@ -184,10 +250,16 @@ def load_config() -> Config:
         music=dict(settings.get("music", {})),
         news=dict(settings.get("news", {})),
     )
+    token = cfg.server.token
+    if token != token.strip():
+        # Taken as it is, a token of spaces let anyone in who sent spaces; and a bindle
+        # whose copy lost the space at its end was turned away, with nothing to see.
+        raise ConfigError(f"[server] token in {d / 'secrets.toml'} begins or ends with a "
+                          "space, or is nothing else: take the spaces out, here and in "
+                          "every bindle's copy.")
+    return cfg
 
 
-# Each bindle's own token, by its `id`, in secrets.toml (`bindle_token`).
-BINDLES = "bindles"
 
 
 def bindle_tokens() -> dict[str, str]:
@@ -195,8 +267,10 @@ def bindle_tokens() -> dict[str, str]:
     taken away while Hobo runs counts at once."""
     try:
         table = _read(config_dir() / "secrets.toml").get(BINDLES, {})
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}  # Hobo read it as it started, and will say so when it next does
+    except (OSError, ConfigError):
+        # Hobo read it as it started, and will say so when it next does. Not let through:
+        # a SystemExit from a bindle's connection would stop Hobo over a file being edited.
+        return {}
     if not isinstance(table, dict):
         return {}
     return {str(k): v for k, v in table.items() if isinstance(v, str) and v}

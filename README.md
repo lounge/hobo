@@ -63,7 +63,9 @@ The speech models download on the first run.
 ## Settings
 
 Everything is in `config/config.toml`, each line commented. Keys and tokens go
-in `config/secrets.toml`, which is not in git.
+in `config/secrets.toml`, which is not in git. A setting spelt wrong or of the
+wrong kind (`port = "8765"`) stops Hobo with the file it is in and what was
+meant.
 
 | Setting | What it does |
 | --- | --- |
