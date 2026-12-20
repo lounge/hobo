@@ -457,18 +457,73 @@ async def test_a_tool_call_after_a_final_error_is_not_carried_out():
     assert ran == ["play"] and turn.reply == "It did not start."
 
 
-async def test_a_turn_that_breaks_off_leaves_no_half_finished_history():
+async def test_a_turn_that_breaks_off_keeps_what_its_tools_did_and_no_call_unanswered():
     class Broken(ScriptedClient):
         async def _create(self, **kwargs):
-            if self.requests:  # the second request, carrying the tool result
+            if len(self.requests) == 1:  # the second request, carrying the tool result
+                self.requests.append(kwargs)
                 raise ConnectionError("model server went away")
             return await super()._create(**kwargs)
 
-    client = Broken([_chunk(tool_calls=[_tool(0, "get_lights", '{"target": "kitchen"}', "a")])])
-    assistant, _ = _assistant(client)
+    client = Broken([_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", '
+                                                             '"on": false}', "a")])],
+                    [_chunk("Hello.")])
+    assistant, actions = _assistant(client)
     with pytest.raises(ConnectionError):
-        await assistant.ask("are the kitchen lights on")
-    assert assistant.history == []  # no tool call without its result for the next turn
+        await assistant.ask("turn off the kitchen lights")
+    assert actions  # done all the same
+    # Kept, with the call answered and the turn closed with what the user was told: the
+    # next request knows the lights went off, and the server takes it.
+    assert [(m["role"], m.get("tool_call_id")) for m in assistant.history] == [
+        ("user", None), ("assistant", None), ("tool", "a"), ("assistant", None)]
+    assert assistant.history[-1]["content"] == "Something went wrong."
+    await assistant.ask("hello")
+
+
+async def test_a_turn_that_breaks_off_before_doing_anything_leaves_nothing():
+    class Broken(ScriptedClient):
+        async def _create(self, **kwargs):
+            raise ConnectionError("model server went away")
+
+    assistant, _ = _assistant(Broken())
+    with pytest.raises(ConnectionError):
+        await assistant.ask("what is the weather")
+    assert assistant.history == []
+
+
+async def test_a_reply_that_breaks_off_after_starting_a_tool_lets_it_finish_and_keeps_it():
+    # The tool is started as soon as its arguments are complete, while the model writes on:
+    # the stream breaking then must neither leave it running unknown to the conversation
+    # nor tell the conversation it was not done.
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        started.set()
+        await finish.wait()
+        return "OK: done"
+
+    class Breaking(ScriptedClient):
+        async def _create(self, **kwargs):
+            self.requests.append(kwargs)
+
+            async def stream():
+                yield _chunk(tool_calls=[_tool(0, "slow", "{}", "a")])
+                yield _chunk(tool_calls=[_tool(1, "slow", "{}", "b")])  # starts the first
+                await started.wait()
+                finish.set()
+                raise ConnectionError("connection reset")
+
+            return stream()
+
+    assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow)], "",
+                          client=Breaking())
+    with pytest.raises(ConnectionError):
+        await assistant.ask("do the slow thing")
+    kept = [(m["role"], m.get("tool_call_id"), m.get("content")) for m in assistant.history]
+    assert kept[1:] == [("assistant", None, None), ("tool", "a", "OK: done"),
+                        ("assistant", None, "Something went wrong.")]
+    # The second call, still being written when it broke off, was never started.
+    assert [c["id"] for c in assistant.history[1]["tool_calls"]] == ["a"]
 
 
 async def test_a_turn_that_is_cancelled_stops_its_tools_and_keeps_them_answered():

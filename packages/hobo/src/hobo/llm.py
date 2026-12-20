@@ -213,6 +213,9 @@ MAX_ROUNDS = 4
 # How much of an answer shows whether the model thinks first: before a word of its
 # thoughts come the token that opens them and a line break.
 THINKING_SHOWS = 8
+# What a turn that broke off is closed with in the conversation: what the user is told
+# (`Session._respond`).
+BROKE_OFF = "Something went wrong."
 # What the conversation keeps as the result of a tool still at work when the user cut the
 # turn off, and which was stopped with it.
 INTERRUPTED = ("Error: stopped part-way, as the user interrupted: it may have been done in "
@@ -557,9 +560,14 @@ class Assistant:
             self._cut_short(before, turn.partial)
             raise
         except BaseException:
-            # Failed part-way: a tool call left without its result would make the
-            # model server refuse every later request.
-            del self.history[before:]
+            # Failed part-way. What its tools did is kept, each call with its result
+            # (`_keep_started`), and with what the user was told: a call left without one
+            # would make the model server refuse every later request. A turn that did
+            # nothing leaves nothing.
+            if any(m["role"] == "tool" for m in self.history[before:]):
+                self._cut_short(before, "", closing=BROKE_OFF)
+            else:
+                del self.history[before:]
             raise
         finally:
             if was_rude and not self.rude:
@@ -713,8 +721,8 @@ class Assistant:
                                  "content": task.result().result if done else INTERRUPTED})
         turn.partial = ""  # kept with the calls, which it was said with
 
-    def _cut_short(self, before: int, partial: str) -> None:
-        """Tidy the conversation after a turn that was interrupted.
+    def _cut_short(self, before: int, partial: str, closing: str = "Okay.") -> None:
+        """Tidy the conversation after a turn that was interrupted, or broke off.
 
         What was asked stays, with what had been done and said about it, so that the
         "no, the kitchen" which interrupted has something to refer to: a round of tool
@@ -730,7 +738,7 @@ class Assistant:
         else:
             # Tools ran but nothing was said yet. Closed with a reply all the same:
             # some models refuse a conversation where the roles do not take turns.
-            self.history.append({"role": "assistant", "content": "Okay."})
+            self.history.append({"role": "assistant", "content": closing})
 
     async def _reword(self, reply: str, groan: str, hear: Callable[[str, str], str]) -> str:
         """The reply as rude mode says it, after the `groan` that has been said already.
@@ -873,6 +881,17 @@ class Assistant:
                     break
             except asyncio.CancelledError:
                 self._keep_started(turn, begun, content, pending, running)
+                raise
+            except Exception:
+                # The model server broke off (it timed out, or the connection was reset)
+                # once it had asked for tools. They go on, as they were asked for: the
+                # lights change all the same. The conversation keeps what they did, as
+                # when the turn is cut off, so that it knows.
+                try:
+                    if running:
+                        await asyncio.wait(running.values())
+                finally:
+                    self._keep_started(turn, begun, content, pending, running)
                 raise
         else:
             turn.reply = "Sorry, I got stuck on that."

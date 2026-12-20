@@ -16,7 +16,7 @@ from protocol import MIC_RATE, Msg, encode
 from protocol.sounds import chime, ring
 
 from .config import Config
-from .llm import ASKS, Assistant, Thinking
+from .llm import ASKS, BROKE_OFF, Assistant, Thinking
 from .timers import doing
 from .tools.base import asker
 from .tts import Sentences
@@ -790,7 +790,7 @@ class Session:
             self._answering_now = False
             self._let_go()  # also when the bindle cannot be told
             try:
-                await self._tell(Msg.ERROR, no, message="Something went wrong.")
+                await self._tell(Msg.ERROR, no, message=BROKE_OFF)
                 await self._idle(no)
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
