@@ -1,6 +1,7 @@
 dependencies:
   idf: ">=5.5.1"
-  espressif/esp_websocket_client: "^1.4.0"
+  # 1.9: link.c relies on how it locks, and on what it says of a refused certificate.
+  espressif/esp_websocket_client: "~1.9.0"
   espressif/esp-tflite-micro: "^1.4.4"
   esphome/esp-micro-speech-features: "^1.2.3"
   espressif/led_strip: "^3.0.0"
