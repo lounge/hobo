@@ -272,7 +272,9 @@ class Dashboard:
                     now = json.dumps(part)
                     if sent.get(name) != now:
                         sent[name], news[name] = now, part
-                lines = [entry for entry in self.recent.lines if entry["n"] > line]
+                # Copied whole first, in one step: the speakers' threads log too, and a deque
+                # added to while it is gone through stops that with an error.
+                lines = [entry for entry in list(self.recent.lines) if entry["n"] > line]
                 if lines or first:  # the first time even if there are none: all is sent
                     news["log"] = lines
                     line = lines[-1]["n"] if lines else line
