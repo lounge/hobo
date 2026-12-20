@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import math
 import os
 import re
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 def config_dir() -> Path:
@@ -267,6 +271,22 @@ def _reads_back(text: str, data: dict) -> bool:
         return json.dumps(d, sort_keys=True, default=str)
 
     return as_json(back) == as_json(data)
+
+
+def set_aside(path: Path, problem: Exception, carrying_on: str) -> bool:
+    """Move a file that cannot be read out of the way, under another name, for the person
+    to look at: it must not stop Hobo, nor be overwritten by the next change. False if it
+    could not be moved either: then nothing is to be written there."""
+    aside = path.with_name(f"{path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        path.replace(aside)
+    except OSError:
+        log.warning("%s cannot be read (%s) nor moved aside; %s, and keeping nothing there",
+                    path, problem, carrying_on)
+        return False
+    log.warning("%s cannot be read (%s); kept as %s, %s", path, problem, aside.name,
+                carrying_on)
+    return True
 
 
 def write_private(path: Path, text: str) -> None:

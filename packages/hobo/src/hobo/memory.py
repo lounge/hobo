@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from pathlib import Path
 
-from .config import write_private
+from .config import set_aside, write_private
 from .tools.base import Tool, ToolError, match_name
 
 log = logging.getLogger(__name__)
@@ -34,23 +33,10 @@ class Memory:
             if not isinstance(notes, list):
                 raise TypeError("not a list of notes")
         except (OSError, ValueError, TypeError) as e:
-            self._set_aside(e)
+            if not set_aside(self.path, e, "carrying on with the notes known"):
+                self.path = None
             return
         self.notes = [str(n) for n in notes]
-
-    def _set_aside(self, problem: Exception) -> None:
-        # A file that cannot be read must not stop Hobo, nor be overwritten by the
-        # next note: it is kept under another name for the person to look at.
-        aside = self.path.with_name(f"{self.path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
-        try:
-            self.path.replace(aside)
-        except OSError:
-            log.warning("%s cannot be read (%s) nor moved aside; new notes will not be saved",
-                        self.path, problem)
-            self.path = None
-            return
-        log.warning("%s cannot be read (%s); kept as %s, carrying on with the notes known",
-                    self.path, problem, aside.name)
 
     def _save(self) -> None:
         if self.path:
