@@ -825,10 +825,7 @@ class Session:
         self._answering_now, self._overhear = True, None  # listen for "stop" over it
         log.info("[%s] unasked: %r", self.name, text)
         await self._tell(Msg.SPEAK_START, None, rate=rate)
-        step = rate * 2 * SPEAK_CHUNK_MS // 1000
-        for i in range(0, len(pcm), step):
-            await self._keep_ahead(AHEAD_SECONDS)
-            await self._play(pcm[i:i + step], rate)
+        await self._send(pcm, rate, AHEAD_SECONDS)
         await self._tell(Msg.SPEAK_END, None, listen=False)
         # Sent in a moment, but it takes its length to play, and longer if it is held
         # for someone who talks over it.
@@ -847,6 +844,20 @@ class Session:
         # for ever: nobody may be there.
         once = ring(rate, t.ring, 1)
         return once * max(1, math.ceil(t.alarm_minutes * 60 * rate * 2 / max(1, len(once))))
+
+    async def _send(self, pcm: bytes, rate: int, ahead: float,
+                    wanted: Callable[[], bool] = lambda: True) -> float:
+        """Send speech in pieces of `SPEAK_CHUNK_MS`, each when the bindle has no more
+        than `ahead` seconds still to play, until `wanted` says no more is. Returns how
+        long that waited for the bindle's speaker."""
+        waited = 0.0
+        step = rate * 2 * SPEAK_CHUNK_MS // 1000
+        for i in range(0, len(pcm), step):
+            waited += await self._keep_ahead(ahead)
+            if not wanted():
+                break
+            await self._play(pcm[i:i + step], rate)
+        return waited
 
     async def _keep_ahead(self, seconds: float) -> float:
         """Wait while the bindle has more than `seconds` of speech still to play, and say
@@ -939,12 +950,11 @@ class Session:
                 if first_audio_ms is None:
                     first_audio_ms = since()
                     await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
-                step = e.tts.sample_rate * 2 * SPEAK_CHUNK_MS // 1000
-                for i in range(0, len(pcm), step):
-                    paced_ms += await self._keep_ahead(REPLY_AHEAD_SECONDS) * 1000
-                    if reply != self._reply:
-                        return
-                    await self._play(pcm[i:i + step], e.tts.sample_rate)
+                paced_ms += 1000 * await self._send(pcm, e.tts.sample_rate,
+                                                    REPLY_AHEAD_SECONDS,
+                                                    lambda: reply == self._reply)
+                if reply != self._reply:
+                    return
 
         speaker = asyncio.create_task(speak())
         splitter = Sentences()
