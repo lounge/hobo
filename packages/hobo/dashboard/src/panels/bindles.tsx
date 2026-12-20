@@ -1,5 +1,6 @@
+import { Ring } from "@/components/ring"
 import { Badge } from "@/components/ui/badge"
-import type { Bindle, Doing, Talk } from "@/lib/state"
+import type { Away, Bindle, Doing, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 import { Conversation } from "./conversation"
@@ -68,6 +69,7 @@ function One({ bindle }: { bindle: Bindle }) {
     <li className="py-4 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
         <span className="font-medium">{bindle.name}</span>
+        <Ring light={bindle.light} />
         <Badge variant="outline" className={cn(LOOKS[bindle.doing])}>
           {bindle.doing}
         </Badge>
@@ -91,13 +93,51 @@ function One({ bindle }: { bindle: Bindle }) {
   )
 }
 
-export function Bindles({ bindles }: { bindles: Bindle[] }) {
+/** A bindle with a token of its own that is not connected, as its lights would be. */
+function Gone({ away }: { away: Away }) {
+  const broken = away.light === "broken"
+  return (
+    <li className="py-4 first:pt-0 last:pb-0">
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-muted-foreground">{away.name}</span>
+        <Ring light={away.light} />
+        <Badge
+          variant="outline"
+          className={
+            broken
+              ? "border-destructive/50 text-destructive"
+              : "border-warn/50 text-warn"
+          }
+        >
+          {broken ? "turned away" : "offline"}
+        </Badge>
+      </div>
+      {broken && (
+        <div className="text-xs text-destructive">
+          Its token is not the one Hobo has for it: set it up again with
+          hobo-board-setup.
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function Bindles({
+  bindles,
+  away,
+}: {
+  bindles: Bindle[]
+  away: Away[]
+}) {
   return (
     <Panel title="Bindles">
-      {bindles.length ? (
+      {bindles.length || away.length ? (
         <ul className="divide-y">
           {bindles.map((b) => (
             <One key={b.name} bindle={b} />
+          ))}
+          {away.map((a) => (
+            <Gone key={a.name} away={a} />
           ))}
         </ul>
       ) : (
