@@ -380,6 +380,16 @@ def _away(speaker) -> None:
                              {"group": _Away(), "player_name": _Away()})
 
 
+def test_a_speaker_that_does_not_answer_does_not_hide_what_the_others_play(sonos):
+    # SoCo asks the speaker itself its name, and whether it is a room, when it has not
+    # lately: the dashboard heard nothing of any room while the first one was away.
+    bedroom = sonos.speakers[0]
+    _away(bedroom)
+    type(bedroom).is_visible = _Away()
+    assert [(r["room"], r["state"]) for r in sonos.playing()] == [
+        ("Bedroom", "not answering"), ("Kitchen", "playing"), ("Living Room", "stopped")]
+
+
 async def test_what_is_done_in_every_room_is_said_beside_what_failed(sonos):
     kitchen = sonos.speakers[1]
     kitchen.can_pause = False  # and its stop fails too: a speaker that has just gone
@@ -910,6 +920,30 @@ async def test_rejected_station_address_falls_back_to_classic_tunein():
     s = Sonos(speakers, [fake_favorite("Radio Swiss Jazz", stale)])
     await s.sonos_play_music("radio swiss jazz", room="kitchen")
     assert log == [("play_uri", "Kitchen", "x-sonosapi-stream:s6814?sid=254&flags=32")]
+
+
+def _unanswered():
+    raise ConnectionError("Bedroom does not answer")
+
+
+async def test_the_favorites_are_asked_of_a_speaker_that_answers(caplog):
+    # Asked of the first speaker alone, one that was away failed every request for music
+    # not among the favorites known, also what Spotify would have found.
+    s, _ = _spotify_sonos()
+    s.speakers[0].music_library = SimpleNamespace(get_sonos_favorites=_unanswered)
+    for speaker in s.speakers[1:]:
+        speaker.favorites = [*speaker.favorites, fake_favorite("Morning Coffee")]
+    room("", "play sleep token in the kitchen")
+    assert await s.sonos_play_music("Sleep Token", room="kitchen") == (
+        "OK: playing top tracks by Sleep Token in Kitchen")
+    room("", "play morning coffee in the kitchen")
+    assert await s.sonos_play_music("Morning Coffee", room="kitchen") == (
+        "OK: playing Morning Coffee in Kitchen")
+    # With none that answers, those known are kept.
+    for speaker in s.speakers:
+        speaker.music_library = SimpleNamespace(get_sonos_favorites=_unanswered)
+    assert [f.title for f in s.favorites(refresh=True)] == ["Radio Swiss Jazz", "Morning Coffee"]
+    assert "no Sonos speaker answers" in caplog.text
 
 
 def test_favorites_that_are_only_folders_are_left_out():

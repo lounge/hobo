@@ -119,7 +119,17 @@ class Sonos(Queueing):
 
     def favorites(self, refresh: bool = False) -> list:
         if self._favorites is None or refresh:
-            found = self.speakers[0].music_library.get_sonos_favorites()
+            # Any speaker lists them: asked of the first alone, one unplugged or asleep
+            # failed every request for music not found among them yet, also on Spotify.
+            for speaker in self.speakers:
+                try:
+                    found = speaker.music_library.get_sonos_favorites()
+                    break
+                except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
+                    log.debug("%s does not list the favorites: %s", _name_of(speaker), e)
+            else:
+                log.warning("no Sonos speaker answers; the favorites are as they were")
+                return self._favorites or []
             # Some favorites are only folders to browse (Sonos Radio's station
             # lists); they have nothing to play, so leave them out.
             self._favorites = [f for f in found if getattr(f.reference, "resources", None)]
@@ -733,11 +743,13 @@ class Sonos(Queueing):
         speaker, so it is for a thread, and not for every time the page is drawn."""
         rooms = []
         for s in self.speakers:
-            if not getattr(s, "is_visible", True):
-                continue  # a surround speaker, or the second of a pair
-            room = {"room": s.player_name, "state": "", "volume": None, "title": "",
+            # Its name, and whether it is a room, are asked of it too, and SoCo asks the
+            # network for them when it has not lately: one away hid every room's music.
+            room = {"room": _name_of(s), "state": "", "volume": None, "title": "",
                     "artist": "", "with": []}
             try:
+                if not getattr(s, "is_visible", True):
+                    continue  # a surround speaker, or the second of a pair
                 room["state"] = self._state(s).lower().replace("_", " ")
                 room["volume"] = s.volume
                 room["with"] = [m.player_name for m in _rooms(s.group) if m is not s]
@@ -747,7 +759,7 @@ class Sonos(Queueing):
                     room["title"] = track.get("title") or ""
                     room["artist"] = track.get("artist") or ""
             except Exception as e:  # noqa: BLE001 - one that is away does not hide the rest
-                log.debug("could not ask %s what it is playing: %s", s.player_name, e)
+                log.debug("could not ask %s what it is playing: %s", room["room"], e)
                 room["state"] = "not answering"
             rooms.append(room)
         return rooms
