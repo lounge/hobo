@@ -8,6 +8,10 @@
 // interrupts, and what follows it is the next command. The rest of what is heard is sent
 // to Hobo, which listens to it for "stop"; while a reply plays, only if the speaker's own
 // sound is taken out of it (sound_cancels_echo).
+//
+// The lights are the board's own, which the Python bindle has none of: what they show is
+// worked out here from what the bindle keeps (light_up), with what Hobo says of a reply
+// that the bindle need not act on (`asked`, `failed`).
 
 #include "bindle.h"
 
@@ -22,6 +26,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lights.h"
 #include "link.h"
 #include "wake_word.h"
 
@@ -34,6 +39,7 @@ static const char *TAG = "bindle";
 #define VOICE_RATE 24000  // a reply's, unless speak_start says otherwise
 // How long it waits for something to do at most: an ending reply is looked at that often.
 #define LOOK_EVERY pdMS_TO_TICKS(40)
+#define WARN_US (3000 * 1000LL)  // how long the lights say a turn went wrong, after it
 
 typedef enum { OFFLINE, IDLE, LISTENING, WAITING, SPEAKING } state_t;
 
@@ -53,6 +59,7 @@ static int64_t s_last_heard;  // when Hobo last sent anything, µs
 static struct {
     bool on;
     bool listen;
+    bool asked;  // what is listened for is the answer to what it asked
     int64_t quiet_at;  // when it had played out, µs; 0 before
     const char *trouble;
 } s_ending;
@@ -61,6 +68,11 @@ static bool s_replied;
 static char s_error[128];
 static char s_heard[128];
 static char s_trouble[192];
+// What the lights show besides the state (light_up).
+static bool s_answering;      // listening for the answer to what the reply asked
+static bool s_failed;         // the reply says that something was not done
+static int64_t s_warn_until;  // the turn went wrong: the lights say so until then, µs
+static bool s_broken;         // turned away, or Hobo's certificate refused: a person must act
 // The chime it listens with, straight from flash, as hobo-board-setup wrote it.
 static const uint8_t *s_chime;
 static size_t s_chime_bytes;
@@ -123,7 +135,8 @@ static void load_chime(void) {
 static void log_memory(void) {
     // Ours, the WebSocket client's, where TLS runs, and lwIP's and ESP-IDF's own.
     static const char *const TASKS[] = {"main", "websocket_task", "speaker", "microphone",
-                                        "console", "tiT", "sys_evt", "esp_timer", "wifi"};
+                                        "lights", "console", "tiT", "sys_evt", "esp_timer",
+                                        "wifi"};
     char stacks[192];
     size_t at = 0;
     for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]) && at < sizeof(stacks); i++) {
@@ -150,6 +163,33 @@ static void set_state(state_t state) {
     s_since = now();
 }
 
+// What the lights show: what the bindle is doing, from all it keeps. Once each time round
+// its loop, so that what passes in one go, as a listening_end and a speak_start that came
+// together, does not flicker by.
+static void light_up(void) {
+    lights_t show;
+    switch (s_state) {
+    case IDLE:
+        show = now() < s_warn_until ? LIGHTS_TROUBLE : LIGHTS_IDLE;
+        break;
+    case LISTENING:
+        show = s_answering ? LIGHTS_ANSWER : LIGHTS_LISTENING;
+        break;
+    case WAITING:
+        show = LIGHTS_WAITING;
+        break;
+    case SPEAKING:
+        // A reply that says something was not done is amber from its speak_end, which comes
+        // as it starts to play unless it is long, and for a while after (turn_over).
+        show = s_failed ? LIGHTS_TROUBLE : s_held ? LIGHTS_HELD : LIGHTS_SPEAKING;
+        break;
+    default:
+        show = LIGHTS_OFFLINE;
+        break;
+    }
+    lights_show(s_broken ? LIGHTS_BROKEN : show);
+}
+
 // `wake`, with whatever else it says ("follow_up", "interrupted") set.
 static void send_wake(const char *also) {
     static char message[64];
@@ -172,6 +212,8 @@ static void start_turn(void) {
     s_turn++;
     s_replied = false;
     s_error[0] = s_heard[0] = '\0';
+    s_answering = s_failed = false;
+    s_warn_until = 0;  // what went wrong before is past: this is heard
     listening();
 }
 
@@ -192,9 +234,12 @@ static void play_on(void) {
     audio_resume();
 }
 
-// Listen for what the person says next, as if the wake word had been said.
-static void listen_on(void) {
+// Listen for what the person says next, as if the wake word had been said: with `asked`,
+// the answer to what the reply asked.
+static void listen_on(bool asked) {
     play_on();
+    s_answering = asked;
+    s_failed = false;  // said, and shown as it was
     s_turn++;
     send_wake("follow_up");  // before the state changes, so no audio can reach Hobo first
     listening();
@@ -202,6 +247,11 @@ static void listen_on(void) {
 
 // Say how the turn went, if it went wrong.
 static void turn_over(const char *trouble) {
+    // The lights say so too, if something was not done or the turn went wrong. Not for a
+    // turn with no command in it, as a false wake or a cough makes: that is no trouble.
+    if (trouble || s_error[0] || s_failed) {
+        s_warn_until = now() + WARN_US;
+    }
     if (!trouble && s_error[0]) {
         snprintf(s_trouble, sizeof(s_trouble), "Hobo failed: %s", s_error);
         trouble = s_trouble;
@@ -228,9 +278,10 @@ static void finish_turn(const char *trouble) {
 
 // Let the reply play out, then listen for the answer or for the wake word. The microphone
 // counts only once the speaker is quiet, or it would hear the reply.
-static void end_reply(bool listen, const char *trouble) {
+static void end_reply(bool listen, bool asked, const char *trouble) {
     s_ending.on = true;
     s_ending.listen = listen;
+    s_ending.asked = asked;
     s_ending.quiet_at = 0;
     s_ending.trouble = trouble;
 }
@@ -296,6 +347,7 @@ static bool on_message(const char *text) {
         ESP_LOGD(TAG, "ignoring %s from an earlier turn", kind);
     } else if (!strcmp(kind, "ready")) {
         s_ready = true;
+        s_broken = false;  // it trusts Hobo, and Hobo it
         if (!s_hearing) {
             s_hearing = true;
             audio_listen(xTaskGetCurrentTaskHandle());
@@ -319,6 +371,7 @@ static bool on_message(const char *text) {
         } else {
             const cJSON *rate = cJSON_GetObjectItem(m, "rate");
             s_rate = cJSON_IsNumber(rate) ? rate->valueint : VOICE_RATE;
+            s_failed = false;
             set_state(SPEAKING);
         }
     } else if (!strcmp(kind, "speak_end") || !strcmp(kind, "idle")) {
@@ -329,12 +382,13 @@ static bool on_message(const char *text) {
             if (!s_ending.on) {  // or the reply has ended already and is playing out
                 if (ended) {
                     s_replied = true;
+                    s_failed = is_set(m, "failed");
                 } else {
                     // The turn is over, and the hold with it: a reply kept for someone who
                     // talked over it would otherwise never play out, nor end.
                     play_on();
                 }
-                end_reply(ended && is_set(m, "listen"), NULL);
+                end_reply(ended && is_set(m, "listen"), ended && is_set(m, "asked"), NULL);
             }
         } else if (s_state == WAITING || (!ended && s_state == LISTENING)) {
             // Idle while listening means nothing was said. The end of a reply while
@@ -349,7 +403,7 @@ static bool on_message(const char *text) {
             hush();
             s_replied = true;  // it did answer; being cut off is no trouble
             if (is_set(m, "listen")) {
-                listen_on();
+                listen_on(false);
             } else {
                 finish_turn(NULL);
             }
@@ -391,11 +445,13 @@ static void on_audio(const char *data, size_t length) {
     }
 }
 
-// The connection has gone, perhaps in the middle of a turn.
-static void on_lost(void) {
+// The connection has gone, perhaps in the middle of a turn; `refused`, as Hobo's certificate
+// is not one the board trusts.
+static void on_lost(bool refused) {
     bool mid_turn = s_state == LISTENING || s_state == WAITING || s_state == SPEAKING;
     stop_waiting();
     s_ready = false;
+    s_broken = refused;
     set_state(OFFLINE);
     play_on();  // nobody is left to say so
     if (mid_turn) {
@@ -415,7 +471,7 @@ static void look_at_the_time(void) {
     if (s_state == SPEAKING && !s_ending.on && t - s_last_heard > STUCK_US) {
         ESP_LOGW(TAG, "Hobo stopped half-way through its reply; giving up on it");
         play_on();  // a held reply would never play out, and this waits for it to
-        end_reply(false, "Hobo stopped half-way through its reply");
+        end_reply(false, false, "Hobo stopped half-way through its reply");
     }
     if (s_ending.on && !audio_playing()) {
         if (s_ending.listen && !s_ending.quiet_at) {
@@ -424,7 +480,7 @@ static void look_at_the_time(void) {
         if (!s_ending.listen || t - s_ending.quiet_at >= SETTLE_US) {
             stop_waiting();
             if (s_ending.listen) {
-                listen_on();
+                listen_on(s_ending.asked);
             } else {
                 finish_turn(s_ending.trouble);
             }
@@ -448,13 +504,15 @@ void bindle_run(const settings_t *s) {
         while (link_receive(&s_item)) {
             s_last_heard = now();
             if (s_item.kind == LINK_LOST) {
-                on_lost();
+                on_lost(s_item.length && s_item.data[0]);
             } else if (s_item.kind == LINK_AUDIO) {
                 on_audio(s_item.data, s_item.length);
             } else if (!on_message(s_item.data)) {
                 link_stop();
                 ESP_LOGE(TAG, "turned away: Hobo's token is not this one. Set the board up "
                          "again with hobo-board-setup");
+                s_broken = true;
+                light_up();
                 // Not returned from: this is app_main's task, which ESP-IDF deletes when
                 // app_main returns, and the microphone's task, once Hobo has been there,
                 // goes on telling it of each frame.
@@ -465,5 +523,6 @@ void bindle_run(const settings_t *s) {
             on_frame(s_frame);
         }
         look_at_the_time();
+        light_up();
     }
 }

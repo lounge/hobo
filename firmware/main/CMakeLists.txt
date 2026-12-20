@@ -1,10 +1,10 @@
 idf_component_register(
     SRCS "main.c" "settings.c" "network.c" "link.c" "bindle.c" "audio.c" "stand_in.c"
-         "wake_word.cc" "features.c"
+         "lights.c" "wake_word.cc" "features.c"
     INCLUDE_DIRS "."
     REQUIRES nvs_flash esp_wifi esp_netif esp_eth esp_event esp_partition esp_app_format json
              esp_timer esp_driver_uart esp_websocket_client esp-tflite-micro
-             esp-micro-speech-features
+             esp-micro-speech-features led_strip
     EMBED_FILES "command.pcm" "wake.pcm")
 
 # The wake word is the Mac bindle's microWakeWord model, run as its manifest says, so that

@@ -48,6 +48,8 @@ static char s_text[LINK_MOST + 1];  // a message as it comes, in pieces if it is
 // that followed would sound as noise.
 static uint8_t s_half;
 static bool s_has_half;
+// The connection failed on Hobo's certificate, as the next LINK_LOST is to say.
+static uint8_t s_refused;
 
 // Hand on what s_putting holds: its kind, then `length` bytes.
 static void put_in(size_t length) {
@@ -120,7 +122,14 @@ static void check_certificate(const esp_websocket_event_data_t *data) {
         && data->error_handle.esp_tls_cert_verify_flags) {
         ESP_LOGE(TAG, "Hobo's certificate is not one its hobo-ca.pem vouches for, or "
                  "not for this address: set the board up again with hobo-board-setup");
+        s_refused = 1;
     }
+}
+
+// That the link is lost, and whether on Hobo's certificate (link.h).
+static void lost(void) {
+    hand_on(LINK_LOST, &s_refused, 1);
+    s_refused = 0;
 }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) {
@@ -135,11 +144,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
     case WEBSOCKET_EVENT_DISCONNECTED:
         check_certificate(data);
         ESP_LOGW(TAG, "not connected to Hobo: trying again");
-        hand_on(LINK_LOST, NULL, 0);
+        lost();
         break;
     case WEBSOCKET_EVENT_CLOSED:  // by Hobo, which closes as it stops or starts again
         ESP_LOGW(TAG, "Hobo closed the connection: trying again");
-        hand_on(LINK_LOST, NULL, 0);
+        lost();
         break;
     case WEBSOCKET_EVENT_ERROR:
         check_certificate(data);

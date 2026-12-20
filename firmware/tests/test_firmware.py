@@ -57,13 +57,15 @@ HOBO_AT = "10.0.2.2"
 
 
 class Assistant:
-    def __init__(self):
+    def __init__(self, replies=None):
         self.asked = []
+        self.replies = replies or {}  # what it says to a command, if not "Done."
 
     async def ask(self, text, on_text=None):
         self.asked.append(text)
-        on_text("Done.")
-        return Turn(reply="Done.")
+        reply = self.replies.get(text, "Done.")
+        on_text(reply)
+        return Turn(reply=reply)
 
 
 class Board:
@@ -146,15 +148,15 @@ async def _board(flash: bytes, folder: Path):
         await run.wait()
 
 
-def _hobo(hears=("",), voice=VOICE, **conversation) -> NS:
+def _hobo(hears=("",), voice=VOICE, replies=None, **conversation) -> NS:
     """Hobo's engine, hearing `hears` one text after another, and the last again for
-    anything said after: `heard` is what it was given to hear, `asked` what it took for
-    commands."""
+    anything said after, and answering as `replies` says: `heard` is what it was given to
+    hear, `asked` what it took for commands."""
     cfg = Config()
     cfg.server.token = TOKEN
     for key, value in conversation.items():
         setattr(cfg.conversation, key, value)
-    heard, texts, assistant = [], iter(hears), Assistant()
+    heard, texts, assistant = [], iter(hears), Assistant(replies)
 
     def transcribe(pcm):
         heard.append(pcm)
@@ -196,22 +198,32 @@ async def _a_turn_and_a_timer(on_board, hobo):
     await on_board.until("bindle: speaking")
     await on_board.until("the speaker played 0.10 s at 24000 Hz")
     await on_board.until("bindle: idle")
+    await on_board.until("lights: idle")
     # A timer runs out, and Hobo says so unasked.
     [session] = hobo.engine.sessions.values()
     hobo.wake_word = session.wake_word  # from its hello
     assert await asyncio.wait_for(session.announce("Your egg timer is done."), 30)
     await on_board.until("bindle: speaking")
     await on_board.until("bindle: idle")
+    await on_board.until("lights: idle")
+    # And what one was to do could not be done.
+    assert await asyncio.wait_for(
+        session.announce("I could not turn off the lights.", failed=True), 30)
+    await on_board.until("lights: trouble")
+    await on_board.until("bindle: idle")
+    await on_board.until("lights: idle", 10)
 
 
 async def _a_question_and_its_answer(on_board, hobo):
     await on_board.type("wake")
     await on_board.until("bindle: speaking")
     await on_board.until("bindle: listening")  # on, for the answer, without the wake word
+    await on_board.until("lights: answer")
     await on_board.type("say")
     await on_board.until("bindle: heard: lights off")
     await on_board.until("bindle: speaking")
-    await on_board.until("bindle: listening")
+    await on_board.until("bindle: listening")  # on, as Hobo keeps listening: nothing asked
+    await on_board.until("lights: listening")
     await on_board.until("bindle: idle")  # nothing more was said
 
 
@@ -240,7 +252,9 @@ async def _a_reply_held_while_the_room_talks(on_board, hobo):
     await on_board.until("bindle: speaking")
     await on_board.type("say")  # not for Hobo
     await on_board.until("bindle: holding the reply")
+    await on_board.until("lights: held")
     await on_board.until("bindle: playing on")
+    await on_board.until("lights: speaking")
     await on_board.until("the speaker played 3.00 s")  # all of it
     await on_board.until("bindle: idle")
 
@@ -252,7 +266,7 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
         await asyncio.gather(
             run("qemu-turn", _a_turn_and_a_timer, ["what time is it"]),
             run("qemu-asks", _a_question_and_its_answer, ["what time is it", "lights off"],
-                keep_listening=True),
+                replies={"what time is it": "In which city?"}, keep_listening=True),
             run("qemu-cut", _a_stop_and_the_wake_word_over_replies,
                 ["what time is it", "Stop.", "what is the weather", "lights off"],
                 voice=LONG),
@@ -277,9 +291,19 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
     # The timer was said without a command, and nothing was listened for after it.
     assert turn.log.count("bindle: listening") == 1
     assert "turn 1:" not in turn.log  # no trouble
+    # Its lights showed the turn as it went, at once, and nothing amiss, until Hobo said what
+    # the last timer could not do: amber as it said so, and for three seconds after.
+    first = turn.between("bindle: listening", "lights: idle")
+    assert "lights: listening" in first and "lights: speaking" in first, turn.log
+    shown = turn.between("lights: trouble", "lights: idle")
+    assert turn.log.count("lights: trouble") == 1 and "lights: speaking" not in shown
+    idle, dark = (int(ms) for ms in re.findall(r"\((\d+)\) (?:bindle|lights): idle", shown))
+    assert 3000 <= dark - idle < 4000, shown
 
-    # The answer was heard without the wake word, and Hobo took it as the next command.
+    # The answer was heard without the wake word, and Hobo took it as the next command. The
+    # lights showed that it was an answer that was listened for, and then only listening.
     assert asks_hobo.asked == ["what time is it", "lights off"], asks.log
+    assert asks.log.count("lights: answer") == 1
     assert asks.log.count("stand-in: hears") == 2
 
     # "Stop" was obeyed, not answered, and cut the reply short; the wake word over the
@@ -315,8 +339,8 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
             early_url = f"wss://{HOBO_AT}:{nobody.getsockname()[1]}"
         early = partial(_flash, name="qemu-early", authority=authority.folder, url=early_url)
         wrong_token, wrong_authority, too_early, later = await asyncio.gather(
-            run("qemu-token", authority.folder, "not Hobo's token", "turned away"),
-            run("qemu-authority", stranger, TOKEN, "vouches for"),
+            run("qemu-token", authority.folder, "not Hobo's token", "lights: broken"),
+            run("qemu-authority", stranger, TOKEN, "lights: broken"),
             _early(firmware, early, tmp_path / "qemu-early"),
             _turned_away_later(firmware, tmp_path, authority))
 
@@ -326,7 +350,7 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
     # Turned away by a Hobo whose token has changed since it let the board in: stopped there
     # too, without returning from app_main, whose task ESP-IDF then deletes while the
     # microphone's task, started once Hobo was there, goes on telling it of each frame.
-    assert "bindle: turned away" in later
+    assert "bindle: turned away" in later and "lights: broken" in later
     assert "Returned from app_main" not in later
     assert "Guru Meditation" not in later and later.count("ESP-ROM:") == 1, later
     # Another authority: the board would not connect, so Hobo never had its hello.
@@ -334,8 +358,10 @@ async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, auth
     assert "connected to wss://" not in wrong_authority
     assert "[qemu-token] connected" not in caplog.text
     assert "[qemu-authority]" not in caplog.text
-    # Nothing there yet: it says it will try again, and blames no certificate.
+    # Nothing there yet: it says it will try again, and blames no certificate. Its lights
+    # say it is offline, not that a person must set it up again, as they do for the others.
     assert "vouches for" not in too_early
+    assert "lights: offline" in too_early and "lights: broken" not in too_early
 
 
 async def _turned_away_later(firmware, tmp_path, authority):
@@ -388,7 +414,7 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
     assert inside[1] - inside[-1] < 512 and psram[1] - psram[-1] < 512, "\n".join(memory)
     # And no task's stack came within half a kilobyte of overflowing.
     stacks = {task: int(left) for task, left in re.findall(r" (\S+) (\d+)", free[-1][2])}
-    assert {"main", "websocket_task", "speaker", "microphone"} <= stacks.keys()
+    assert {"main", "websocket_task", "speaker", "microphone", "lights"} <= stacks.keys()
     assert min(stacks.values()) >= 512, stacks
 
 

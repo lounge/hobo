@@ -43,6 +43,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.9.0
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
   idf:
     source:
       type: idf
@@ -51,7 +61,8 @@ direct_dependencies:
 - esphome/esp-micro-speech-features
 - espressif/esp-tflite-micro
 - espressif/esp_websocket_client
+- espressif/led_strip
 - idf
-manifest_hash: b85c2f0ce8827ec672fb35658d5ac0f8ff59269df908fa3192a12d0c15422078
+manifest_hash: beb0d769118bad25aae82dd6590b72df8fd954c70400f25a6769f776534e58b3
 target: esp32s3
 version: 2.0.0

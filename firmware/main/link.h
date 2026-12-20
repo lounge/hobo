@@ -16,7 +16,8 @@
 typedef enum {
     LINK_MESSAGE,  // a message, as JSON
     LINK_AUDIO,    // a piece of a reply's audio, as it came, in whole samples
-    LINK_LOST,     // the link is lost: it is being made again
+    LINK_LOST,     // the link is lost: it is being made again. One byte, 1 if on Hobo's
+                   // certificate, which only setting the board up again puts right
 } link_kind_t;
 
 typedef struct {

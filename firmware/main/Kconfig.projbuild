@@ -10,4 +10,13 @@ config BINDLE_RECORDED_COMMAND
         to end on a board whose console cannot be typed on. Under QEMU (sdkconfig.qemu) it
         is off: type `wake` or `say` on its console instead.
 
+config BINDLE_LIGHTS_GPIO
+    int "The GPIO of the ring of lights (WS2812), or -1 for none"
+    default 38
+    range -1 48
+    help
+        The Waveshare ESP32-S3-Audio-Board's seven, around its edge, are on GPIO 38, and
+        show what the bindle is doing (lights.h). With none, what they would show is only
+        logged.
+
 endmenu
