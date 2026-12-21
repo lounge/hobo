@@ -131,13 +131,17 @@ own with stand-ins for the speech models and the LLM: the wake word (and not the
 alone), turns, answers, "stop" and the wake word over a reply, holding, speaking unasked,
 a wrong token, another authority, a board started before Hobo, a reply longer than Hobo
 sends ahead, and Hobo going away mid-reply (no memory kept, stacks with room to spare),
-each with its lights. It also checks `main/features.c`, built for this machine
-(`tests/features_on_host.c`), against the Mac bindle's features value for value.
+each with its lights. One more board takes the protocol's shared cases
+(`packages/protocol/src/protocol/cases.py`) from a scripted Hobo, as the Python bindle
+does in `test_bindle_cases.py`: its states, lights and messages, step for step, among them
+the `played` reports of how far its speaker has come. It also checks `main/features.c`,
+built for this machine (`tests/features_on_host.c`), against the Mac bindle's features
+value for value.
 
 `uv run pytest` runs it where ESP-IDF and its QEMU are installed, and skips it elsewhere.
 It builds the firmware first: minutes the first time, a second or two after. A change to
 the protocol, or to what Hobo asks of a bindle, that the firmware does not follow fails
-here, not on a board.
+here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
 
 ## What is where
 
@@ -151,9 +155,12 @@ here, not on a board.
 - `main/link.c`: the WebSocket to Hobo, handing what Hobo sends on in order, through a
   PSRAM buffer, to the bindle's task. Neither task waits for the other for longer than a
   send is given: a send that fails takes the lock the WebSocket's task receives under.
-- `main/bindle.c`: the turns, in that one task, from what Hobo sends and the microphone hears.
+  Audio leaves room in that buffer for Hobo's messages, so a send the network holds up
+  drops some of the reply, never a `speak_end` or a `stop`.
+- `main/bindle.c`: the turns, in that one task, from what Hobo sends and the microphone hears;
+  and how far the speaker has come, told to Hobo (`played`, `report_played`).
 - `main/audio.c`: the microphone's frames and the speaker's queue in PSRAM, each in a task
-  of its own.
+  of its own; how much of the queue is still to play (`audio_left_us`).
 - `main/lights.c`: the ring (WS2812 on GPIO 38, `BINDLE_LIGHTS_GPIO` under "Hobo's bindle"
   in `idf.py menuconfig`), drawn in a task of its own with `led_strip`; `bindle.c` decides
   what it shows (`light_up`).

@@ -31,7 +31,9 @@ uv run firmware/qemu.py qemu-bindle                  # Hobo at host = "0.0.0.0";
 ```
 
 `uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
-are installed (it builds the firmware first), and skips it elsewhere.
+are installed (it builds the firmware first), and skips it elsewhere. CI on GitHub
+(`.github/workflows/ci.yml`) runs all of it on Linux, the dashboard's lint and build, and
+the firmware in Espressif's image.
 
 `hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server at
 `[llm] base_url`; the tests do not.
@@ -48,7 +50,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 
 - **`protocol`**: the messages shared by both sides. Its module docstring is the spec of a
   turn, interruption, holding, turn numbers and speaking unasked: read it before changing
-  either side. `protocol.sounds` has the chime and the ring.
+  either side. `protocol.sounds` has the chime and the ring. `protocol.cases` is the
+  turns both bindles are run through (see Two bindles).
 - **`bindle`**: the client.
   - `client.py`: a state machine (`OFFLINE`, `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`)
     driven by microphone frames and Hobo's messages. It reconnects when the link is lost,
@@ -58,11 +61,15 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **`hobo`**: the server.
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
     its place. `build_engine` loads the models and the home once; each connection gets a
-    `Session`. `Door` lets a bindle in by its own token (`[bindles]`) or Hobo's; what runs
-    for as long as Hobo does (timers, `Keeper`, the calendar's copy) runs `supervised`,
+    `Session`. `Door` lets a bindle in by its own token (`[bindles]`) or Hobo's, slowly
+    after a wrong one, and holds back only that address, as it does one that opens many
+    connections without a hello; what runs for as long as Hobo does (timers, `Keeper`, the calendar's copy) runs `supervised`,
     started again on failure.
   - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
-    sentence by sentence while the LLM writes, listening for "stop" over it. `Engine` holds
+    sentence by sentence while the LLM writes, listening for "stop" over it. Its state is
+    a `Phase` (idle, listening, answering), the `Turn` that runs (a command, or words
+    unasked; whether it has begun, was stopped, was cut by the wake word) and the bindle's
+    `Speaker` (how far it has come, as the bindle says or as reckoned). `Engine` holds
     what all bindles share, and each bindle's `Assistant` by its id (`assistant_for`), so a
     conversation outlives a connection; `exclusive` runs each blocking model call in a
     thread, one at a time per model.
@@ -146,7 +153,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   both: into the firmware where it already does that part, and into the roadmap's ESP32
   item where it does not yet. A new field in a message is optional, so a board keeps
   working until it is flashed again. What Hobo can decide, Hobo decides, so that there is
-  less to port. `test_firmware.py` runs the firmware against the real server. A board's
+  less to port. `protocol.cases` are turns both are put through, the messages Hobo sends
+  and the states, lights and messages that follow (`test_bindle_cases.py`, and
+  `test_firmware.py` under QEMU): a change to what a bindle does goes there first.
+  `test_firmware.py` also runs the firmware against the real server. A board's
   lights (`light_up` in `bindle.c`) and the dashboard's ring of each bindle
   (`Session._light`) are worked out alike: a change to one goes into the other
   (`test_dashboard.py` holds the names to `lights.c`).
@@ -165,8 +175,14 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   before) and `turn_number` (to tell the turn before from earlier ones: `Info.read_last`).
 - **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`, and messages
   from another room, through `Engine._tell`) waits until the bindle is free and its
-  speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and the wake word cut it
-  off, and sends at most `AHEAD_SECONDS` ahead. A reply is sent at most
+  speaker quiet (`Speaker.wait`), and after a reply that listens on, for the bindle's
+  `wake` (`LISTEN_ON_SECONDS`). A bindle that says `played` in its hello says how far its
+  speaker has come, and that it has played out (`on_played`): Hobo goes by that, and
+  reckons from what it sent only for older boards. It runs as the turn, so "stop" and the
+  wake word cut it off, and sends at most `AHEAD_SECONDS` ahead. The wake word counts it as
+  heard only once it was being played (`Turn.begun`, and `Speaker.started` where the bindle
+  says); else it is said again, as it is when the bindle never says it played it
+  (`SAID_AGAIN_AT_MOST`). A reply is sent at most
   `REPLY_AHEAD_SECONDS` (20 s) ahead, so that a long one fits a board's queue (`audio.c`,
   87 s); the turn's time on the dashboard leaves out that wait.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for

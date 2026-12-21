@@ -44,14 +44,14 @@ The other docs:
 | "Thanks", "no thanks", "nothing else" | Stops listening. |
 | "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
 | "Move the music to the living room" | Plays on there and stops in every room it played in; "from the bedroom to ..." moves only the bedroom's. |
-| "Set a pasta timer for ten minutes" | A named timer. |
+| "Set a pasta timer for ten minutes" | A named timer. With something to do as well, it rings and does it. |
 | "Remind me at seven to call mom" | A reminder. |
 | "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
-| "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. |
+| "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
-| "What's on tomorrow?", "Am I free on Friday?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. |
+| "What's on tomorrow?", "Am I free on Friday?", "What was on last week?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. |
 | "When is the dentist?" | Found by its title in the coming 90 days, with where and its notes. |
 | "Add lunch with Anna on Friday at 12" | Added to the calendar, and the day, date and time said back. No time: all day. |
 | "Send that to my phone", "text me the door code 4411" | An iMessage to `[icloud] phone`: the reply before (with the page's address, if it was a page or article), or what you said. "Look up Africa and send it to my phone": what was found. |
@@ -237,7 +237,8 @@ see [firmware/README.md](firmware/README.md).
      Keychain Access and set it to *Always Trust*.
 3. Open `https://<hobo's machine>.local:8767` and give the token once: the browser keeps a
    cookie for 400 days or until the token changes. Wrong tokens are answered slowly, one
-   try at a time. A browser at `localhost` needs none.
+   try at a time from each address, and logged with it. A browser at `localhost` needs
+   none.
 
 The fingerprint among the certificate's details should be the one in Hobo's log. The
 certificate holds the machine's addresses when Hobo started: if they change, restart Hobo,
@@ -285,6 +286,9 @@ uv run pytest                           # no hardware or network; the firmware's
 uv run ruff check
 uv run hobo-eval --model A --model B    # compare models on sample commands; --rude for rude mode
 ```
+
+CI on GitHub runs the tests and ruff, the dashboard's lint and build, and the firmware under
+QEMU (`.github/workflows/ci.yml`).
 
 ## Files
 
