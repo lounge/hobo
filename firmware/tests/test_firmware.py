@@ -28,13 +28,28 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 import pytest
+import websockets
 from hobo import board, tls
 from hobo.config import Config
 from hobo.llm import Turn
 from hobo.pipeline import Engine
 from hobo.server import listen
 from hobo.vad import Endpointer
-from protocol import MIC_FRAME_SAMPLES, Msg
+from protocol import MIC_FRAME_SAMPLES, Msg, decode, encode
+from protocol.cases import (
+    CASES,
+    PIECE_SECONDS,
+    RATE,
+    Becomes,
+    Hobo,
+    Sends,
+    Shows,
+    Speech,
+    Wait,
+    Wake,
+    matches,
+    resolved,
+)
 from websockets.exceptions import ConnectionClosed
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -57,6 +72,7 @@ FILLING_RATE = 19250
 LONGEST = b"\x01\x00" * FILLING_RATE * 120
 TOKEN = "the test Hobo's token"
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
+STATE = re.compile(r"bindle: (offline|idle|listening|waiting|speaking)\s*$")
 MEMORY = re.compile(r"memory free: (\d+) bytes inside, \d+ at the least, and (\d+) in PSRAM; "
                     r"stacks never used:(.*)")
 # QEMU's network reaches this machine's 127.0.0.1 at 10.0.2.2, so Hobo listens on this
@@ -111,6 +127,24 @@ class Board:
     async def type(self, line: str) -> None:
         self.run.stdin.write(f"{line}\r".encode())
         await self.run.stdin.drain()
+
+    async def line_after(self, at: int, wanted, seconds: float = 30) -> int:
+        """Which line of the log after line `at` is the first that `wanted` is true of,
+        looking on in what the board says as long as there is none."""
+        i = at + 1
+        try:
+            async with asyncio.timeout(seconds):
+                while True:
+                    while i < len(self.lines):
+                        if wanted(self.lines[i]):
+                            return i
+                        i += 1
+                    if not (line := await self.run.stdout.readline()):
+                        break
+                    self.lines.append(COLOURS.sub("", line.decode(errors="replace")))
+        except TimeoutError:
+            pass
+        raise AssertionError(f"the board never said it:\n{''.join(self.lines[at + 1:])}")
 
     def since(self, text: str) -> str:
         """What the log says from the last line with `text` in it."""
@@ -655,3 +689,82 @@ def test_the_board_hears_in_sound_what_the_mac_hears(firmware, tmp_path):
         mac += mac_front.process_samples(said[at:at + 320]).features
     assert len(ours) == len(mac) > 10000
     assert np.array_equal(ours / 25.6, np.array(mac))
+
+
+async def test_a_board_takes_the_turns_of_the_protocol(firmware, tmp_path, authority):
+    """The protocol's turns (`protocol.cases`), as the Python bindle takes them too
+    (`packages/bindle/tests/test_bindle_cases.py`), one board through all of them, against
+    a Hobo that says what each case says."""
+    connected: asyncio.Queue = asyncio.Queue()
+
+    async def hobo(ws):
+        await connected.put(ws)
+        await ws.wait_closed()
+
+    async with websockets.serve(hobo, "127.0.0.1", 0, ssl=authority.tls) as server:
+        url = f"wss://{HOBO_AT}:{server.sockets[0].getsockname()[1]}"
+        async with _board(_flash(firmware, "qemu-cases", authority.folder, url),
+                          tmp_path / "qemu-cases") as on_board:
+            ws = await asyncio.wait_for(connected.get(), 30)
+            kind, hello = decode(await ws.recv())
+            assert kind is Msg.HELLO and hello["played"] is True
+            await ws.send(encode(Msg.READY))
+            said: asyncio.Queue = asyncio.Queue()
+            # All it sends is taken as it comes, the microphone's audio too, which a Hobo
+            # that left it would hold the board up on.
+            hearing = asyncio.create_task(_hear(ws, said))
+            try:
+                at = await on_board.line_after(-1, STATE.search)
+                for case in CASES:
+                    at = await _take(case, on_board, ws, said, at)
+            finally:
+                hearing.cancel()
+
+
+async def _hear(ws, said):
+    async for message in ws:
+        if isinstance(message, str):
+            said.put_nowait(decode(message))
+
+
+async def _take(case, on_board, ws, said, at: int) -> int:
+    """Take the board through `case` from line `at` of its log; returns the line it is at
+    after."""
+    turns: list[int] = []
+
+    async def sent(kind, fields):
+        try:
+            async with asyncio.timeout(30):
+                while True:
+                    got, data = await said.get()
+                    if got is Msg.WAKE:
+                        turns.append(data["turn"])
+                    if got is kind and matches(fields, data, turns):
+                        return
+        except TimeoutError:
+            raise AssertionError(f"{case.name}: it never sent {kind} {fields}") from None
+
+    for step in case.steps:
+        if isinstance(step, Wake):
+            await on_board.type("wake")
+            await sent(Msg.WAKE, step.fields)
+        elif isinstance(step, Hobo):
+            await ws.send(encode(step.kind, **resolved(step.fields, turns)))
+        elif isinstance(step, Speech):
+            piece = bytes(int(RATE * PIECE_SECONDS) * 2)
+            for _ in range(round(step.seconds / PIECE_SECONDS)):
+                await ws.send(piece)
+        elif isinstance(step, Becomes):
+            at = await on_board.line_after(at, STATE.search)
+            came = STATE.search(on_board.lines[at]).group(1)
+            assert came == step.state, (case.name, step, "".join(on_board.lines[-40:]))
+        elif isinstance(step, Shows):
+            at = await on_board.line_after(
+                at, lambda line, shows=step.lights: line.rstrip().endswith(f"lights: {shows}"))
+        elif isinstance(step, Sends):
+            await sent(step.kind, step.fields)
+        elif isinstance(step, Wait):
+            await asyncio.sleep(step.seconds)
+        else:
+            raise TypeError(f"a step it cannot take: {step}")
+    return at
