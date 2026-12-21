@@ -130,8 +130,9 @@ a frame. `qemu.py` remakes `build-qemu/sdkconfig` when the defaults change.
 own with stand-ins for the speech models and the LLM: the wake word (and not the command
 alone), turns, answers, "stop" and the wake word over a reply, holding, speaking unasked,
 a wrong token, another authority, a board started before Hobo, a reply longer than Hobo
-sends ahead, and Hobo going away mid-reply (no memory kept, stacks with room to spare),
-each with its lights. One more board takes the protocol's shared cases
+sends ahead, Hobo going away mid-reply (no memory kept, stacks with room to spare), and
+its way up stalling mid-reply (it keeps taking what Hobo sends, drops only its own audio,
+and comes back), each with its lights. One more board takes the protocol's shared cases
 (`packages/protocol/src/protocol/cases.py`) from a scripted Hobo, as the Python bindle
 does in `test_bindle_cases.py`: its states, lights and messages, step for step, among them
 the `played` reports of how far its speaker has come. It also checks `main/features.c`,
@@ -152,11 +153,12 @@ here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:
   the generated `sdkconfig` (not in git): carry what is to stay into `sdkconfig.defaults`.
 - `main/settings.c`: reads the settings `board.py` writes.
 - `main/network.c`: Wi-Fi, or Ethernet under QEMU.
-- `main/link.c`: the WebSocket to Hobo, handing what Hobo sends on in order, through a
-  PSRAM buffer, to the bindle's task. Neither task waits for the other for longer than a
-  send is given: a send that fails takes the lock the WebSocket's task receives under.
-  Audio leaves room in that buffer for Hobo's messages, so a send the network holds up
-  drops some of the reply, never a `speak_end` or a `stop`.
+- `main/link.c`: the WebSocket to Hobo. What Hobo sends goes on in order, through a PSRAM
+  buffer, to the bindle's task. What the bindle says goes out in order from a task of the
+  link's own (`sender`), through another, so that the bindle never waits on the network.
+  While the network holds a send up, half a second of the microphone's audio waits and the
+  rest is dropped, never a message. A send held up for 2 s fails, and the link is made
+  again. Nothing said on a link that was lost goes out on the next.
 - `main/bindle.c`: the turns, in that one task, from what Hobo sends and the microphone hears;
   and how far the speaker has come, told to Hobo (`played`, `report_played`).
 - `main/audio.c`: the microphone's frames and the speaker's queue in PSRAM, each in a task

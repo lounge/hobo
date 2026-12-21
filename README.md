@@ -30,7 +30,11 @@ The other docs:
    uv run hobo-icloud-setup     # the calendar, and the phone to send to
    ```
 
-   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device.
+   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Hue and Sonos
+   may come later: a bridge away as Hobo starts, or lost while it runs, is connected to
+   again every 30 s (found by mDNS where its address changed, with `[hue] bridge_id`),
+   its lights said to be out of reach meanwhile; Sonos speakers are looked for every 5
+   minutes, and at once for a room asked for that has none.
 4. In two terminals: `uv run hobo` (`--dry-run` for a pretend home), then `uv run bindle`.
 5. Say "hey hobo, turn on the kitchen lights". The speech models download on the first run.
 
@@ -39,7 +43,7 @@ The other docs:
 | Say | What happens |
 | --- | --- |
 | "Hey hobo, ..." | Chimes and listens; you can talk over the chime. Over a reply, drops it for the new command. |
-| "Stop", "never mind", "be quiet" | Silent until the wake word. "Stop the music" over a reply is that command. |
+| "Stop", "never mind", "be quiet" | Silent until the wake word. "Stop the music" over a reply is that command; so is what follows a "no" or a "wait" said apart ("no, the kitchen"). Run into what follows ("no problem", "wait for me") it is talk in the room. |
 | An answer to Hobo's question | No wake word needed. |
 | "Thanks", "no thanks", "nothing else" | Stops listening. |
 | "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
@@ -51,7 +55,7 @@ The other docs:
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
-| "What's on tomorrow?", "Am I free on Friday?", "What was on last week?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. |
+| "What's on tomorrow?", "Am I free on Friday?", "What was on last week?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. Before 5 am "tomorrow" is the day about to begin, for alarms and the weather too. |
 | "When is the dentist?" | Found by its title in the coming 90 days, with where and its notes. |
 | "Add lunch with Anna on Friday at 12" | Added to the calendar, and the day, date and time said back. No time: all day. |
 | "Send that to my phone", "text me the door code 4411" | An iMessage to `[icloud] phone`: the reply before (with the page's address, if it was a page or article), or what you said. "Look up Africa and send it to my phone": what was found. |
@@ -62,8 +66,10 @@ The other docs:
 ## Settings
 
 `config/config.toml` has every setting, each commented. Keys and tokens go in
-`config/secrets.toml` (not in git). A setting misspelt or of the wrong type
-(`port = "8765"`) stops Hobo, naming the file and what was meant. The setup commands
+`config/secrets.toml` (not in git): one in `config.toml` stops Hobo, and a bindle, saying
+to move it, and Hobo warns of a `secrets.toml` others on the machine may read. A setting
+misspelt or of the wrong type (`port = "8765"`) stops Hobo, naming the file and what was
+meant. The setup commands
 (`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-bindle-token`, `hobo-board-setup`) write
 `secrets.toml` anew: its values are kept, its comments and blank lines are not.
 
@@ -236,9 +242,11 @@ see [firmware/README.md](firmware/README.md).
    - **A Mac** (Hobo's own too, at `https://localhost:8767`): open `config/hobo-ca.pem` in
      Keychain Access and set it to *Always Trust*.
 3. Open `https://<hobo's machine>.local:8767` and give the token once: the browser keeps a
-   cookie for 400 days or until the token changes. Wrong tokens are answered slowly, one
-   try at a time from each address, and logged with it. A browser at `localhost` needs
-   none.
+   cookie of its own for 400 days, until it is forgotten or the token changes. `uv run
+   hobo-logins` lists the browsers let in (when, from where, which browser), and
+   `--forget 2` or `--forget-all` shuts them out, while Hobo runs too. Wrong tokens are
+   answered slowly, one try at a time from each address, and logged with it. A browser at
+   `localhost` needs none.
 
 The fingerprint among the certificate's details should be the one in Hobo's log. The
 certificate holds the machine's addresses when Hobo started: if they change, restart Hobo,
@@ -246,10 +254,13 @@ or use the `.local` name.
 
 The authority's own key is thrown away once it has signed `hobo-signer.pem`, which vouches
 only for home names (`localhost`, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`) and
-private addresses, Tailscale's (100.64.0.0/10) among them: stolen, it could not pass for your
-bank, but could for another machine on your tailnet. To start over, delete both files, give
-every device the new `hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the
-day it was made>").
+the addresses of the networks Hobo's machine was on when it was made (an address under
+`host` too): stolen, it could not pass for your bank, nor for a machine on another network.
+One made before December 2026 vouches for every private address, Tailscale's
+(100.64.0.0/10) among them. On a new network Hobo is reached by its `.local` name, and says
+which addresses it cannot vouch for. To start over, move both files away, give every device
+the new `hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the day it was
+made>").
 
 ### Wake word
 
@@ -295,6 +306,7 @@ QEMU (`.github/workflows/ci.yml`).
 In `config/` (`HOBO_CONFIG_DIR` moves it), only `config.toml` is in git. The rest:
 `secrets.toml` (keys and tokens), `sonos_tokens.json` (the Spotify login),
 `plejd_site.json` (the Plejd lights and key), `memory.json` (what you asked it to
-remember), `timers.json`, `turns.jsonl` (the dashboard's last turns), `hobo-ca.pem` (the
+remember), `timers.json`, `turns.jsonl` (the dashboard's last turns), `logins.json` (the
+browsers let into the dashboard, `hobo-logins`), `hobo-ca.pem` (the
 certificate devices trust Hobo by) and `hobo-signer.pem` (signs Hobo's certificate at each
 start). The voice model is in `models/` (`HOBO_MODELS_DIR`).
