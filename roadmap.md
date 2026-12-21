@@ -169,6 +169,12 @@ Most prompt rewordings that fixed one case broke another.
 - Choose the camera by name, not number
 - Act on a picture nobody asked for (motion, a doorbell); a door camera greeting
 
+### iCloud
+- Connect to iCloud
+- Calendar
+- Emails
+- Messages
+
 ### Devices
 
 - Devices are found at startup: a Hue bridge or Sonos speaker that comes later, or was away, waits for a restart
