@@ -430,6 +430,35 @@ async def test_a_timer_can_be_set_with_something_to_do_when_it_runs_out(tmp_path
     await again.cancel_timer("all")
 
 
+async def test_a_named_timer_with_something_to_do_still_rings():
+    # It was a command, done without a word: nobody was told the pasta was ready.
+    timers = Timers(now=lambda: NOON)
+    utterance.set("set a pasta timer for 10 minutes and turn off the kitchen lights then")
+    assert await timers.set_timer(minutes=10, name="pasta",
+                                  command="turn off the kitchen lights") == (
+        "OK: pasta timer set, and will turn off the kitchen lights then")
+    # Not a timer asked for only to do something: the lights going out say it.
+    utterance.set("set a timer to turn off the kitchen lights in 10 minutes")
+    assert await timers.set_timer(minutes=10, command="turn off the kitchen lights") == (
+        "OK: will turn off the kitchen lights in 10 minutes")
+    utterance.set("")
+    pasta, lights = timers.timers
+    assert (pasta.kind, pasta.sound, lights.kind) == ("timer", "ring", "command")
+    engine = _engine(Timers())
+    kitchen = engine.sessions["kitchen"] = Bindle()
+    done = []
+
+    async def do(timer):
+        done.append(timer.command)
+        return ""
+
+    engine._do = do
+    pasta.bindle = "kitchen"
+    assert await engine._ring(pasta)
+    assert (done, kitchen.sounds, kitchen.said[-1][0]) == (
+        ["turn off the kitchen lights"], ["ring"], "Your pasta timer is done.")
+
+
 def _doing(reply="Done.", calls=None, error=None):
     """An engine whose assistants note what they are asked, and a bindle's session that
     notes what it is to say."""

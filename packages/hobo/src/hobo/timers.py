@@ -453,8 +453,14 @@ class Timers:
         alarm = bool(ALARM.search(name)) or bool(ALARM.search(heard)) and (
             int(clock[1]) % 12 in hours if hours is not None and clock
             else not TIMER.search(heard))
+        # A timer named, and asked for as one, is still a timer with something to do: it
+        # rings. "A pasta timer for ten minutes, and turn off the kitchen lights then" was
+        # a command, done without a word, and nobody was told the pasta was ready. Not a
+        # bare "set a timer to turn off the lights": that is the lights going out.
+        named_timer = bool(command and (name or CALLED.search(heard)) and TIMER.search(heard))
         kind = ("reminder" if reminder and not command
                 else "alarm" if alarm
+                else "timer" if named_timer
                 else "command" if command else "reminder" if reminder
                 else "timer" if name or not at else "alarm")
         if called := CALLED.search(heard):
