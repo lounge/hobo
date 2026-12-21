@@ -22,6 +22,8 @@ dependencies = [
     "aiohttp>=3.9",  # serves the dashboard
     "esptool>=5",  # writes a bindle's settings into an ESP32-S3 board (board.py)
     "esp-idf-nvs-partition-gen>=0.4",  # makes them as ESP-IDF reads them
+    "icalendar>=6",  # the calendar's events (tools/calendars.py), read and written
+    "recurring-ical-events>=3",  # each time a repeating one comes
 ]
 
 [project.scripts]
