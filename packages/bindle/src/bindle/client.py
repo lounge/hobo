@@ -32,6 +32,10 @@ SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not
 # The chime's rate is the voice's: the speaker goes on to the reply without opening anew.
 CHIME_RATE = 24000
 MOST_RATE = 48000  # the highest a reply is played at, as on a board (firmware/main/audio.c)
+# How often Hobo is told how much of what it sent is still to play, while it plays (see
+# protocol): a sentence is about two seconds, and Hobo's look at its own voice in what it
+# hears goes by sentence.
+REPORT_SECONDS = 0.5
 
 
 def encryption(cfg: BindleConfig) -> dict:
@@ -85,6 +89,10 @@ class Bindle:
         self._since = time.monotonic()
         self._ws = None
         self._rate = 24000  # of the reply being played; Hobo says it in speak_start
+        # The `turn` of that speak_start, None for what Hobo says unasked: on `played`.
+        self._speech_turn: int | None = None
+        self._reported_at = 0.0  # when Hobo was last told what is still to play
+        self._reported = -1.0  # and what that was
         self._held = False  # Hobo has said to hold the reply: someone is talking over it
         self.ready = asyncio.Event()  # Hobo has accepted the bindle at least once
         self.turn_done = asyncio.Event()
@@ -149,6 +157,9 @@ class Bindle:
                     # that is held makes no sound to take out, and Hobo must hear the
                     # person finish to say what is to become of it.
                     await self._send(frame)
+            if (self.state is State.SPEAKING and not self._held
+                    and time.monotonic() - self._reported_at >= REPORT_SECONDS):
+                await self._report()
             if (self.state in (State.LISTENING, State.WAITING)
                     and time.monotonic() - self._since > STUCK_SECONDS):
                 log.warning("no answer from Hobo; giving up on this turn")
@@ -163,6 +174,18 @@ class Bindle:
                     await self._ws.send(then)
         except Exception:  # noqa: BLE001 - the link task notices and reconnects
             log.debug("send failed")
+
+    async def _report(self, done: bool = False) -> None:
+        """Tell Hobo how much of what it sent to say the speaker still has to play (see
+        protocol): what has changed since it was last told, and that it has all been
+        played out (`done`)."""
+        left = round(self.audio.left(), 2)
+        self._reported_at = time.monotonic()
+        if left == self._reported and not done:
+            return
+        self._reported = left
+        about = {} if self._speech_turn is None else {"turn": self._speech_turn}
+        await self._send(encode(Msg.PLAYED, left=left, **about, **({"done": True} if done else {})))
 
     async def _look(self, turn: int | None) -> None:
         """Take a picture for Hobo, which asked for one, or tell it why not."""
@@ -231,6 +254,8 @@ class Bindle:
             await self.audio.drain()
             if self._pieces == pieces:
                 break
+        if turn == self._turn:
+            await self._report(done=True)  # before the `wake` that listens on
         if listen and turn == self._turn:
             await asyncio.sleep(SETTLE_SECONDS)
         if turn != self._turn:
@@ -281,6 +306,7 @@ class Bindle:
                     has: dict = {"room": self.cfg.room} if self.cfg.room else {}
                     if self.camera:
                         has["camera"] = True
+                    has["played"] = True  # it says how its speaker gets on (`_report`)
                     await ws.send(encode(Msg.HELLO, id=self.cfg.id, token=self.cfg.token,
                                          wake_word=model_name(self.cfg.wake_word), **has))
                     self._ws = ws
@@ -386,6 +412,8 @@ class Bindle:
             self._rate = rate if playable else 0
             if not playable:
                 log.warning("Hobo sent a reply at %r Hz, which cannot be played", rate)
+            self._speech_turn = data.get("turn")
+            self._reported_at, self._reported = time.monotonic(), -1.0
             self._set(State.SPEAKING)
         elif kind in (Msg.SPEAK_END, Msg.IDLE):
             if self.state is State.SPEAKING:

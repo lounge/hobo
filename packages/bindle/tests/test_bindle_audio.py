@@ -329,3 +329,31 @@ async def test_stop_ends_a_drain_held_up_by_a_pause(either):
     await asyncio.sleep(0.05)
     audio.stop()
     await asyncio.wait_for(draining, 0.5)
+
+
+async def test_what_is_left_to_play_is_what_was_put_in_less_what_has_played(either):
+    # What Hobo is told, as `played`, of how far ahead of the speaker it is.
+    audio, put = either
+    for _ in range(4):
+        put()
+    assert audio.left() == pytest.approx(0.12, abs=0.015)
+    await asyncio.sleep(0.05)
+    audio.pause()
+    kept = audio.left()
+    assert 0.0 < kept < 0.1
+    await asyncio.sleep(0.05)
+    assert audio.left() == pytest.approx(kept, abs=0.015)  # nothing plays while it is held
+    audio.resume()
+    await asyncio.wait_for(audio.drain(), 1)
+    assert audio.left() == 0.0
+    put()
+    audio.stop()  # what is dropped is not left to play either
+    assert audio.left() == 0.0
+
+
+async def test_what_a_speaker_failed_on_is_not_left_to_play(sd, speaker):
+    sd.failing_writes = 1
+    for _ in range(3):
+        speaker.play(STEP * 3, 24000)
+    await asyncio.wait_for(speaker.drain(), 1)
+    assert speaker.left() == 0.0  # or Hobo would wait for it to play for ever

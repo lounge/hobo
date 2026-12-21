@@ -240,9 +240,11 @@ async def test_a_timer_that_runs_out_is_said_by_the_bindle_it_was_set_from(monke
     assert _played(rig) == RING * 10 + VOICE and rig.audio.echoes == 0  # an egg timer rings
     assert rig.bindle.states == [State.OFFLINE, State.IDLE, State.SPEAKING, State.IDLE]
     assert timers.timers == [] and assistant.asked == []
-    # And it did not listen on afterwards.
+    # And it did not listen on afterwards. It said it had played it, which no `turn` on
+    # that says either.
     assert [m for m in _kinds(to_hobo.got) if m != "audio"] == [
-        (Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx"})]
+        (Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx", "played": True}),
+        (Msg.PLAYED, {"left": 0.0, "done": True})]
     ticking.cancel()
     await rig.stop()
 
@@ -436,6 +438,7 @@ async def test_hobo_looks_through_the_bindles_camera_to_answer():
     assert described == [(b"\xff\xd8 a picture", "What is the user holding?")]
     assert (Msg.LOOK, {"turn": 1}) in _kinds(to_bindle.got)
     assert _kinds(to_hobo.got)[0] == (Msg.HELLO, {"id": "mac", "token": "t",
-                                                  "wake_word": "hey_hobo.onnx", "camera": True})
+                                                  "wake_word": "hey_hobo.onnx", "camera": True,
+                                                  "played": True})
     assert rig.bindle.trouble is None and rig.audio.played
     await rig.stop()

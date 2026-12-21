@@ -34,7 +34,8 @@ async def test_one_turn():
     await rig.turn()
     received = rig.links[0].received
     # Nothing is sent before the wake word, nor the wake word itself; then the command.
-    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx"}),
+    assert received[:3] == [(Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx",
+                                         "played": True}),
                             (Msg.WAKE, {"turn": 1}), SPEECH]
     assert WAKE not in received
     # The reply is played out before the wake word is listened for again.
@@ -444,7 +445,8 @@ async def test_a_bindle_names_its_room_when_it_connects():
     rig.bindle.cfg.room = "Kitchen"
     await rig.turn()
     assert rig.links[0].received[0] == (
-        Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx", "room": "Kitchen"})
+        Msg.HELLO, {"id": "mac", "token": "t", "wake_word": "hey_hobo.onnx", "room": "Kitchen",
+                    "played": True})
     await rig.stop()
 
 

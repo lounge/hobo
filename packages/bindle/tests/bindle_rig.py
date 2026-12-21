@@ -53,7 +53,7 @@ class FakeAudio:
         else:
             self.quiet_at = max(self.quiet_at, time.monotonic()) + self.chunk_seconds
 
-    def _left(self):
+    def left(self):
         """Seconds of what was put in that are still to be played."""
         return self.held if self.held is not None else max(0.0, self.quiet_at - time.monotonic())
 
@@ -65,7 +65,7 @@ class FakeAudio:
         self.drains += 1
         until = self.queued
         # stop() cuts it short, and a pause makes it longer.
-        while self.queued - self._left() < until - 1e-9:
+        while self.queued - self.left() < until - 1e-9:
             await asyncio.sleep(0.002)
 
     def stop(self):

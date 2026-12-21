@@ -42,6 +42,9 @@ class Audio(Protocol):
     async def drain(self) -> None:
         """Wait until everything queued has been played, or has been given up on."""
 
+    def left(self) -> float:
+        """Seconds of what was queued still to play, what is held while paused included."""
+
     def stop(self) -> None:
         """Fall silent at once: drop what is queued and what the speaker still holds."""
 
@@ -92,6 +95,11 @@ class SoundDeviceAudio:
         self._paused_at: float | None = None
         self._paused_seconds = 0.0  # in all, for a drain() that waits through a pause
         self._stops = 0  # counts stop(): what the player holds from before one is dropped
+        # Seconds of what was put in that have been played or dropped: what is left is the
+        # rest (`left`). Under a lock, as the player counts what it plays, and stop() what it
+        # drops, each on a thread of its own.
+        self._through_seconds = 0.0
+        self._counting = threading.Lock()
         self._player = threading.Thread(target=self._play_loop, daemon=True)
         self._player.start()
 
@@ -122,8 +130,14 @@ class SoundDeviceAudio:
                 yield await frames.get()
 
     def play(self, pcm: bytes, rate: int) -> None:
-        self._put_seconds += len(pcm) / 2 / rate
+        with self._counting:
+            self._put_seconds += len(pcm) / 2 / rate
         self._playback.put((pcm, rate))
+
+    def left(self) -> float:
+        with self._counting:
+            # To the microsecond, as a board counts it: sums of pieces leave 1e-17 over.
+            return max(0.0, round(self._put_seconds - self._through_seconds, 6))
 
     async def drain(self) -> None:
         drained = _Drained()
@@ -170,13 +184,15 @@ class SoundDeviceAudio:
             self._go.set()
 
     def stop(self) -> None:
-        self._stops += 1  # before the player is let go, so it drops what it holds
+        with self._counting:
+            self._stops += 1  # before the player is let go, so it drops what it holds
         self.resume()
         self._discard()
         self._playback.put(_Cut())
 
     def close(self) -> None:
-        self._stops += 1
+        with self._counting:
+            self._stops += 1
         self.resume()
         self._discard()
         self._playback.put(None)
@@ -185,6 +201,8 @@ class SoundDeviceAudio:
     def _discard(self) -> None:
         """Drop all queued audio, waking any drain() waiting behind it."""
         self._done_seconds = self._put_seconds
+        with self._counting:
+            self._through_seconds = self._put_seconds
         while True:
             try:
                 item = self._playback.get_nowait()
@@ -192,6 +210,15 @@ class SoundDeviceAudio:
                 return
             if isinstance(item, _Drained):
                 item.release()
+
+    def _count_through(self, stops: int, seconds: float) -> bool:
+        """Count `seconds` as played or dropped, unless stop() has come since the player
+        took them, which counted them already: False then."""
+        with self._counting:
+            if stops != self._stops:
+                return False
+            self._through_seconds += seconds
+            return True
 
     def _play_loop(self) -> None:
         stream, stream_rate, broken = None, None, False
@@ -219,9 +246,11 @@ class SoundDeviceAudio:
                 _shut(stream, play_out=False)
                 stream, broken = None, False
                 continue
-            if broken:
-                continue  # the rest of a reply the speaker has already failed on
             pcm, rate = item
+            if broken:
+                self._count_through(stops, len(pcm) / 2 / rate)
+                continue  # the rest of a reply the speaker has already failed on
+            played = 0  # bytes of it counted as played
             try:
                 if stream is None or rate != stream_rate:
                     _shut(stream, play_out=True)
@@ -234,15 +263,18 @@ class SoundDeviceAudio:
                 step = int(rate * STEP_SECONDS) * 2
                 for i in range(0, len(pcm), step):
                     self._go.wait()
-                    if stops != self._stops:
+                    piece = pcm[i:i + step]
+                    if not self._count_through(stops, len(piece) / 2 / rate):
                         break  # stopped while paused: the rest is not wanted
+                    played += len(piece)
                     if self._echo:
-                        self._echo.played(pcm[i:i + step], rate)
-                    stream.write(pcm[i:i + step])
+                        self._echo.played(piece, rate)
+                    stream.write(piece)
             except Exception as e:  # noqa: BLE001 - a broken speaker loses a reply, nothing more
                 log.error("cannot play the reply: %s", e)
                 _shut(stream, play_out=False)
                 stream, broken = None, True
+                self._count_through(stops, (len(pcm) - played) / 2 / rate)  # it is lost
         _shut(stream, play_out=False)
 
 
@@ -299,6 +331,9 @@ class WavAudio:
 
     async def drain(self) -> None:
         return
+
+    def left(self) -> float:
+        return 0.0  # a file is written at once
 
     def stop(self) -> None:
         return
