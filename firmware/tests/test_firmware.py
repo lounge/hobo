@@ -491,14 +491,18 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
     assert "queue is full" not in long.log
 
     # Hobo went away three times half-way through a reply, and each time the board gave up
-    # the turn, came back to the next Hobo, and at the end took a turn whole.
+    # the turn, came back to the next Hobo, and at the end took a turn whole; and once more
+    # after it, to be looked at as it was each time it came back.
     assert away.count("the connection to Hobo was lost") == 3
     # It kept nothing of what it allocated for a turn or a connection: what was free once
-    # it had first reconnected is free after three more turns and two more connections.
+    # it had first reconnected is free after three more turns and three more connections.
+    # Each at the same point, idle on a new connection: idle straight after a turn, up to
+    # 3 KB more can be in use, which failed this one time in two on Linux, with nothing kept.
     free = [MEMORY.search(line).groups() for line in memory]
     inside, psram = [int(f[0]) for f in free], [int(f[1]) for f in free]
     assert inside[1] - inside[-1] < 512 and psram[1] - psram[-1] < 512, "\n".join(memory)
-    # And no task's stack came within half a kilobyte of overflowing; nor, below, the
+    # And no task's stack came within half a kilobyte of overflowing, by the last, which
+    # holds the most each had ever used (the reply heard out among it); nor, below, the
     # sender's when a send of its own failed and it said that the link was lost.
     stacks = _stacks(free[-1][2])
     assert TASKS <= stacks.keys()
@@ -649,25 +653,28 @@ async def _a_long_reply(on_board, hobo):
 
 async def _hobo_going_away(firmware, tmp_path, authority, times):
     """A board whose Hobo goes away half-way through a reply, `times` over, and comes back
-    each time: its log, and what it said of its memory each time it fell idle."""
+    each time, then hears a reply out, and comes back once more after it: its log, and
+    what it said of its memory each time it fell idle on a new connection."""
     with socket.socket() as free:  # one port for each Hobo after another
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     flash = _flash(firmware, "qemu-away", authority.folder, f"wss://{HOBO_AT}:{port}")
     memory = []
     async with _board(flash, tmp_path / "qemu-away") as on_board:
-        for time in range(times + 1):
+        for time in range(times + 2):
             hobo = _hobo(["what time is it"], voice=LONG)
             async with listen(hobo.engine, "127.0.0.1", port, authority.tls):
                 memory.append(await on_board.until("memory free"))  # idle, Hobo is there
+                if time > times:
+                    break  # back after the reply it heard out
                 await on_board.type("wake")
                 await on_board.until("bindle: speaking")
                 if time == times:  # the last, which it hears out
                     await on_board.until("the speaker played 3.00 s")
-                    memory.append(await on_board.until("memory free"))
+                    await on_board.until("memory free")  # idle after it: not yet comparable
+            await on_board.until("Hobo closed the connection: trying again")
             if time < times:
-                await on_board.until("Hobo closed the connection: trying again")
-                await on_board.until("the connection to Hobo was lost")
+                await on_board.until("the connection to Hobo was lost")  # with the turn
     return on_board.log, memory
 
 
