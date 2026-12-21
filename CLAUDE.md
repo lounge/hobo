@@ -59,33 +59,41 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
     its place. `build_engine` loads the models and the home once; each connection gets a
     `Session`. `Door` lets a bindle in by its own token (`[bindles]`) or Hobo's; what runs
-    for as long as Hobo does (timers, `Keeper`) runs `supervised`, started again on failure.
+    for as long as Hobo does (timers, `Keeper`, the calendar's copy) runs `supervised`,
+    started again on failure.
   - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
     sentence by sentence while the LLM writes, listening for "stop" over it. `Engine` holds
     what all bindles share, and each bindle's `Assistant` by its id (`assistant_for`), so a
     conversation outlives a connection; `exclusive` runs each blocking model call in a
     thread, one at a time per model.
   - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
-    `asks_to_look`, `awaits_answer`...), for `pipeline.py` and `llm.py`; `timer_words.py`
-    the same for timers.
+    `asks_to_look`, `asks_to_send`, `awaits_answer`...), for `pipeline.py` and `llm.py`;
+    `timer_words.py` the same for timers.
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
     and starts each tool as soon as its arguments are complete; one turn at a time
     (`_asking`). `Thinking` (one, in `Engine`) notices a model that thinks though told not
     to: the log and the dashboard.
-  - `devices.py`: `connect_home` connects Hue, Plejd and Sonos side by side, carrying on
-    without any that fail, into a `Home` (tools and a description for the prompt).
-    `fake_home` is the pretend home.
+  - `devices.py`: `connect_home` connects Hue, Plejd, Sonos and the iCloud calendar side by
+    side, carrying on without any that fail, into a `Home` (tools and a description for the
+    prompt). `fake_home` is the pretend home.
   - `tools/`: one module per integration, each with `tools()` and usually `describe()`.
     `lights.py` is one interface over Hue and Plejd (`PartlyDone` when one system fails).
     `sonos.py` is the speakers, `sonos_queue.py` what is queued on them, `sonos_words.py`
     which room and genre were said. `base.py` has the shared helpers: `whole_number` for
-    a number the model may pass as `"40%"`, `squash`, `DAYS`.
+    a number the model may pass as `"40%"`, `squash`, `DAYS`. `calendars.py` is iCloud's
+    calendar over CalDAV, by a client of its own on `requests` (the `caldav` package brings
+    urllib3-future, which replaces urllib3 for every package): `day_said` settles the day
+    from the words, and `Calendars.run` keeps the coming week for questions and the
+    dashboard. `messages.py` is "send that to my phone", through Messages on the Mac
+    (`osascript`), to `[icloud] phone` alone, with the camera's picture when it is meant
+    (`Phone._picture`).
   - `timers.py`: timers, alarms, reminders and commands for later (`Timer.kind`), kept in
     `config/timers.json`; `run` rings each in its own task. Added by `build_engine`, not
     `connect_home`. Much of it corrects the model's calls from what was said
     (`timer_words.py`); the cases are in `test_timers.py`.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`), answered by
-    `[vision] model`, which is now the model that talks.
+    `[vision] model`, which is now the model that talks. The last picture is kept in memory
+    for the command after (`taken`), for `send_to_phone`, which `build_engine` hands it to.
   - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
     bindles in that room (`Engine._tell`), and does not wait for it. Like `look`, added by
     `build_engine` over the pretend home's stand-in.
@@ -93,7 +101,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     (a model loaded just in time gets 4096 tokens and is evicted), and every minute
     after. It reloads one only while `Engine.idle`; other servers are left alone.
   - `dashboard.py`: the page at `[server] dashboard_port`, read only: `/state`, `/events`
-    (server-sent events, changes only) and `/conversation/<bindle>`. To this machine
+    (server-sent events, changes only) and `/conversation/<bindle>`. Timers, Playing and
+    Calendar (`Home.calendar`'s copy, never asked for there) show only with something in
+    them. To this machine
     alone, or with `dashboard_host` beyond it over HTTPS, where those need the token,
     given once at `/login` for a cookie made from it (`src/login.tsx`). `away` lists the
     bindles under `[bindles]` not connected, red if `Door` last turned one away.
@@ -140,16 +150,19 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   lights (`light_up` in `bindle.c`) and the dashboard's ring of each bindle
   (`Session._light`) are worked out alike: a change to one goes into the other
   (`test_dashboard.py` holds the names to `lights.c`).
-- **Not the model's to decide.** Code handles what the model got wrong time after time:
-  a bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
-  do you see" (`asks_to_look`), genres (`_genre`), which room the music is in
-  (`Sonos._speaker`), the rooms music moves from (`sonos_move_music`: the one the user
-  named, or all), and a command said again, whose earlier exchange is left out of the
-  conversation so the model does not answer from it (`_forget_asked_before`).
+- **Not the model's to decide.** Code handles what the model got wrong time after time: a
+  bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
+  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), genres
+  (`_genre`), which room the music is in (`Sonos._speaker`), the rooms music moves from
+  (`sonos_move_music`: the one the user named, or all), and a command said again, whose
+  earlier exchange is left out of the conversation so the model does not answer from it
+  (`_forget_asked_before`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase; an answer comes with the command whose
   question it answers, but not after an offer of more, `awaits_answer`), `asker` (which
-  bindle), `here` (its room) and `say`.
+  bindle), `here` (its room), `say`, `answered` (the reply before, for "send that"),
+  `called` (the turn's tools so far, so that "look it up and send it" is not sent the reply
+  before) and `turn_number` (to tell the turn before from earlier ones: `Info.read_last`).
 - **Speaking unasked.** `Session.announce` (timers, through `Engine._ring`, and messages
   from another room, through `Engine._tell`) waits until the bindle is free and its
   speaker quiet (`_quiet_at`). It runs as the turn, so "stop" and the wake word cut it
@@ -196,8 +209,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 ## Configuration and files
 
 - `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
-  token), `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`,
-  `turns.jsonl`, `hobo-ca.pem`, `hobo-signer.pem`, `models/` and `rec/` are not.
+  token, and `[icloud]`'s Apple ID, app-specific password and phone), `sonos_tokens.json`,
+  `plejd_site.json`, `memory.json`, `timers.json`, `turns.jsonl`, `hobo-ca.pem`,
+  `hobo-signer.pem`, `models/` and `rec/` are not.
   `HOBO_CONFIG_DIR` moves the folder, which is `config/` in the current directory: run
   commands from the repo root.
 - `load_config` refuses a key that is not a field of its section's dataclass, or a value

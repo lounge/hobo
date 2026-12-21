@@ -2,7 +2,8 @@
 
 Done, tried and dropped, and still to come. Each tool or prompt change costs speed and
 accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full run
-was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail every time (below).
+was 140 of 142 with Qwen3.5 35B A3B (MLX), both lost cases alarms (below): one that fails every
+time, and one that also turned the lights on at once, as another such case does most times.
 
 ## Done
 
@@ -55,6 +56,15 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 ### Information
 
 - Time and date on the 24-hour clock (a model moved it to 12), weather (Open-Meteo), news headlines, Wikipedia, "tell me more", calculator
+- "Look up Africa" was answered that Wikipedia had nothing on it, which had found it twenty minutes before: its API's answer that it could not answer, then. Asked once more a second later, and if it still cannot, said so; what it sent when nothing is found goes to the log
+
+### iCloud
+
+- The calendar over CalDAV, with an app-specific password: "what's on tomorrow", "when is the dentist", "add lunch with Anna on Friday at 12" (all day without a time), said back with its date. `hobo-icloud-setup` tries the password before keeping it, and has macOS ask for Messages then, not at the first command. Times and titles for a day; place and notes only for an event asked about by name. The day settled by Hobo ("Friday", "the 3rd", "next week"), over a date the model made up from the year it learnt in. A client of its own on `requests`: the `caldav` package brought urllib3-future, which replaces urllib3 for every package at each start
+- "What's next on my calendar" was answered that today had nothing, with an event on Sunday: days asked about with nothing still to come in them are followed by the first day after with something, in the coming 90 days
+- "Sent to my iPhone", first in a conversation, was answered "I've sent the message", with nothing called: a plain "send that to my phone" is sent by Hobo (`asks_to_send`), and the model only says what came of it, in 0.2 s, not 0.8. `hobo-eval` holds a case to its reply (`Reply`) for this
+- The coming week kept and read every five minutes, and just after an event is added: asked about at once, and shown on the dashboard, place and notes when pointed at. Timers, Playing and Calendar show only while they have something
+- "Send that to my phone": an iMessage through Messages on the Mac, to `[icloud] phone` alone, of the reply before (`answered`; with the page's address after a look-up or an article) or what was said. "Look up Africa and send it to my phone", with both called at once, sent the reply before: an empty text is now refused once another tool was called that turn (`called`), and the model sends what was found. Sent to the Apple ID Messages was signed in to, the same text came from one of its addresses or the other, into two threads on the phone: the setup asks for the phone's number. "Take a picture and send it to my phone" was answered by the camera's model that it could not, given the whole sentence: it is told the sending is done for it, and the picture goes (from `~/Pictures`, where Messages sends a file from a script), as it does with "send that" after "what do you see". In `hobo-eval`, 10 cases more, none lost, no slower (488 ms to the tool call, 648 a turn, against 475 and 642). A hint in `look`'s description to call `send_to_phone` too cost 20 ms a command and was not needed; one example more in `send_to_phone`'s, 20 more
 
 ### Camera
 
@@ -170,16 +180,19 @@ Most prompt rewordings that fixed one case broke another.
 - Act on a picture nobody asked for (motion, a doorbell); a door camera greeting
 
 ### iCloud
-- Connect to iCloud
-- Calendar
-- Emails
-- Messages
+
+- Move or remove an event by voice ("no, Saturday", "cancel the dentist")
+- Say what is coming unasked: a warning before an event, the day's events after the morning alarm
+- Emails: what is new, and from whom, said in brief first
+- If Messages, signed in to the user's own Apple ID, still sends from their email now and then (another thread on the phone), an Apple ID of Hobo's own for Messages on its Mac
+- Messages: read them, and say one that comes in the room ("Anna says ..."); Messages' database needs Full Disk Access
+- Reminders in Apple's lists ("add milk to the shopping list"): not over CalDAV since iOS 13, so through EventKit on the Mac
+- When the model is told to say a time as written, it still sometimes says "9:00 AM"
 
 ### Devices
 
 - Devices are found at startup: a Hue bridge or Sonos speaker that comes later, or was away, waits for a restart
 - PS5: wake it from rest, say whether it is on, resting or off
-- Send things to the phone ("send that to my phone")
 
 ### Bindles
 
