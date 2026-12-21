@@ -390,6 +390,18 @@ def test_a_speaker_that_does_not_answer_does_not_hide_what_the_others_play(sonos
         ("Bedroom", "not answering"), ("Kitchen", "playing"), ("Living Room", "stopped")]
 
 
+async def test_the_tv_and_a_line_in_are_named_though_sonos_gives_them_no_title(sonos):
+    # A TV into the soundbar takes it over, from music too; it was "No title" playing.
+    living_room, bedroom = sonos.speakers[2], sonos.speakers[0]
+    living_room.state = bedroom.state = "PLAYING"
+    living_room.track_uri = "x-sonos-htastream:RINCON_X01400:spdif"
+    bedroom.track_uri = "x-rincon-stream:RINCON_Y01400"
+    playing = {r["room"]: (r["title"], r["artist"]) for r in sonos.playing()}
+    assert playing == {"Bedroom": ("Line-in", ""), "Kitchen": ("Blue in Green", "Miles Davis"),
+                       "Living Room": ("TV", "")}
+    assert (await sonos.sonos_status(room="living room")) == "Living Room: playing, volume 20, TV"
+
+
 async def test_what_is_done_in_every_room_is_said_beside_what_failed(sonos):
     kitchen = sonos.speakers[1]
     kitchen.can_pause = False  # and its stop fails too: a speaker that has just gone

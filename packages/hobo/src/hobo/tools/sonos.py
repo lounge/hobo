@@ -48,6 +48,10 @@ GENRE_RESULTS = 10  # playlists asked for: among five, none may be one of Spotif
 # How long after music is asked for in one room the same words may ask for it in another
 # (`_together`): the model's calls for one command come within a few seconds.
 TOGETHER_SECONDS = 15.0
+# What a speaker plays that Sonos sends no title for, by the start of the track's URI: the
+# TV's sound into a soundbar, which takes over even from music, and a line-in. Named here,
+# or the dashboard had "No title" playing in the room.
+NAMED_SOURCES = {"x-sonos-htastream:": "TV", "x-rincon-stream:": "Line-in"}
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -75,6 +79,16 @@ def _rooms(group) -> list:
 
 def _where(group) -> str:
     return " and ".join(m.player_name for m in _rooms(group))
+
+
+def _what_plays(track: dict) -> tuple[str, str]:
+    """The title of the track playing and who it is by, from `get_current_track_info`;
+    the TV or a line-in by that name (`NAMED_SOURCES`)."""
+    uri = track.get("uri") or ""
+    for prefix, name in NAMED_SOURCES.items():
+        if uri.startswith(prefix):
+            return name, ""
+    return track.get("title") or "", track.get("artist") or ""
 
 
 class Sonos(Queueing):
@@ -724,8 +738,7 @@ class Sonos(Queueing):
                     text = f"{s.player_name}: {state}, volume {s.volume}"
                     if state == "playing":
                         track = s.group.coordinator.get_current_track_info()
-                        title = " by ".join(
-                            x for x in (track.get("title"), track.get("artist")) if x)
+                        title = " by ".join(x for x in _what_plays(track) if x)
                         if title:
                             text += f", {title}"
                 except Exception as e:
@@ -756,8 +769,7 @@ class Sonos(Queueing):
                 if room["state"] == "playing":
                     # Apart, so the page can show the title over who it is by.
                     track = s.group.coordinator.get_current_track_info()
-                    room["title"] = track.get("title") or ""
-                    room["artist"] = track.get("artist") or ""
+                    room["title"], room["artist"] = _what_plays(track)
             except Exception as e:  # noqa: BLE001 - one that is away does not hide the rest
                 log.debug("could not ask %s what it is playing: %s", room["room"], e)
                 room["state"] = "not answering"

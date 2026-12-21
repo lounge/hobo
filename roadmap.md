@@ -33,7 +33,7 @@ was 128 of 130 with Qwen3.5 35B A3B (MLX), both lost cases timers that fail ever
 
 - Lights (Hue and Plejd): on/off, brightness, colour, warmth, scenes, by room, zone or home; which are on; undo; "partly done" when one system fails, or some of one system's lights, and undo puts back what changed
 - Music (Spotify on Sonos): artist, album, song, playlist, radio or genre; pause, skip, volume, shuffle, repeat; what's playing. "Free Bird by Lynyrd Skynyrd" is that artist's; "playlist" passed in a name is left out
-- Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background with retries; a speaker that does not answer is left out, also for the favourites and on the dashboard
+- Sonos rooms: group and ungroup; music in a named room plays there alone; long playlists queued in the background with retries; a speaker that does not answer is left out, also for the favourites and on the dashboard; the TV or a line-in on a speaker, which Sonos gives no title, is named so on the dashboard and in "what's playing"
 - A room named only for the lights is not the music's ("dim the living room and pause the music")
 - The same music in several rooms in one breath plays in step: the rooms after the first join it
 - A room leading others that play: Spotify's first tracks are fetched while it leaves them, as Sonos takes 1 to 10 s to hand over

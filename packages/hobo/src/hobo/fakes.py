@@ -131,6 +131,9 @@ class FakeSpeaker:
         return {"current_transport_state": self.state}
 
     def get_current_track_info(self) -> dict:
+        if self.track_uri.startswith(("x-sonos-htastream:", "x-rincon-stream:")):
+            # The TV or a line-in: a real speaker sends no title for either.
+            return {"title": "", "artist": "", "uri": self.track_uri}
         return {"title": "Blue in Green", "artist": "Miles Davis", "uri": self.track_uri}
 
     def play_uri(self, uri, meta, title="") -> None:
