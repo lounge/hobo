@@ -46,6 +46,12 @@ NOW = datetime(2026, 12, 21, 9, 30)  # a Monday, during the dentist
     ("next week", "", (date(2026, 12, 28), 7)),
     ("weekend", "", (date(2026, 12, 26), 2)),
     ("friday", "what's on friday next week", (date(2027, 1, 1), None)),
+    # Gone by: it was the coming one.
+    ("last friday", "", (date(2026, 12, 18), None)),
+    ("last monday", "", (date(2026, 12, 14), None)),  # not today, though it is Monday
+    ("friday", "what was on friday last week", (date(2026, 12, 18), None)),
+    ("last week", "", (date(2026, 12, 14), 7)),
+    ("last weekend", "", (date(2026, 12, 19), 2)),
 ])
 def test_a_day_in_words(day, said, expected):
     assert day_said(day, MONDAY, said) == expected
@@ -60,6 +66,9 @@ def test_a_day_in_words(day, said, expected):
     ("saturday", "what's on friday and saturday", date(2026, 12, 26)),
     # A date gone by, with no year said, is the next one.
     ("2024-12-26", "add it then", date(2026, 12, 26)),
+    # A day gone by, said so, is not next year's.
+    ("2026-12-18", "what was on last Friday", date(2026, 12, 18)),
+    ("friday", "what was on last Friday", date(2026, 12, 18)),
     # A year said is kept.
     ("2025-03-01", "what was on 1 March 2025", date(2025, 3, 1)),
 ])

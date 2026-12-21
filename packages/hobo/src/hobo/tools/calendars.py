@@ -293,7 +293,7 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
            "september", "october", "november", "december")
 _WEEKDAYS = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
 # The days the user may name. "Day after tomorrow" before "tomorrow", which it holds.
-_DAY_WORDS = re.compile(rf"\b(?:next\s+)?(?:day after tomorrow|tomorrow|today|tonight|"
+_DAY_WORDS = re.compile(rf"\b(?:(?:next|last)\s+)?(?:day after tomorrow|tomorrow|today|tonight|"
                         rf"yesterday|{_WEEKDAYS})\b", re.IGNORECASE)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
 # A date as Whisper writes it: "the 3rd", "3rd of January", "January 3rd", "3 January".
@@ -341,14 +341,21 @@ def _in_days(text: str, today: date) -> tuple[date, int | None] | None:
         return None
     weekday = day_names(" ".join(w for w in words if not w.startswith("week")))
     monday = today - timedelta(days=today.weekday())
+    # "Last Friday" is the one gone by: it was answered with the coming one.
+    last = "last" in words
     if re.search(r"\bweek ?ends?\b", said):
         if today.weekday() == 6:  # on a Sunday, this weekend is what is left of it
-            return (today + timedelta(days=6), 2) if "next" in words else (today, 1)
+            return ((today + timedelta(days=6), 2) if "next" in words
+                    else (today - timedelta(days=8), 2) if last else (today, 1))
         saturday = today + timedelta(days=5 - today.weekday())
-        return saturday + timedelta(days=7 if "next" in words else 0), 2
+        return saturday + timedelta(days=7 if "next" in words else -7 if last else 0), 2
     if len(weekday) == 1:
         if re.search(r"\bnext week\b", said):
             return monday + timedelta(days=7 + weekday[0]), None
+        if re.search(r"\blast week\b", said):
+            return monday - timedelta(days=7 - weekday[0]), None
+        if last:
+            return today - timedelta(days=(today.weekday() - weekday[0]) % 7 or 7), None
         ahead = (weekday[0] - today.weekday()) % 7
         if ahead == 0 and "next" in words:
             ahead = 7  # "next Friday" said on a Friday
@@ -356,6 +363,8 @@ def _in_days(text: str, today: date) -> tuple[date, int | None] | None:
     if "week" in words:
         if "next" in words:
             return monday + timedelta(days=7), 7
+        if last:
+            return monday - timedelta(days=7), 7
         return today, 7 - today.weekday()  # what is left of this one, Sunday too
     if not days:
         return None
@@ -374,8 +383,9 @@ def _heard(said: str, today: date) -> date | None:
     """The one day the user named, if they named one: "on Friday", "tomorrow", "the 3rd".
     None if they named none, or more than one ("Friday and Saturday")."""
     named = _DAY_WORDS.findall(said) + _DATE_SAID.findall(said)
-    next_week = " next week" if re.search(r"\bnext week\b", said, re.IGNORECASE) else ""
-    days = {found[0] for phrase in named if (found := _in_days(phrase + next_week, today))}
+    week = re.search(r"\b(next|last) week\b", said, re.IGNORECASE)
+    week = f" {week[1].lower()} week" if week else ""
+    days = {found[0] for phrase in named if (found := _in_days(phrase + week, today))}
     return days.pop() if len(days) == 1 else None
 
 
@@ -392,7 +402,8 @@ def day_said(day: str, today: date, said: str = "") -> tuple[date, int | None]:
     when, span = found
     if span is None and (heard := _heard(said, today)) is not None:
         when = heard
-    elif when < today - timedelta(days=1) and not re.search(r"\b(19|20)\d\d\b", said):
+    elif when < today - timedelta(days=1) and not re.search(r"\b(19|20)\d\d\b", said) and (
+            not re.search(r"\blast\b", f"{day} {said}", re.IGNORECASE)):  # "last Friday"
         while when < today:
             when = when.replace(year=when.year + 1)
     return when, span
