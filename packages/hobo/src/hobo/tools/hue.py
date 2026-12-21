@@ -3,19 +3,44 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import time
+from collections.abc import Awaitable, Callable
 
+from .base import ToolError
 from .lights import LightState, Scene, Target
+
+# How long the bridge's event stream may be gone before the bridge is taken to be away.
+# aiohue connects it again 2 s after it drops, and 4 s after that: a bridge not back by
+# then is away, and a command is refused at once, not left to wait on a connection that
+# fails only after half a minute.
+AWAY_AFTER_S = 10.0
+# The longest a command waits for the bridge's answer. One that answers does in well under
+# a second, every light at once too; aiohttp would wait five minutes for one that does not.
+ANSWER_WITHIN_S = 10.0
+AWAY = "The Hue bridge could NOT be reached, so its lights were not changed."
+NO_ANSWER = "The Hue bridge did NOT answer: its lights may not have changed."
 
 
 class AiohueClient:
-    """A LightClient backed by a live bridge. State is kept fresh by the bridge's event stream."""
+    """A LightClient backed by a live bridge. State is kept fresh by the bridge's event stream.
 
-    def __init__(self, bridge) -> None:
+    Made before the bridge has answered, it has no lights until it does (`open`), and
+    is connected again in the same way when the bridge has been lost for a while
+    (`devices._keep_hue`). Its lights stay known meanwhile, as Plejd's do: asked for,
+    they are said to be out of reach, not unknown to the home.
+    """
+
+    def __init__(self, bridge=None) -> None:
         self._b = bridge
+        self.host = ""  # where the bridge last answered
+        self._lost_at: float | None = None  # when its event stream dropped, if it has
 
-    @classmethod
-    async def connect(cls, host: str, app_key: str) -> AiohueClient:
+    async def open(self, host: str, app_key: str) -> None:
+        """Connect to the bridge at `host`, in place of the connection before, if there is
+        one: to a bridge lost for a while, or found at another address."""
         from aiohue.v2 import HueBridgeV2
+        from aiohue.v2.controllers.events import EventType
 
         bridge = HueBridgeV2(host, app_key)
         try:
@@ -23,13 +48,60 @@ class AiohueClient:
         except BaseException:  # also a timeout's cancellation: do not leave its session open
             await bridge.close()
             raise
-        return cls(bridge)
+        old, self._b, self._lost_at, self.host = self._b, bridge, None, host
+        bridge.events.subscribe(lambda kind, _: self._linked(bridge, kind),
+                                (EventType.CONNECTED, EventType.RECONNECTED,
+                                 EventType.DISCONNECTED))
+        if old is not None:
+            await old.close()
+
+    def _linked(self, bridge, kind) -> None:
+        """The event stream dropped, or is back. aiohue connects it again by itself, and it
+        is how the bridge is known to be there: each change is sent on it."""
+        from aiohue.v2.controllers.events import EventType
+
+        if bridge is not self._b:
+            return  # of a connection replaced since
+        if kind is not EventType.DISCONNECTED:
+            self._lost_at = None
+        elif self._lost_at is None:  # said again after each try that fails
+            self._lost_at = time.monotonic()
+
+    def away_for(self) -> float:
+        """How long the bridge has been out of reach, in seconds: 0 while it is there, and
+        for ever until it has first answered."""
+        if self._b is None:
+            return math.inf
+        return 0.0 if self._lost_at is None else time.monotonic() - self._lost_at
+
+    @property
+    def reachable(self) -> bool:
+        """Whether a command is sent: the bridge has answered, and its event stream has not
+        been gone for longer than aiohue takes to get it back (`AWAY_AFTER_S`)."""
+        return self._b is not None and (
+            self._lost_at is None or time.monotonic() - self._lost_at < AWAY_AFTER_S)
 
     async def close(self) -> None:
-        await self._b.close()
+        if self._b is not None:
+            await self._b.close()
+
+    async def _send(self, request: Callable[[], Awaitable]) -> None:
+        """Send the bridge a command: refused at once while it is away, and said not to
+        have been answered if it fails or takes too long."""
+        from aiohttp import ClientConnectionError
+
+        if not self.reachable:
+            raise ToolError(AWAY, final=True)
+        try:
+            async with asyncio.timeout(ANSWER_WITHIN_S):
+                await request()
+        except (ClientConnectionError, OSError, TimeoutError) as e:
+            raise ToolError(NO_ANSWER, final=True) from e
 
     def targets(self) -> list[Target]:
         b = self._b
+        if b is None:  # it has not answered yet
+            return []
         room_of = {light.id: room.metadata.name
                    for room in b.groups.room for light in b.groups.room.get_lights(room.id)}
         out = [Target(light.metadata.name, "light", light.id, room_of.get(light.id, ""))
@@ -45,6 +117,8 @@ class AiohueClient:
 
     def scenes(self) -> list[Scene]:
         b = self._b
+        if b is None:
+            return []
         names = {g.id: g.metadata.name for ctrl in (b.groups.room, b.groups.zone) for g in ctrl}
         return [
             Scene(s.metadata.name, names.get(s.group.rid, ""), s.id) for s in b.scenes.scene
@@ -59,7 +133,10 @@ class AiohueClient:
         return b.groups.grouped_light.get_lights(target.id)  # of its room or zone
 
     def _reachable(self, light) -> bool:
-        """False for a bulb the bridge has lost, typically one switched off at the wall."""
+        """False for a bulb the bridge has lost, typically one switched off at the wall,
+        and for every bulb while the bridge itself is away."""
+        if not self.reachable:
+            return False
         link = self._b.devices.get_zigbee_connectivity(light.owner.rid)
         return link is None or link.status.value != "connectivity_issue"
 
@@ -76,14 +153,16 @@ class AiohueClient:
 
     async def set_state(self, target: Target, **state) -> None:
         if target.kind == "light":
-            await self._b.lights.set_state(target.id, **state)
+            await self._send(lambda: self._b.lights.set_state(target.id, **state))
         else:
-            await self._b.groups.grouped_light.set_state(target.id, **state)
+            await self._send(lambda: self._b.groups.grouped_light.set_state(target.id, **state))
 
     async def recall_scene(self, scene: Scene) -> None:
-        await self._b.scenes.scene.recall(scene.id)
+        await self._send(lambda: self._b.scenes.scene.recall(scene.id))
 
     def snapshot(self, target: Target) -> list:
+        if not self.reachable:  # its last state may be old: nothing to put back
+            return []
         out = []
         for light in self._lights(target):
             state: dict = {"on": light.on.on}
@@ -99,7 +178,9 @@ class AiohueClient:
         return out
 
     async def restore(self, snapshot: list) -> None:
-        await asyncio.gather(*(self._b.lights.set_state(id, **state) for id, state in snapshot))
+        if snapshot:  # empty when the bridge was away: nothing to put back
+            await self._send(lambda: asyncio.gather(
+                *(self._b.lights.set_state(id, **state) for id, state in snapshot)))
 
 
 async def find_bridge(bridge_id: str, timeout: float = 4.0) -> str | None:

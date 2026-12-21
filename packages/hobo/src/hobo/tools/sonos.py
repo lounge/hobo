@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import math
 import re
 import threading
 import time
+from collections.abc import Awaitable, Callable
 
 from .base import Tool, ToolError, here, match_name, squash, utterance, whole_number
 from .sonos_queue import Queueing, add_share_link, add_spotify_tracks
@@ -52,6 +54,11 @@ TOGETHER_SECONDS = 15.0
 # TV's sound into a soundbar, which takes over even from music, and a line-in. Named here,
 # or the dashboard had "No title" playing in the room.
 NAMED_SOURCES = {"x-sonos-htastream:": "TV", "x-rincon-stream:": "Line-in"}
+# How soon after the speakers were looked for they may be looked for again for a room
+# asked for that no speaker known is in (`look_again`). A room with no speaker at all is
+# asked for too, and each look holds the command up until a speaker answers, or for the
+# 3 s `discover` waits if none does.
+LOOK_ASKED_EVERY_S = 30.0
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -91,14 +98,28 @@ def _what_plays(track: dict) -> tuple[str, str]:
     return track.get("title") or "", track.get("artist") or ""
 
 
+class NoSuchRoom(ToolError):
+    """No speaker known is in the room asked for, or none is known at all: one may have
+    come since the speakers were last looked for (`Sonos._call`)."""
+
+
 class Sonos(Queueing):
     """The Sonos tools offered to the LLM. `speakers` are soco.SoCo objects."""
 
     def __init__(self, speakers: list, favorites: list | None = None,
                  links: dict[str, str] | None = None, add_link=None,
                  spotify: SpotifyLibrary | None = None, add_tracks=None,
-                 background: bool = True) -> None:
+                 background: bool = True,
+                 find_speakers: Callable[[], list] | None = None) -> None:
         self.speakers = speakers
+        # How the speakers are looked for again (`look_again`), and when they last were:
+        # on the network for the real home (`connect`), and else nowhere, so that no
+        # pretend home or test finds the real speakers.
+        self._find_speakers = find_speakers or list
+        self._looked_at = -math.inf
+        # Told, on the event loop, once the speakers have been looked for again and some
+        # found: the home then offers the model their rooms as they are now.
+        self.found: Callable[[], Awaitable[None]] | None = None
         self._favorites = favorites
         self.spotify = spotify
         self._add_tracks = add_tracks or (
@@ -125,11 +146,42 @@ class Sonos(Queueing):
     @classmethod
     async def connect(cls, links: dict[str, str] | None = None) -> Sonos:
         speakers = await asyncio.to_thread(discover)
-        self = cls(speakers, links=links)
+        self = cls(speakers, links=links, find_speakers=discover)
         if speakers:
-            await asyncio.to_thread(self.favorites)
-            self.spotify = await asyncio.to_thread(SpotifyLibrary.connect, speakers[0])
+            await asyncio.to_thread(self._start)
         return self
+
+    def _start(self) -> None:
+        """What is asked of the first speakers found: the favorites, and Spotify through
+        them. Blocking, as SoCo is."""
+        self.favorites(refresh=True)
+        if self.spotify is None:
+            self.spotify = SpotifyLibrary.connect(self.speakers[0])
+
+    async def look_again(self, asked: bool = False) -> bool:
+        """Look for the speakers again: those that answer are the ones there are now, any
+        plugged in or woken since among them, each at the address it has now. If none
+        answers, those known are kept: a multicast missed is no proof that they are gone.
+        True if the speakers are other than they were.
+
+        `asked`: for a room that no speaker known is in, and so not within
+        LOOK_ASKED_EVERY_S of the last look."""
+        if asked and time.monotonic() - self._looked_at < LOOK_ASKED_EVERY_S:
+            return False
+        self._looked_at = time.monotonic()
+        try:
+            found = await asyncio.to_thread(self._find_speakers)
+        except Exception as e:  # noqa: BLE001 - e.g. no network yet: looked for again later
+            log.debug("could not look for Sonos speakers: %s", e)
+            return False
+        if not found:
+            return False
+        before, self.speakers = self.speakers, found
+        if not before:
+            await asyncio.to_thread(self._start)
+        if self.found:
+            await self.found()
+        return found != before
 
     def favorites(self, refresh: bool = False) -> list:
         if self._favorites is None or refresh:
@@ -180,7 +232,7 @@ class Sonos(Queueing):
         another room. Without a room of the user's, it goes by the music only.
         """
         if not self.speakers:
-            raise ToolError("No Sonos speakers found on the network.")
+            raise NoSuchRoom("No Sonos speakers found on the network.")
         if not room:
             if len(self.speakers) == 1:
                 return self.speakers[0]
@@ -203,7 +255,7 @@ class Sonos(Queueing):
             raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
         found = match_name(room, self.speakers, _name_of)
         if not found:
-            raise ToolError(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
+            raise NoSuchRoom(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
         return found
 
     def _names(self) -> str:
@@ -776,8 +828,19 @@ class Sonos(Queueing):
             rooms.append(room)
         return rooms
 
+    async def _call(self, fn) -> str:
+        """Run `fn`, which asks the speakers, in a thread. For a room that no speaker known
+        is in, the speakers are looked for, and `fn` is run again if they have changed: it
+        raises that before it has done anything to them."""
+        try:
+            return await self._in_thread(fn)
+        except NoSuchRoom:
+            if not await self.look_again(asked=True):
+                raise
+        return await self._in_thread(fn)
+
     @staticmethod
-    async def _call(fn) -> str:
+    async def _in_thread(fn) -> str:
         try:
             return await asyncio.to_thread(fn)
         except ToolError:

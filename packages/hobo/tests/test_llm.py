@@ -158,6 +158,23 @@ async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tool
     assert client.requests[-1]["messages"][0]["content"] == plain
 
 
+async def test_what_the_home_has_now_is_offered_and_the_conversation_goes_on():
+    # A light system or a speaker comes or goes while Hobo runs (`Home.follow`).
+    client = ScriptedClient([_chunk(content="It is four.")], [_chunk(content="Done.")])
+    assistant, _ = _assistant(client)
+    await assistant.ask("what is the time")
+    home, _ = fake_home()
+    lights = [t for t in home.tools if not t.name.startswith("sonos")]
+    assistant.offer(lights, "Light rooms: Kitchen")
+    await assistant.ask("turn on the kitchen")
+    request = client.requests[-1]
+    names = [t["function"]["name"] for t in request["tools"]]
+    assert "set_lights" in names and not any(n.startswith("sonos") for n in names)
+    assert {"get_time", "set_mode"} <= set(names)  # its own stay
+    assert request["messages"][0]["content"].endswith("\n\nLight rooms: Kitchen")
+    assert _said(request) == ["what is the time", "turn on the kitchen"]
+
+
 async def test_that_to_send_is_the_reply_before_as_it_was_given():
     client = ScriptedClient(
         [_chunk(content="It will be sunny, 4 degrees.")],

@@ -5,7 +5,16 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from hobo.fakes import FAVORITES, FakeHue, FakeSpotify, fake_favorite, fake_sonos, fake_speakers
+from hobo.fakes import (
+    FAVORITES,
+    FakeDiscovery,
+    FakeHue,
+    FakeSpeaker,
+    FakeSpotify,
+    fake_favorite,
+    fake_sonos,
+    fake_speakers,
+)
 from hobo.tools.base import ToolError, here, match_name, utterance
 from hobo.tools.lights import Lights
 from hobo.tools.sonos import Sonos
@@ -973,6 +982,66 @@ async def test_unknown_room_and_action(sonos):
         await sonos.sonos_control("pause", room="bedroom 2")
     with pytest.raises(ToolError, match="Unknown action"):
         await sonos.sonos_control("explode")
+
+
+def _found_later(*later: str) -> tuple[Sonos, FakeDiscovery]:
+    """The three speakers, and on the network these besides: plugged in or woken since
+    they were looked for."""
+    log: list = []
+    network = FakeDiscovery()
+    s = fake_sonos(log, find_speakers=network)
+    network.answering = [*s.speakers, *(FakeSpeaker(name, log) for name in later)]
+    s.log = log
+    return s, network
+
+
+async def test_a_speaker_come_since_is_looked_for_when_its_room_is_asked_for(monkeypatch):
+    s, network = _found_later("Attic")
+    room("kitchen", "Turn up the music in the attic.")
+    assert await s.sonos_volume(room="attic", change=10) == "OK: Attic volume 30"
+    assert network.looks == 1 and "Attic" in s.describe()
+    # A room with no speaker at all is asked for too: not looked for at every command.
+    for _ in range(2):
+        with pytest.raises(ToolError, match="No Sonos room called 'garage'"):
+            await s.sonos_volume(room="garage", change=10)
+    assert network.looks == 1
+    monkeypatch.setattr("hobo.tools.sonos.LOOK_ASKED_EVERY_S", 0.0)
+    with pytest.raises(ToolError, match="No Sonos room called 'garage'"):
+        await s.sonos_volume(room="garage", change=10)
+    assert network.looks == 2 and s.log == [("volume", "Attic", 30)]  # tried once
+
+
+async def test_the_speakers_are_those_the_last_look_found_unless_none_answered():
+    s, network = _found_later()
+    bedroom, kitchen, _ = s.speakers
+    network.answering = []  # a multicast missed, or the network away for a moment
+    assert not await s.look_again()
+    assert [x.player_name for x in s.speakers] == ["Bedroom", "Kitchen", "Living Room"]
+    # The kitchen's speaker is given a new address, and the living room's is unplugged.
+    moved = FakeSpeaker("Kitchen", s.log)
+    network.answering = [moved, bedroom]
+    assert await s.look_again()
+    assert s.speakers == [bedroom, moved] and "Living Room" not in s.describe()
+    room("", "Turn up the kitchen.")
+    await s.sonos_volume(room="kitchen", change=5)
+    assert (moved.volume, kitchen.volume) == (25, 20)
+    assert not await s.look_again()  # the same again: nothing has changed
+
+
+async def test_the_first_speakers_found_bring_the_favorites_with_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))  # not linked to Spotify
+    log: list = []
+    network = FakeDiscovery()
+    s = Sonos([], find_speakers=network)  # none answered at startup
+    assert not await s.look_again() and s.favorites() == []
+    kitchen = FakeSpeaker("Kitchen", log)
+    kitchen.favorites = [fake_favorite("Radio Swiss Jazz")]
+    network.answering = [kitchen]
+    assert await s.look_again()
+    assert [f.title for f in s.favorites()] == ["Radio Swiss Jazz"]
+    room("kitchen", "Play Radio Swiss Jazz.")
+    assert await s.sonos_play_music("Radio Swiss Jazz") == (
+        "OK: playing Radio Swiss Jazz in Kitchen")
 
 
 async def test_group_and_ungroup(sonos):

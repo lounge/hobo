@@ -310,7 +310,7 @@ async def test_a_bindle_on_another_machine_reaches_hobo_over_tls(tmp_path):
 
 
 async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
-    loading, closed = asyncio.Event(), []
+    loading, closed, kept = asyncio.Event(), [], []
     engine = _engine()
 
     async def warm_up(**_):  # a model server that takes its time
@@ -320,8 +320,15 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
     async def close():
         closed.append(True)
 
+    async def keep():  # as the home keeps a light system that comes and goes
+        kept.append("started")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            kept.append("stopped")
+
     async def build(cfg, dry_run):
-        return engine, NS(close=close, calendar=None)
+        return engine, NS(close=close, calendar=None, jobs=[("keeping the lights", keep)])
 
     engine.new_assistant = lambda: NS(warm_up=warm_up)
     monkeypatch.setattr(server, "build_engine", build)
@@ -336,10 +343,11 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
         async with websockets.connect(f"ws://127.0.0.1:{port}", open_timeout=2) as ws:
             await ws.send(encode(Msg.HELLO, id="mac"))
             assert json.loads(await asyncio.wait_for(ws.recv(), 2)) == {"type": "ready"}
+        assert kept == ["started"]
     finally:
         serving.cancel()
         await asyncio.gather(serving, return_exceptions=True)
-    assert closed == [True]
+    assert closed == [True] and kept == ["started", "stopped"]
 
 
 async def test_a_bindle_names_the_room_it_is_in(monkeypatch):

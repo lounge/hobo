@@ -233,6 +233,20 @@ def fake_speakers(log: list) -> list[FakeSpeaker]:
             FakeSpeaker("Living Room", log)]
 
 
+class FakeDiscovery:
+    """SoCo's `discover` on a pretend network: the speakers that answer now, by name, as it
+    gives them. Change `answering` for one plugged in, woken, unplugged, or given another
+    address (another speaker of the same name, as SoCo makes one for each address)."""
+
+    def __init__(self, answering: Sequence = ()) -> None:
+        self.answering = list(answering)
+        self.looks = 0
+
+    def __call__(self) -> list:
+        self.looks += 1
+        return sorted(self.answering, key=lambda s: s.player_name)
+
+
 def fake_sonos(log: list, favorites: Sequence[str] = (), **kwargs) -> Sonos:
     """The Sonos tools over pretend speakers, with everything they do recorded in `log`."""
     saved = [fake_favorite(title) for title in favorites]

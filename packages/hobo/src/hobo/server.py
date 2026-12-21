@@ -10,6 +10,7 @@ import math
 import ssl
 import sys
 import time
+import weakref
 from collections.abc import Awaitable, Callable
 
 from protocol import Msg, decode, encode
@@ -237,7 +238,8 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     try:
         for note in home.notes:
             log.warning(note)
-        if not home.description:  # no lights and no speakers
+        # No lights and no speakers, nor a light system set up that may answer later.
+        if not home.description and not home.lights:
             raise SystemExit("No devices available. Pair Hue or use --dry-run.")
         log.info("loading speech models...")
         stt, tts = await asyncio.gather(
@@ -269,12 +271,27 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     except BaseException:
         await home.close()  # the caller never gets it to close
         raise
+    # Every conversation there is, a bindle's or a timer's command's own, is given what
+    # the home has when a light system or a speaker comes or goes (`Home.follow`). One
+    # made later is made with it.
+    talking: weakref.WeakSet[Assistant] = weakref.WeakSet()
+
+    def new_assistant() -> Assistant:
+        assistant = Assistant(cfg.llm, home.tools, home.description, client=llm,
+                              conversation=cfg.conversation, memory=memory, thinking=thinking)
+        talking.add(assistant)
+        return assistant
+
+    def offer_anew() -> None:
+        log.info("the home's tools or its description have changed: the model is told")
+        for assistant in list(talking):
+            assistant.offer(home.tools, home.description)
+
+    home.changed = offer_anew
     engine = Engine(
         cfg=cfg, stt=stt, tts=tts,
         new_endpointer=lambda: silero_endpointer(cfg.vad),
-        new_assistant=lambda: Assistant(cfg.llm, home.tools, home.description, client=llm,
-                                        conversation=cfg.conversation, memory=memory,
-                                        thinking=thinking),
+        new_assistant=new_assistant,
         thinking=thinking,
         timers=timers,
         vision=vision,
@@ -405,11 +422,12 @@ async def serve(cfg: Config, dry_run: bool) -> None:
                        if engine.timers else None)
             reading = (asyncio.create_task(supervised("reading the calendar", home.calendar.run))
                        if home.calendar else None)
+            keeping = [asyncio.create_task(supervised(what, job)) for what, job in home.jobs]
             try:
                 await asyncio.Future()
             finally:
                 models.cancel()
-                for task in (ticking, reading):
+                for task in (ticking, reading, *keeping):
                     if task:
                         task.cancel()
     finally:

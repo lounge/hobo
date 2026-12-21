@@ -265,15 +265,20 @@ class Assistant:
         self.room = ""
         self._used = 0  # tokens the last request took, prompt and answer, by the server's count
         self._before = 0  # ...and the turn before took, to show while this one is counted
-        own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
-        self.tools = {t.name: t for t in [*tools, *own]}
-        self._base = SYSTEM.format(devices=devices)
+        self._own = [self._time_tool(), self._mode_tool(), *self.memory.tools()]
+        self.offer(tools, devices)
         self.history: list[dict] = []
         self._last_turn = time.monotonic()
         self._said = ""  # what the user has said in the exchange so far, for the tools
         self._asking = asyncio.Lock()  # one turn at a time: see `ask`
         self._calls = 0  # tool calls made here and not by the model, for their ids (`_call`)
         self._turns = 0  # how many there have been, for the tools (`turn_number`)
+
+    def offer(self, tools: list[Tool], devices: str) -> None:
+        """The home's tools, and its description in the prompt: given anew when a light
+        system or a speaker comes or goes (`Home.follow`). The conversation goes on."""
+        self.tools = {t.name: t for t in [*tools, *self._own]}
+        self._base = SYSTEM.format(devices=devices)
 
     @property
     def system(self) -> str:
