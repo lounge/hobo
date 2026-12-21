@@ -136,6 +136,14 @@ chime = true            # the sound before a reminder is said: two soft notes. f
 clock = 24              # "at 7" is 07:00 and "at 19" 19:00. 12: "at 7" is whichever seven
                         # comes first. "7 pm" and "in the evening" are understood either way
 
+[icloud]
+# The calendar, and "send that to my phone". `uv run hobo-icloud-setup` asks for the Apple
+# ID, a password made for Hobo at account.apple.com (Sign-In and Security, App-Specific
+# Passwords) and the phone (sent to through Messages on this Mac), tries them, and keeps
+# them under [icloud] in secrets.toml with the two below, which win over these here.
+# calendars = ["Home", "Work"]   # the calendars read, by name; without, all of them
+# add_to = "Home"       # where an event said aloud is added; without, the first one read
+
 [weather]
 # Where home is, for the forecast. Either here or, to keep it out of git, under
 # [weather] in secrets.toml. Without it the assistant has no weather.

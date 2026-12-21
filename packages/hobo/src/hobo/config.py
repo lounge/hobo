@@ -130,6 +130,26 @@ class WeatherConfig:
 
 
 @dataclass
+class ICloudConfig:
+    # The Apple ID, and a password made for Hobo alone at account.apple.com (Sign-In and
+    # Security, App-Specific Passwords), not the account's own: in secrets.toml. Without
+    # them there is no calendar.
+    user: str = ""
+    password: str = ""
+    # The calendars read, by name as the Calendar app shows them. Empty: all of them.
+    calendars: list[str] = field(default_factory=list)
+    # The calendar an event said aloud is added to. Empty: the first one read.
+    add_to: str = ""
+    # Where "send that to my phone" sends it, through Messages on this Mac: a phone number
+    # or an Apple ID's address. In secrets.toml. Empty: nothing is sent to a phone.
+    phone: str = ""
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.user and self.password)
+
+
+@dataclass
 class ServerConfig:
     # Beyond this machine, Hobo is reached over TLS only, and only with the token.
     host: str = "127.0.0.1"
@@ -153,6 +173,7 @@ class Config:
     weather: WeatherConfig = field(default_factory=WeatherConfig)
     timers: TimersConfig = field(default_factory=TimersConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
+    icloud: ICloudConfig = field(default_factory=ICloudConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
     # Name of a news source -> address of its RSS or Atom feed.
@@ -199,12 +220,17 @@ def _fits(value, hint) -> bool:
         return any(_fits(value, kind) for kind in typing.get_args(hint))
     if hint is dict or typing.get_origin(hint) is dict:
         return isinstance(value, dict)
+    if typing.get_origin(hint) is list:  # of strings: [icloud] calendars
+        (item,) = typing.get_args(hint)
+        return isinstance(value, list) and all(_fits(v, item) for v in value)
     return True
 
 
 def _kind(hint) -> str:
     if typing.get_origin(hint) in (types.UnionType, typing.Union):
         return " or ".join(_kind(k) for k in typing.get_args(hint) if k is not type(None))
+    if typing.get_origin(hint) is list:  # only of strings so far
+        return 'a list of strings in quotes: ["Home", "Work"]'
     return {bool: "true or false", int: "a whole number", float: "a number",
             str: "a string in quotes", dict: "a table"}.get(hint, getattr(hint, "__name__", ""))
 
@@ -261,6 +287,7 @@ def load_config() -> Config:
         weather=section(WeatherConfig, "weather"),
         timers=section(TimersConfig, "timers"),
         vision=section(VisionConfig, "vision"),
+        icloud=section(ICloudConfig, "icloud"),
         music=links("music"),
         news=links("news"),
     )
@@ -344,7 +371,7 @@ def bindle_token(bindle: str, new: bool = False) -> str:
     return token
 
 
-def save_secret(section: str, key: str, value: str) -> Path:
+def save_secret(section: str, key: str, value: str | list[str]) -> Path:
     """Set one value in secrets.toml, keeping every other value there. Not its comments
     or blank lines: the file is written anew from the values it holds.
 

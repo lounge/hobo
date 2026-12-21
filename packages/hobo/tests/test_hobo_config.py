@@ -115,3 +115,18 @@ def test_a_room_that_is_no_name_is_said_as_hobo_starts(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch, "[rooms]\nboard = 7\n")
     with pytest.raises(ConfigError, match=r"\[rooms\] in .*config.toml is to give bindles"):
         load_config()
+
+
+def test_icloud_is_read_from_both_files(tmp_path, monkeypatch):
+    _files(tmp_path, monkeypatch, '[icloud]\ncalendars = ["Home", "Work"]\nadd_to = "Home"\n',
+           '[icloud]\nuser = "me@example.com"\npassword = "abcd-efgh-ijkl-mnop"\n')
+    icloud = load_config().icloud
+    assert icloud.configured and icloud.calendars == ["Home", "Work"] and icloud.add_to == "Home"
+
+
+@pytest.mark.parametrize("line", ['calendars = "Home"', 'calendars = ["Home", 2]'])
+def test_calendars_are_a_list_of_names(tmp_path, monkeypatch, line):
+    # A list's type was not looked at: "Home" alone was read as its letters.
+    _files(tmp_path, monkeypatch, f"[icloud]\n{line}\n")
+    with pytest.raises(ConfigError, match=r"\[icloud\] calendars .* is to be a list of strings"):
+        load_config()
