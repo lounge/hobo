@@ -1,6 +1,8 @@
 """Sending to the user's phone, with Messages standing in."""
 
 import os
+import subprocess
+import sys
 import time
 
 import pytest
@@ -175,6 +177,22 @@ async def test_the_text_is_an_argument_to_the_script_not_part_of_it(monkeypatch)
     monkeypatch.setattr(messages.asyncio, "create_subprocess_exec", exec_)
     text = 'He said "hi" & left" -- do shell script "rm -rf ~"'
     await messages.osascript(text, "+46 70 123 45 67")
-    [(program, flag, script, *rest)] = ran
-    assert (program, flag, script, rest) == ("osascript", "-e", messages.SCRIPT,
-                                             [text, "+46 70 123 45 67"])
+    [(program, flag, script, end, *rest)] = ran
+    assert (program, flag, script, end, rest) == ("osascript", "-e", messages.SCRIPT, "--",
+                                                  [text, "+46 70 123 45 67"])
+
+
+ECHO = """on run argv
+    return item 1 of argv
+end run"""
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="osascript is the Mac's")
+@pytest.mark.parametrize("text", ["- milk\n- eggs", "-5 degrees", '-e', '-eproperty p : 1',
+                                  "--", "plain"])
+def test_a_text_that_looks_like_an_option_is_still_the_text(text):
+    # Before the options were ended, "-e..." was compiled as more script, and could run
+    # anything; "- milk" was refused as an illegal option.
+    ran = subprocess.run(messages.arguments(ECHO, text, "+46"), capture_output=True, check=False,
+                         text=True, timeout=30)
+    assert (ran.returncode, ran.stdout.rstrip("\n")) == (0, text)

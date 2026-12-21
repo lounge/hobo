@@ -57,12 +57,19 @@ class SendFailed(Exception):
     """Messages would not send it: what osascript said."""
 
 
+def arguments(script: str, *argv: str) -> list[str]:
+    """osascript's command line for `script` run with `argv`. Its options end at `--`: a
+    text that began with "-" ("- milk", "-5 degrees") was otherwise taken for one, and
+    with "-e" for more script, which could run anything (`do shell script`)."""
+    return ["osascript", "-e", script, "--", *argv]
+
+
 async def osascript(text: str, to: str, picture: bytes = b"") -> None:
     files = []
     if picture:
         files.append(_put(picture))
     process = await asyncio.create_subprocess_exec(
-        "osascript", "-e", SCRIPT, text, to, *map(str, files),
+        *arguments(SCRIPT, text, to, *map(str, files)),
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     try:
         _, said = await asyncio.wait_for(process.communicate(), WAIT_S)
