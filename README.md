@@ -8,7 +8,13 @@ Sonos, weather, news, Wikipedia, sums, timers, alarms and reminders, the iCloud 
 a camera ("what do you see?"), messages to other rooms and to your phone, and a
 conversation it remembers.
 
-Plans and progress: [roadmap.md](roadmap.md).
+The other docs:
+
+- [roadmap.md](roadmap.md): what is done, tried and dropped, and still to come
+- [firmware/README.md](firmware/README.md): the bindle on an ESP32-S3 board
+- [packages/hobo/dashboard/README.md](packages/hobo/dashboard/README.md): changing the
+  dashboard's page
+- [CLAUDE.md](CLAUDE.md): the architecture, and the rules for changing the code
 
 ## Quick start
 
@@ -100,37 +106,39 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
 
 ### Calendar and phone
 
-The calendar is iCloud's, over CalDAV. Make an app-specific password for Hobo at
-[account.apple.com](https://account.apple.com) (Sign-In and Security, App-Specific
-Passwords), then run `uv run hobo-icloud-setup`. It asks for the Apple ID and that
-password and tries them on iCloud, then which calendars Hobo reads (all of them, unless
-you choose), which one it adds to, and your phone's number. It sends that phone a message
-to try it, which is also when macOS asks to let the terminal control Messages. Run it
-again to change any of them; Enter keeps each answer. They are kept under `[icloud]` in
-`secrets.toml`. Hobo keeps the coming week, read every five minutes and just after an
-event is added: questions about it are answered at once, later days in about a second. A
-day is worked out by Hobo, not the model: "Friday", "the 3rd", "next week". What is said
-of a day is times and titles; where and the notes only for an event asked about by name,
-as anyone in the room hears it. Moving or removing an event is done on the phone, for now.
+The calendar is iCloud's, over CalDAV. "Send that to my phone" is an iMessage from Messages
+on the Mac Hobo runs on, signed in to iMessage, and goes only to `[icloud] phone`.
 
-"Send that to my phone" goes through Messages on the Mac Hobo runs on, signed in to
-iMessage. Signed in to your own Apple ID, it sends to you from you: set Messages,
-Settings, iMessage, "Start new conversations from" to your number too, or what Hobo sends
-also lands in the thread of your email. macOS asks once to let what runs Hobo control
-Messages (the setup's test message, from the same terminal app, asks for it); if it was
-refused, allow it in System Settings, Privacy & Security, Automation. It sends only to
-`phone`.
+1. Make an app-specific password for Hobo at [account.apple.com](https://account.apple.com)
+   (Sign-In and Security, App-Specific Passwords).
+2. Run `uv run hobo-icloud-setup`. It asks for the Apple ID and that password and tries
+   them on iCloud, then which calendars Hobo reads (all of them, unless you choose), which
+   one it adds to, and your phone's number. They are kept under `[icloud]` in
+   `secrets.toml`. Run it again to change any of them: Enter keeps each answer.
+3. Let it send the phone a message to try it. macOS asks then, once, to let the terminal
+   control Messages: allowed, that holds for Hobo run from the same terminal app. If it
+   was refused, allow it in System Settings, Privacy & Security, Automation.
+4. If Messages is signed in to your own Apple ID, it sends to you from you: set Messages,
+   Settings, iMessage, "Start new conversations from" to your number too, or what Hobo
+   sends also lands in the thread of your email.
+
+Hobo keeps the coming week, read every five minutes and just after an event is added:
+questions about it are answered at once, later days in about a second. Hobo works out the
+day, not the model: "Friday", "the 3rd", "next week". Of a day it says times and titles;
+where and the notes only for an event asked about by name, as anyone in the room hears
+it. Moving or removing an event is done on the phone, for now.
 
 ### Camera
 
 Needs `[bindle] camera` and `[vision] model` (the model that talks, unless it names
 another). On a Mac leave it at `1`: the Mac's own camera, whether or not an iPhone offers
 itself through Continuity Camera. The vision model must stay loaded, or a look takes ten
-seconds: Hobo keeps it loaded in LM Studio; another server must do so itself. A picture is
-taken only when asked for, and goes only to Hobo and the model, and to your phone when you
-ask for that. It is not kept: the last one is held in memory for the command after ("send
-that to my phone"), and one sent is put in `~/Pictures/Hobo` for Messages, and deleted two
-minutes later.
+seconds: Hobo keeps it loaded in LM Studio; another server must do so itself.
+
+A picture is taken only when asked for. It goes only to Hobo and the model, and to your
+phone when you ask for that. It is not kept: the last one stays in memory for the command
+after ("send that to my phone"), and one sent waits in `~/Pictures/Hobo` for Messages,
+deleted two minutes later.
 
 ### The bindle's room
 
@@ -156,16 +164,22 @@ The log says so: `[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroo
 ### Dashboard
 
 <http://127.0.0.1:8767> while Hobo runs; on your phone, see
-[Hobo on the network](#hobo-on-the-network). Live and read-only, it shows the models and
-uptime (and a warning if the model thinks before answering), a chart of each turn's time to
-its first word, each bindle with its conversation, how long it has been connected and its
-ring of lights as a board shows it, the bindles with a token of their own that are not
-connected (amber, or red when turned away for a wrong token and in need of setting up
-again), the rooms' lights and music, the timers, the calendar's coming week (an event's
-place and notes when pointed at), the last turns with their timings and tool calls, and the
-log. Timers, Playing and Calendar show only while they have something in them. `d` switches dark mode. The last 50 turns are kept in
-`config/turns.jsonl`; delete it to forget them. To change the page, see
-[its README](packages/hobo/dashboard/README.md).
+[Hobo on the network](#hobo-on-the-network). Live and read-only, it shows:
+
+- the models and uptime, and a warning if the model thinks before answering
+- a chart of each turn's time to its first word
+- each bindle with its conversation, how long it has been connected, and its ring of
+  lights as a board shows it
+- the bindles with a token of their own that are not connected: amber, or red when turned
+  away for a wrong token and in need of setting up again
+- the rooms' lights and music, the timers, and the calendar's coming week (an event's
+  place and notes when pointed at). Timers, Playing and Calendar show only while they have
+  something in them
+- the last turns with their timings and tool calls, and the log
+
+`d` switches dark mode. The last 50 turns are kept in `config/turns.jsonl`; delete it to
+forget them. To change the page, see the
+[dashboard's README](packages/hobo/dashboard/README.md).
 
 ### Hobo on the network
 

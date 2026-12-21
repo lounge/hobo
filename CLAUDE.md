@@ -103,10 +103,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `dashboard.py`: the page at `[server] dashboard_port`, read only: `/state`, `/events`
     (server-sent events, changes only) and `/conversation/<bindle>`. Timers, Playing and
     Calendar (`Home.calendar`'s copy, never asked for there) show only with something in
-    them. To this machine
-    alone, or with `dashboard_host` beyond it over HTTPS, where those need the token,
-    given once at `/login` for a cookie made from it (`src/login.tsx`). `away` lists the
-    bindles under `[bindles]` not connected, red if `Door` last turned one away.
+    them. To this machine alone, or with `dashboard_host` beyond it over HTTPS, where those
+    need the token, given once at `/login` for a cookie made from it (`src/login.tsx`).
+    `away` lists the bindles under `[bindles]` not connected, red if `Door` last turned one
+    away.
   - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
     trust), and signs a certificate for this machine at each start with
     `hobo-signer.pem`, limited to home names. The authority's own key is never kept. No
@@ -177,8 +177,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   later while a timer's command runs (`doing`), or it could set itself again for ever.
 - **The bindle's room.** `room` in `hello`, or Hobo's `[rooms]` by the bindle's id over it
   (`bindle_rooms`, read at each connection: a board moved needs no flashing), becomes
-  `Assistant.room`, `here`, and a prompt line for lights and scenes (`IN_ROOM`). The room for music is worked out by
-  `Sonos._speaker`, not the model. The cases are `IN_A_ROOM` in `evaluate.py`.
+  `Assistant.room`, `here`, and a prompt line for lights and scenes (`IN_ROOM`). The room
+  for music is worked out by `Sonos._speaker`, not the model. The cases are `IN_A_ROOM` in
+  `evaluate.py`.
 - **Adding a tool or changing the prompt** costs speed and accuracy. Add a stand-in to
   `fakes.py` and cases to `CASES` in `evaluate.py`, and run `hobo-eval`. The score moves
   by a command from run to run; the roadmap lists rewordings that broke other cases.
