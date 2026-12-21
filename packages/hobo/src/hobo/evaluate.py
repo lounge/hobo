@@ -7,14 +7,14 @@ import asyncio
 import re
 import statistics
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 
 from .config import load_config
+from .day_words import day_said
 from .devices import fake_home
 from .fakes import FAKE_PHONE
 from .llm import Assistant, new_client
 from .timer_words import EVERY_DAY
-from .tools.calendars import day_said
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
@@ -62,7 +62,7 @@ class Reply:
 
 def _on(day: str) -> date:
     """The date a day in words is today, as the calendar settles it."""
-    return day_said(day, date.today())[0]
+    return day_said(day, datetime.now())[0]
 
 
 # (what is said, actions the home must record). An expected action matches a

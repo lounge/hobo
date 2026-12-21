@@ -19,11 +19,12 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
 
 from ..config import WeatherConfig
+from ..day_words import tomorrow
 from .base import DAYS, Tool, ToolError, asker, match_name, turn_number
 
 log = logging.getLogger(__name__)
@@ -219,8 +220,9 @@ def _day(daily: dict, i: int) -> str:
     return text
 
 
-def describe_weather(forecast: dict, when: str) -> str:
-    """One of Open-Meteo's forecasts as a sentence or, for the week, a line per day."""
+def describe_weather(forecast: dict, when: str, asked: datetime | None = None) -> str:
+    """One of Open-Meteo's forecasts as a sentence or, for the week, a line per day, asked
+    for at `asked` by the clock at home."""
     current, daily = forecast["current"], forecast["daily"]
     now = (f"{_degrees(current['temperature_2m'])} degrees, "
            f"{SKY.get(current['weather_code'], 'unsettled')}, {_wind(current['wind_speed_10m'])}")
@@ -233,8 +235,12 @@ def describe_weather(forecast: dict, when: str) -> str:
     names = [f"Today, {days[0]:%A}", *(f"{day:%A}" for day in days[1:])]
     if when == "week":
         return "\n".join(f"{name}: {_day(daily, i)}." for i, name in enumerate(names))
-    # The forecast is seven days long, so every weekday is in it once.
-    i = 1 if when == "tomorrow" else [day.weekday() for day in days].index(DAYS.index(when))
+    # The forecast is seven days long, so every weekday is in it once. Tomorrow by the
+    # day at home, where it was asked: in the small hours the day about to begin, and a
+    # place far ahead of home may already be in it.
+    coming = tomorrow(asked or datetime.now())
+    i = (days.index(coming) if coming in days else 1) if when == "tomorrow" else (
+        [day.weekday() for day in days].index(DAYS.index(when)))
     name = "Tomorrow" if when == "tomorrow" else names[i]
     return f"{name}: {_day(daily, i)}, {_wind(daily['wind_speed_10m_max'][i])} at most."
 
@@ -450,10 +456,11 @@ class Info:
     """What was last served is kept here, shared by all bindles like the home itself."""
 
     def __init__(self, weather: WeatherConfig | None = None, feeds: dict[str, str] | None = None,
-                 *, fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic) -> None:
+                 *, fetch: Fetch = http_get, clock: Callable[[], float] = time.monotonic,
+                 now: Callable[[], datetime] = datetime.now) -> None:
         self.weather = weather or WeatherConfig()
         self.feeds = feeds or {}
-        self._fetch, self._clock = fetch, clock
+        self._fetch, self._clock, self._now = fetch, clock, now
         self._stories: list[Story] = []  # the headlines as last numbered
         self._stories_at: float | None = None
         self._pages: list[str] = []  # titles of looked-up pages, newest last
@@ -506,7 +513,7 @@ class Info:
             "wind_speed_unit": "ms", "timezone": "auto", "forecast_days": 7,
         })
         try:
-            text = describe_weather(forecast, when)
+            text = describe_weather(forecast, when, self._now())
         except (KeyError, IndexError, TypeError, ValueError):
             raise ToolError("Got no usable answer from the weather service.", final=True) from None
         return f"In {where}. {text}" if where else text

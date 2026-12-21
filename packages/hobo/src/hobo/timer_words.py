@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
-from .tools.base import DAYS, ToolError
+from .day_words import day_names, tomorrow
+from .tools.base import ToolError
 
 # A command that is the timer itself and nothing to do when it runs out: "wake me up",
 # "remind me to ...", "start a timer for three seconds", "turn on the alarm". The last
@@ -95,18 +96,6 @@ def repeats_said(said: str) -> list[int]:
                  ) if day_names(found, whole=True) or re.search(
         r"week ?(day|end)|work ?day", found, re.IGNORECASE) else []
     return days or EVERY_DAY
-
-
-def day_names(text, whole: bool = False) -> list[int]:
-    """The days named in `text`: plural or cut short as the model passes them on
-    ("mondays", "tues", "sat"; not "monthly"), or only `whole`, for what the user said,
-    where "sat" and "sun" are something else."""
-    days = set()
-    for word in re.findall(r"[a-z]+", str(text or "").lower()):
-        days |= {n for n, day in enumerate(DAYS)
-                 if word in (day, f"{day}s")
-                 or not whole and len(word) >= 3 and day.startswith(word)}
-    return sorted(days)
 
 
 def alarm_hours(said: str) -> set[int] | None:
@@ -209,9 +198,6 @@ _GREETING = re.compile(r"\bgood (morning|afternoon|evening|night)\b", re.IGNOREC
 # "tomorrow at 7", "7 in the evening". What was said before a question the assistant
 # asked is in `said` too ("what's the weather tonight? ... wake me at 7"), and is not.
 _NEAR = 4
-# Before this hour "tomorrow" is the day about to begin: at one at night, "wake me at 7
-# tomorrow" is in six hours, not thirty.
-_SMALL_HOURS = 5
 
 
 def _near(word: re.Pattern, said: str, hour: int) -> bool:
@@ -264,10 +250,8 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
     `morning`, the morning: for an alarm that comes back, which comes first today says
     nothing of the days after."""
     hour, hours, minute = hours_meant(at, said, morning, clock)
-    day = now.date()
-    tomorrow = _near(_TOMORROW, said, hour) and not _near(_TODAY, said, hour)
-    if tomorrow and now.hour >= _SMALL_HOURS:
-        day += timedelta(days=1)
+    said_tomorrow = _near(_TOMORROW, said, hour) and not _near(_TODAY, said, hour)
+    day = tomorrow(now) if said_tomorrow else now.date()
     times = [datetime(day.year, day.month, day.day, h, minute) for h in hours]
     return min(on_days(t, days or [], now) for t in times)
 

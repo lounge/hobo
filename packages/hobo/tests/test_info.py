@@ -2,6 +2,7 @@
 
 import gzip
 import time
+from datetime import datetime
 
 import pytest
 from hobo.config import WeatherConfig
@@ -43,10 +44,14 @@ def net():
     return Internet()
 
 
+# Noon on the pretend forecast's first day, a Wednesday.
+NOON = datetime(2026, 12, 16, 12, 0)
+
+
 @pytest.fixture
 def info(net):
-    info = Info(HOME, FAKE_FEEDS, fetch=net, clock=lambda: info.time)
-    info.time = 0.0
+    info = Info(HOME, FAKE_FEEDS, fetch=net, clock=lambda: info.time, now=lambda: info.now)
+    info.time, info.now = 0.0, NOON
     return info
 
 
@@ -62,6 +67,21 @@ async def test_weather_is_worded_for_speech(info):
         "wind 7 metres per second at most.")
     today = await info.get_weather()
     assert today.startswith("Right now: 6 degrees") and "Today as a whole: heavy drizzle" in today
+
+
+async def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin(info):
+    # As an alarm takes it (`day_words`): at one at night, the day they wake to.
+    info.now = datetime(2026, 12, 16, 1, 0)
+    assert (await info.get_weather("tomorrow")).startswith(
+        "Tomorrow: heavy drizzle, 2 to 7 degrees")  # the 16th's
+    info.now = datetime(2026, 12, 16, 5, 0)
+    assert (await info.get_weather("tomorrow")).startswith("Tomorrow: drizzle")  # the 17th's
+
+
+async def test_tomorrow_is_the_day_at_home_where_the_forecast_is_ahead(info, net):
+    # Asked at 20:00 at home, of a place where it is already the 17th: its first day.
+    info.now = datetime(2026, 12, 15, 20, 0)
+    assert (await info.get_weather("tomorrow")).startswith("Tomorrow: heavy drizzle")
 
 
 async def test_week_names_the_days_and_says_minus(info):

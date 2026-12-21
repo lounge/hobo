@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from hobo.config import ICloudConfig
+from hobo.day_words import day_said
 from hobo.fakes import FakeICloud
 from hobo.tools import calendars
 from hobo.tools.base import ToolError, utterance
@@ -18,7 +19,6 @@ from hobo.tools.calendars import (
     ICloud,
     LoginRefused,
     as_ics,
-    day_said,
     parse_events,
 )
 
@@ -54,7 +54,7 @@ NOW = datetime(2026, 12, 21, 9, 30)  # a Monday, during the dentist
     ("last weekend", "", (date(2026, 12, 19), 2)),
 ])
 def test_a_day_in_words(day, said, expected):
-    assert day_said(day, MONDAY, said) == expected
+    assert day_said(day, NOW, said) == expected
 
 
 @pytest.mark.parametrize("day, said, expected", [
@@ -73,12 +73,26 @@ def test_a_day_in_words(day, said, expected):
     ("2025-03-01", "what was on 1 March 2025", date(2025, 3, 1)),
 ])
 def test_what_was_said_wins_over_the_model(day, said, expected):
-    assert day_said(day, MONDAY, said)[0] == expected
+    assert day_said(day, NOW, said)[0] == expected
+
+
+@pytest.mark.parametrize("day, said, expected", [
+    # As an alarm takes it: at one at night, "tomorrow" is the day they wake to.
+    ("tomorrow", "", date(2026, 12, 21)),
+    ("day after tomorrow", "", date(2026, 12, 22)),
+    ("today", "what's on tomorrow", date(2026, 12, 21)),
+    # The calendar's, as ever.
+    ("today", "", date(2026, 12, 21)),
+    ("yesterday", "", date(2026, 12, 20)),
+])
+def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin(day, said, expected):
+    assert day_said(day, datetime(2026, 12, 21, 1, 30), said)[0] == expected
+    assert day_said("tomorrow", datetime(2026, 12, 21, 5, 0))[0] == date(2026, 12, 22)
 
 
 def test_a_day_that_is_none_is_said():
     with pytest.raises(ToolError, match="'banana' is not a day"):
-        day_said("banana", MONDAY)
+        day_said("banana", NOW)
 
 
 ICS = """BEGIN:VCALENDAR

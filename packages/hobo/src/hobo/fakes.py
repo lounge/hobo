@@ -404,7 +404,11 @@ def fake_info(log: list) -> tuple:
     from .config import WeatherConfig
     from .tools.info import Info
 
-    info = Info(WeatherConfig(59.33, 18.07), FAKE_FEEDS, fetch=fake_fetch)
+    # The time of day now, on the pretend forecast's first day: "tomorrow" is its second,
+    # or in the small hours its first.
+    first = datetime.fromisoformat(_FORECAST["daily"]["time"][0])
+    info = Info(WeatherConfig(59.33, 18.07), FAKE_FEEDS, fetch=fake_fetch,
+                now=lambda: datetime.combine(first.date(), datetime.now().time()))
     return info, [_recorded(tool, log) for tool in info.tools()]
 
 
@@ -516,9 +520,10 @@ def fake_calendars(log: list, now: datetime | None = None) -> tuple:
     the pretend iCloud."""
     from dataclasses import replace
 
+    from .day_words import day_said
     from .timer_words import tidy
     from .tools.base import utterance
-    from .tools.calendars import Calendars, day_said
+    from .tools.calendars import Calendars
 
     calendar = Calendars(FakeICloud(log, now), now=lambda: now or datetime.now())
 
@@ -526,7 +531,7 @@ def fake_calendars(log: list, now: datetime | None = None) -> tuple:
         async def handler(**arguments) -> str:
             result = await tool.handler(**arguments)
             on = None if tidy(arguments.get("find")) else day_said(
-                tidy(arguments.get("day") or ""), calendar.now().date(), utterance.get())[0]
+                tidy(arguments.get("day") or ""), calendar.now(), utterance.get())[0]
             log.append(("info", tool.name, {**arguments, "on": on}))
             return result
 

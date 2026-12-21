@@ -10,8 +10,8 @@ iCloud is asked for the events in a span of time, each as written, with its rule
 ones are expanded here (`recurring_ical_events`).
 
 The model does not know today's date without `get_time`, a round trip more, so a day is
-given in words ("tomorrow", "friday") and settled here (`day_said`), from what the user said
-where it names another day than the model passed on.
+given in words ("tomorrow", "friday") and settled by `day_words.day_said`, from what the
+user said where it names another day than the model passed on.
 """
 
 from __future__ import annotations
@@ -33,7 +33,8 @@ import recurring_ical_events
 import requests
 
 from ..config import ICloudConfig
-from ..timer_words import day_names, hours_meant, tidy
+from ..day_words import day_name, day_said
+from ..timer_words import hours_meant, tidy
 from .base import Tool, ToolError, match_name, squash, utterance, whole_number
 
 log = logging.getLogger(__name__)
@@ -286,136 +287,6 @@ def trouble(error: BaseException) -> str:
     return f"iCloud's calendar could not be read ({str(error) or type(error).__name__})."
 
 
-# Days in words.
-
-
-_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
-           "september", "october", "november", "december")
-_WEEKDAYS = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
-# The days the user may name. "Day after tomorrow" before "tomorrow", which it holds.
-_DAY_WORDS = re.compile(rf"\b(?:(?:next|last)\s+)?(?:day after tomorrow|tomorrow|today|tonight|"
-                        rf"yesterday|{_WEEKDAYS})\b", re.IGNORECASE)
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
-# A date as Whisper writes it: "the 3rd", "3rd of January", "January 3rd", "3 January".
-_DATE_SAID = re.compile(rf"\b(?:\d{{1,2}}(?:st|nd|rd|th)(?:\s+of)?(?:\s+{_MONTH})?|"
-                        rf"\d{{1,2}}\s+{_MONTH}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?)"
-                        r"(?:,?\s+\d{4})?\b", re.IGNORECASE)  # with its year, if said
-_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})")
-
-
-def _month(word: str) -> int | None:
-    return next((n for n, name in enumerate(_MONTHS, 1)
-                 if len(word) >= 3 and name.startswith(word)), None)
-
-
-def _in_days(text: str, today: date) -> tuple[date, int | None] | None:
-    """The day `text` names, and how many it spans if more than one ("this week"), or
-    None if it names no day. A date with its month over a weekday beside it: "Friday 2
-    January" is not the coming Friday if that is another."""
-    if found := _ISO.search(text):
-        try:
-            return date(*map(int, found.groups())), None
-        except ValueError:
-            return None
-    words = re.findall(r"[a-z]+|\d+", text.lower())
-    said = " ".join(words)
-    if "day after tomorrow" in said:
-        return today + timedelta(days=2), None
-    if "tomorrow" in words:
-        return today + timedelta(days=1), None
-    if "yesterday" in words:
-        return today - timedelta(days=1), None
-    if "today" in words or "tonight" in words or "now" in words:
-        return today, None
-    numbers = [int(w) for w in words if w.isdigit()]
-    days = [n for n in numbers if 1 <= n <= 31]
-    month = next((m for w in words if not w.isdigit() and (m := _month(w))), None)
-    year = next((n for n in numbers if n > 1900), None)
-    try:
-        if month and days:
-            when = date(year or today.year, month, days[0])
-            if year is None and when < today:
-                when = date(today.year + 1, month, days[0])
-            return when, None
-    except ValueError:
-        return None
-    weekday = day_names(" ".join(w for w in words if not w.startswith("week")))
-    monday = today - timedelta(days=today.weekday())
-    # "Last Friday" is the one gone by: it was answered with the coming one.
-    last = "last" in words
-    if re.search(r"\bweek ?ends?\b", said):
-        if today.weekday() == 6:  # on a Sunday, this weekend is what is left of it
-            return ((today + timedelta(days=6), 2) if "next" in words
-                    else (today - timedelta(days=8), 2) if last else (today, 1))
-        saturday = today + timedelta(days=5 - today.weekday())
-        return saturday + timedelta(days=7 if "next" in words else -7 if last else 0), 2
-    if len(weekday) == 1:
-        if re.search(r"\bnext week\b", said):
-            return monday + timedelta(days=7 + weekday[0]), None
-        if re.search(r"\blast week\b", said):
-            return monday - timedelta(days=7 - weekday[0]), None
-        if last:
-            return today - timedelta(days=(today.weekday() - weekday[0]) % 7 or 7), None
-        ahead = (weekday[0] - today.weekday()) % 7
-        if ahead == 0 and "next" in words:
-            ahead = 7  # "next Friday" said on a Friday
-        return today + timedelta(days=ahead), None
-    if "week" in words:
-        if "next" in words:
-            return monday + timedelta(days=7), 7
-        if last:
-            return monday - timedelta(days=7), 7
-        return today, 7 - today.weekday()  # what is left of this one, Sunday too
-    if not days:
-        return None
-    # "The 3rd": this month's, or next month's if it has gone by.
-    try:
-        when = date(today.year, today.month, days[0])
-        if when < today:
-            later = today.replace(day=1) + timedelta(days=32)
-            when = date(later.year, later.month, days[0])
-        return when, None
-    except ValueError:
-        return None
-
-
-def _heard(said: str, today: date) -> date | None:
-    """The one day the user named, if they named one: "on Friday", "tomorrow", "the 3rd".
-    None if they named none, or more than one ("Friday and Saturday")."""
-    named = _DAY_WORDS.findall(said) + _DATE_SAID.findall(said)
-    week = re.search(r"\b(next|last) week\b", said, re.IGNORECASE)
-    week = f" {week[1].lower()} week" if week else ""
-    days = {found[0] for phrase in named if (found := _in_days(phrase + week, today))}
-    return days.pop() if len(days) == 1 else None
-
-
-def day_said(day: str, today: date, said: str = "") -> tuple[date, int | None]:
-    """The day `day` names as the model passed it on: "tomorrow", "friday", "2027-01-03",
-    "the 3rd", "next week", with how many days it spans if more than one. `said` is what
-    the user said, and wins when it names one day and the model's is another: the model
-    does not know today's date, and worked one out for "friday" from the year it learnt
-    in. Nor does a date it gave in the past, with no year said, mean the past."""
-    found = _in_days(day, today) if day.strip() else (today, None)
-    if found is None:
-        raise ToolError(f"'{day}' is not a day. Give it as today, tomorrow, a weekday, or a "
-                        "date such as 2027-01-03.")
-    when, span = found
-    if span is None and (heard := _heard(said, today)) is not None:
-        when = heard
-    elif when < today - timedelta(days=1) and not re.search(r"\b(19|20)\d\d\b", said) and (
-            not re.search(r"\blast\b", f"{day} {said}", re.IGNORECASE)):  # "last Friday"
-        while when < today:
-            when = when.replace(year=when.year + 1)
-    return when, span
-
-
-def day_name(day: date, today: date) -> str:
-    """"Monday 22 December (tomorrow)": the year too if it is not this one."""
-    name = f"{day:%A} {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
-    near = {-1: " (yesterday)", 0: " (today)", 1: " (tomorrow)"}.get((day - today).days, "")
-    return name + near
-
-
 def _cap(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
@@ -593,7 +464,8 @@ class Calendars:
         return f"{line}."
 
     async def calendar_events(self, day: str = "today", days=1, find: str = "") -> str:
-        today = self.now().date()
+        now = self.now()
+        today = now.date()
         find = tidy(find)
         if find:
             start = datetime.combine(today, clock_time())
@@ -606,7 +478,7 @@ class Calendars:
             if len(found) > FOUND_MOST:
                 lines.append(f"And {len(found) - FOUND_MOST} more like it.")
             return "\n".join(lines)
-        first, span = day_said(tidy(day), today, utterance.get())
+        first, span = day_said(tidy(day), now, utterance.get())
         count = max(whole_number(days, "days") or 1, span or 1)
         if not 1 <= count <= 31:
             raise ToolError("days is to be from 1 to 31.")
@@ -665,8 +537,9 @@ class Calendars:
         if not title:
             raise ToolError("No title was given: ask the user what the event is.")
         said = utterance.get()
-        today = self.now().date()
-        on, _ = day_said(tidy(day), today, said)
+        now = self.now()
+        today = now.date()
+        on, _ = day_said(tidy(day), now, said)
         length = whole_number(minutes, "minutes") or MINUTES
         if not 1 <= length <= 14 * 24 * 60:
             raise ToolError("minutes is to be from 1 to two weeks' worth.")
