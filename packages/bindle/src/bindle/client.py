@@ -417,6 +417,11 @@ class Bindle:
             self._set(State.SPEAKING)
         elif kind in (Msg.SPEAK_END, Msg.IDLE):
             if self.state is State.SPEAKING:
+                if kind is Msg.IDLE:
+                    # The turn is over, and the hold with it: a reply kept for someone
+                    # who talked over it would otherwise never play out, nor end. Also
+                    # one that had ended, held as it played out: the end waits for it.
+                    self._play_on()
                 # Also on idle: Hobo sends it when a reply breaks off half-way,
                 # and listening again before that has played would hear itself.
                 if self._ending and not self._ending.done():
@@ -425,10 +430,6 @@ class Bindle:
                     return
                 if kind is Msg.SPEAK_END:
                     self._replied = True
-                else:
-                    # The turn is over, and the hold with it: a reply kept for someone
-                    # who talked over it would otherwise never play out, nor end.
-                    self._play_on()
                 # Not waited for here: a reply is sent faster than it is said, and a
                 # `stop` from Hobo must get through while the rest of it plays.
                 self._ending = asyncio.create_task(self._end_reply(
