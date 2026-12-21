@@ -1,0 +1,80 @@
+# What holds the parts together, on every push and pull request: the Python tests and
+# ruff, the dashboard's page (and that its committed build is the one its source makes),
+# and the firmware, built for the board and run under QEMU against the real server, with
+# the protocol's shared cases (`protocol.cases`). On Linux: only the Messages tests need
+# the Mac (`osascript`), and they skip elsewhere.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run pytest
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/hobo/dashboard
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: packages/hobo/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build # typechecks first
+      # Hobo serves the build in git, so that it runs without Node: it must be this one.
+      - name: The committed build is the source's
+        run: |
+          git status --porcelain -- ../src/hobo/dashboard_dist
+          test -z "$(git status --porcelain -- ../src/hobo/dashboard_dist)"
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Espressif's image: ESP-IDF at $IDF_PATH, its tools and QEMU at $IDF_TOOLS_PATH, which
+    # qemu.py looks in. The version firmware/README.md installs.
+    container: espressif/idf:v5.5.7
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Build for the board
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd firmware && idf.py build merge-bin
+      - run: uv sync --locked
+      # The test skips where either is missing, which here would pass having tested nothing.
+      - name: ESP-IDF and its QEMU are there
+        run: uv run python -c "import sys; sys.path.insert(0, 'firmware'); import qemu; sys.exit(qemu.missing() or None)"
+      # Builds the firmware for QEMU itself (firmware/build-qemu), then runs the boards.
+      - name: Run under QEMU
+        run: uv run pytest -rs firmware/tests/test_firmware.py
