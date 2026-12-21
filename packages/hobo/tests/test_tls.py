@@ -6,6 +6,7 @@ import logging
 import ssl
 import stat
 
+import ifaddr
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -66,6 +67,78 @@ async def test_the_signer_cannot_vouch_for_a_site_beyond_the_home(tmp_path):
         server.load_cert_chain(tmp_path / "stolen.pem")
         with pytest.raises(ssl.SSLCertVerificationError, match="subtree violation"):
             await _handshake(server, tmp_path / tls.CA_FILE, name)
+
+
+def _on_networks(monkeypatch, *addresses):
+    """This machine, as having `addresses` ("192.168.1.20/24", "fd12::5/64")."""
+    ips = []
+    for address in addresses:
+        ip, prefix = address.split("/")
+        ips.append(ifaddr.IP(ip if "." in ip else (ip, 0, 0), int(prefix), "en0"))
+    adapters = [ifaddr.Adapter("lo0", "lo0", [ifaddr.IP("127.0.0.1", 8, "lo0")]),
+                ifaddr.Adapter("en0", "en0", ips)]
+    monkeypatch.setattr(tls.ifaddr, "get_adapters", lambda: adapters)
+
+
+async def _vouched(directory, name) -> None:
+    """A certificate for `name`, as the signer in `directory` may sign it, put to a device
+    that trusts the authority there."""
+    signer, key = tls._signer(directory)
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    (directory / "leaf.pem").write_text(tls._pem(tls._issue(signer, key, leaf_key, [name]))
+                                        + tls._pem(signer) + tls._pem_key(leaf_key))
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(directory / "leaf.pem")
+    await _handshake(server, directory / tls.CA_FILE, name)
+
+
+async def test_a_new_signer_vouches_only_for_the_networks_this_machine_is_on(
+        tmp_path, monkeypatch):
+    # Every private address, as it had been, was any other home's too, and any network a
+    # phone that trusts Hobo is ever on: a stolen signer could pass for a router there.
+    _on_networks(monkeypatch, "192.168.1.20/24", "203.0.113.9/24", "fd12:3456::5/64")
+    tls.server_context(tmp_path, ["localhost", "192.168.1.20"])
+    for name in ("127.0.0.1", "192.168.1.20", "192.168.1.77", "hobo.local", "mac.lan"):
+        await _vouched(tmp_path, name)  # another address the router may give it, too
+    for name in ("192.168.0.1", "10.0.0.1", "172.16.0.1", "203.0.113.10", "fd99::1"):
+        with pytest.raises(ssl.SSLCertVerificationError, match="subtree violation"):
+            await _vouched(tmp_path, name)
+
+
+async def test_an_address_hobo_is_asked_by_counts_though_no_network_has_it(
+        tmp_path, monkeypatch):
+    _on_networks(monkeypatch, "192.168.1.20/24")
+    tls.server_context(tmp_path, ["localhost", "10.8.0.1"])  # a VPN's, say
+    await _vouched(tmp_path, "10.8.0.1")
+    with pytest.raises(ssl.SSLCertVerificationError, match="subtree violation"):
+        await _vouched(tmp_path, "10.8.0.2")  # that address alone
+
+
+async def test_an_authority_made_on_another_network_leaves_out_what_it_cannot_vouch_for(
+        tmp_path, monkeypatch, caplog):
+    _on_networks(monkeypatch, "192.168.1.20/24")
+    tls.server_context(tmp_path, ["localhost", "192.168.1.20"])
+    made = (tmp_path / tls.CA_FILE).read_bytes()
+    _on_networks(monkeypatch, "10.0.0.20/24")  # a new router
+    with caplog.at_level(logging.WARNING):
+        server = tls.server_context(tmp_path, ["localhost", "hobo.local", "10.0.0.20"])
+    assert (tmp_path / tls.CA_FILE).read_bytes() == made  # kept: every device has it
+    assert "cannot vouch for 10.0.0.20" in caplog.text
+    await _handshake(server, tmp_path / tls.CA_FILE, "hobo.local")
+    with pytest.raises(ssl.SSLCertVerificationError, match="mismatch"):
+        await _handshake(server, tmp_path / tls.CA_FILE, "10.0.0.20")
+
+
+async def test_an_authority_made_before_still_vouches_for_every_private_address(
+        tmp_path, monkeypatch):
+    # As made before December 2026: kept, as every device has it, until its owner makes
+    # a new one.
+    monkeypatch.setattr(tls, "_home_networks", lambda names: tls.HOME_NETWORKS)
+    tls.server_context(tmp_path, ["localhost"])
+    monkeypatch.undo()
+    _on_networks(monkeypatch, "192.168.1.20/24")
+    tls.server_context(tmp_path, ["localhost", "10.0.0.20"])
+    await _vouched(tmp_path, "10.0.0.20")
 
 
 # The extensions Mbed TLS reads (`mbedtls_oid_get_x509_ext_type`). It refuses a

@@ -9,10 +9,13 @@ network can read either on the way.
 
 A certificate authority a phone trusts may vouch for any site to it. This one's key is
 thrown away as soon as it has signed the signer, which may vouch for home names alone
-(`.local`, `.lan`, the private addresses; name constraints, which every browser holds
-an authority below the one it trusts to), so a stolen `hobo-signer.pem` could not pass
-for a bank. Should it be lost, Hobo makes a new pair, and every device must be given the
-new `hobo-ca.pem`.
+(`.local`, `.lan`; name constraints, which every browser holds an authority below the one
+it trusts to), and for the addresses of the networks this machine was on when it was
+made, so a stolen `hobo-signer.pem` could not pass for a bank, nor for a device on
+another private network. One made before December 2026 may vouch for every private
+address. Should it be lost, Hobo makes a new pair, and every device must be given the
+new `hobo-ca.pem`; so too, to reach Hobo by address, once the home network's addresses
+change.
 """
 
 from __future__ import annotations
@@ -40,8 +43,9 @@ SIGNER_FILE = "hobo-signer.pem"  # the signer's certificate and key: private
 # The names this machine goes by to itself. Hobo listening on none other needs no
 # certificate: nothing it says leaves the machine.
 LOCAL = frozenset({"127.0.0.1", "localhost", "::1"})
-# What the signer may vouch for: names ending in these, which are those a home network
-# gives (mDNS, routers) and those set aside for private use, and private addresses.
+# What a signer may vouch for at most: names ending in these, which are those a home
+# network gives (mDNS, routers) and those set aside for private use, and private
+# addresses. A new one is held to the networks of these that this machine is on.
 HOME_DOMAINS = ("localhost", "local", "lan", "home", "home.arpa", "internal")
 HOME_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
@@ -55,6 +59,8 @@ SERVER_DAYS = 397
 # For a device whose clock is a little behind.
 EARLY = datetime.timedelta(hours=1)
 
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
 
 def beyond_this_machine(host: str) -> bool:
     """Whether listening on `host` lets other machines in."""
@@ -62,7 +68,7 @@ def beyond_this_machine(host: str) -> bool:
 
 
 def home_name(name: str) -> bool:
-    """Whether the signer may vouch for `name`, a name or an address."""
+    """Whether a signer may vouch for `name`, a name or an address, at most."""
     try:
         address = ipaddress.ip_address(name)
     except ValueError:
@@ -100,8 +106,16 @@ def machine_names(*hosts: str) -> list[str]:
 def server_context(directory: Path, names: list[str]) -> ssl.SSLContext:
     """A context to serve by, with a certificate for `names` signed by Hobo's authority in
     `directory`, which is made there first if it is not."""
-    signer, key = _signer(directory)
-    names = [n for n in names if home_name(n)]
+    signer, key = _signer(directory, names)
+    beyond = [n for n in names if not _vouches_for(signer, n)]
+    if beyond:
+        # Left out, as the certificate would be refused for them: the authority was made
+        # on another network.
+        log.warning("Hobo's authority cannot vouch for %s, as it was made for the networks "
+                    "this machine was on then: reach Hobo by %s, or make a new authority "
+                    "(move %s and %s out of %s) and give it to every device", ", ".join(beyond),
+                    local_name(), CA_FILE, SIGNER_FILE, directory)
+    names = [n for n in names if n not in beyond]
     leaf_key = ec.generate_private_key(ec.SECP256R1())
     leaf = _issue(signer, key, leaf_key, names)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -128,8 +142,10 @@ def fingerprint(certificate: x509.Certificate) -> str:
     return certificate.fingerprint(hashes.SHA256()).hex(":").upper()
 
 
-def _signer(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
-    """The signer, made with a new authority if there is none, or half of one."""
+def _signer(directory: Path, names: list[str] | tuple[str, ...] = ()
+            ) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    """The signer, made with a new authority if there is none, or half of one, which may
+    vouch for the addresses among `names` too."""
     ca, signer = directory / CA_FILE, directory / SIGNER_FILE
     if ca.exists() and signer.exists():
         held = signer.read_bytes()
@@ -139,10 +155,57 @@ def _signer(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurvePrivateK
     if ca.exists() or signer.exists():
         log.warning("%s or %s is missing: making a new pair, which every device must be "
                     "given in place of the old", ca, signer)
-    return _make_authority(directory)
+    return _make_authority(directory, names)
 
 
-def _make_authority(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+def _vouches_for(signer: x509.Certificate, name: str) -> bool:
+    """Whether `signer` may vouch for `name`, by its own name constraints."""
+    try:
+        held = signer.extensions.get_extension_for_class(x509.NameConstraints).value
+    except x509.ExtensionNotFound:
+        return home_name(name)
+    permitted = held.permitted_subtrees or []
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        name = name.lower().rstrip(".")
+        return any(isinstance(t, x509.DNSName) and (name == t.value or name.endswith(
+            "." + t.value)) for t in permitted)
+    return any(isinstance(t, x509.IPAddress) and address in t.value for t in permitted)
+
+
+def _home_networks(names: list[str] | tuple[str, ...]) -> list[IPNetwork]:
+    """What a new signer may vouch for by address: this machine itself, the home networks
+    it is on now (by each address's prefix), and any home address among `names`, alone.
+    Every private address, as it had been, was every other home's too, and any network a
+    phone that trusts Hobo is ever on."""
+    networks: list[IPNetwork] = [ipaddress.ip_network("127.0.0.0/8"),
+                                 ipaddress.ip_network("::1/128")]
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            if not isinstance(ip.ip, str) and ip.ip[2]:
+                continue  # an IPv6 address that needs its interface named: never asked by
+            address = ip.ip if isinstance(ip.ip, str) else ip.ip[0]
+            try:
+                network = ipaddress.ip_interface(f"{address}/{ip.network_prefix}").network
+            except ValueError:
+                continue
+            if any(network.version == home.version and network.subnet_of(home)
+                   for home in HOME_NETWORKS):
+                networks.append(network)
+    for name in names:
+        if _is_address(name) and home_name(name):
+            address = ipaddress.ip_address(name)
+            if not any(address in network for network in networks):
+                networks.append(ipaddress.ip_network(address))
+    if len(networks) == 2:
+        log.warning("this machine is on no home network: Hobo's new authority vouches for "
+                    "its names (%s) and not its addresses", local_name())
+    return list(dict.fromkeys(networks))
+
+
+def _make_authority(directory: Path, names: list[str] | tuple[str, ...] = ()
+                    ) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
     now = datetime.datetime.now(datetime.UTC)
     machine = socket.gethostname().split(".")[0]
     root_key = ec.generate_private_key(ec.SECP256R1())
@@ -179,7 +242,7 @@ def _make_authority(directory: Path) -> tuple[x509.Certificate, ec.EllipticCurve
         # phones and OpenSSL hold the signer to it all the same.
         .add_extension(x509.NameConstraints(
             permitted_subtrees=[x509.DNSName(d) for d in HOME_DOMAINS]
-            + [x509.IPAddress(n) for n in HOME_NETWORKS],
+            + [x509.IPAddress(n) for n in _home_networks(names)],
             excluded_subtrees=None), critical=False)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
                        critical=False)
