@@ -561,6 +561,13 @@ async def _relay(port: int):
     # Little kept here of what the board sends once it is not taken, so that the board's own
     # buffers fill soon after.
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    if sys.platform == "linux":
+        # And pieces of 4 KB: Linux sizes a sender's buffer by them, and by loopback's 64 KB
+        # QEMU's took in more than half a minute of the board's audio, and the board never
+        # felt the stall. By 536 bytes its own pings stalled the WebSocket's task before
+        # the reply could fill its inbox. 4 KB leaves about the Mac's buffers, which are
+        # small anyway: it refuses this on a socket not yet connected.
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 4096)
     sock.bind(("127.0.0.1", 0))
     server = await asyncio.start_server(relay, sock=sock)
     try:
@@ -674,8 +681,10 @@ def test_the_board_hears_in_sound_what_the_mac_hears(firmware, tmp_path):
         pytest.skip("no C compiler for this machine")
     front = qemu.HERE / "managed_components" / "esphome__esp-micro-speech-features"
     on_host = tmp_path / "features_on_host"
-    subprocess.run([cc, "-std=c11", "-O2", "-w", f"-I{qemu.HERE / 'main'}",
-                    f"-I{front / 'include'}", f"-I{front / 'src'}",
+    # By -iquote, as all of it includes its own headers by quotes: with -I, glibc's
+    # <features.h> was main/features.h. gnu11, as ESP-IDF builds it gnu17, for `alloca`.
+    subprocess.run([cc, "-std=gnu11", "-O2", "-w", f"-iquote{qemu.HERE / 'main'}",
+                    f"-iquote{front / 'include'}", f"-iquote{front / 'src'}",
                     str(qemu.HERE / "tests" / "features_on_host.c"),
                     str(qemu.HERE / "main" / "features.c"), *map(str, front.glob("src/*.c")),
                     "-lm", "-o", str(on_host)], check=True)
