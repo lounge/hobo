@@ -1033,6 +1033,40 @@ async def test_all_of_one_kind_are_cancelled_and_the_rest_kept():
     assert [t.label() for t in timers.timers] == ["pasta timer"]
 
 
+async def test_all_of_a_kind_none_is_set_of_cancels_nothing_else():
+    # "Cancel all the timers" with none set took every alarm and reminder there was.
+    timers, _ = _timers()
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("remind me at 9 pm to call mom")
+    await timers.set_timer(at="21:00", reminder="call mom")
+    utterance.set("")
+    with pytest.raises(ToolError, match="None that is set"):
+        await timers.cancel_timer("all the timers")
+    assert len(timers.timers) == 2
+    # The commands set for later are timers too, and the rest are kept.
+    utterance.set("turn off the lights in 10 minutes")
+    await timers.set_timer(minutes=10, command="turn off the lights")
+    utterance.set("")
+    await timers.set_timer(minutes=5, name="tea")
+    assert await timers.cancel_timer("all timers") == (
+        "OK: cancelled 'turn off the lights', tea timer")
+    assert [t.kind for t in timers.timers] == ["alarm", "reminder"]
+
+
+async def test_every_day_is_when_one_comes_back_not_all_of_them():
+    timers, _ = _timers()
+    utterance.set("set an alarm for 7 every day and one for 8 every day")
+    await timers.set_timer(at="7 a.m.", repeat="daily")
+    await timers.set_timer(at="8 a.m.", repeat="daily")
+    utterance.set("")
+    with pytest.raises(ToolError, match="which one"):
+        await timers.cancel_timer(repeat="every day")
+    assert len(timers.timers) == 2
+    assert await timers.cancel_timer("every alarm") == (
+        "OK: cancelled alarm every day, alarm every day")
+
+
 async def test_an_alarm_with_something_to_do_does_it_then_rings():
     engine, asked, announced, session = _doing()
     timer = Timer(0, "kitchen", name="wake up", command="turn on the bedroom lights",

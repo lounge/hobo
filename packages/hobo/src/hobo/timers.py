@@ -27,6 +27,7 @@ from .timer_words import (
     CANCELLING,
     CLOCK,
     DAY_WORDS,
+    EVERY,
     EVERY_DAY,
     HOUR,
     ITSELF,
@@ -573,9 +574,12 @@ class Timers:
         # model said it could not cancel an alarm by its time.
         if not self.timers:
             raise ToolError("No timers are set.")
-        name = " ".join(filter(None, (tidy(name), tidy(at), tidy(repeat))))
-        found = self._which(name) if name else list(self.timers)
-        every = re.match(r"^(all|both|every(thing)?)\b", name, re.IGNORECASE)
+        said = tidy(name)
+        name = " ".join(filter(None, (said, tidy(at), tidy(repeat))))
+        # All of them, by the name the model gave, not by the days it passed on: `repeat:
+        # "every day"` cancelled every timer, alarm and reminder that was set.
+        every = bool(EVERY.match(said))
+        found = self._which(name, every) if name else list(self.timers)
         if not found:
             # Not "which one": there is none to choose, as one cancelled already was not.
             known = "; ".join(self._describe(t) for t in self.timers)
@@ -594,12 +598,12 @@ class Timers:
         self._save()
         return "OK: cancelled " + ", ".join(t.label() for t in found)
 
-    def _which(self, said: str) -> list[Timer]:
+    def _which(self, said: str, every: bool = False) -> list[Timer]:
         """The timers `said` names, as the model passes on what the user said: by name,
         or by what it is, its time of day and the days it rings on ("the 8 o'clock alarm",
         "alarm, at 08:00" from the list, "the weekday alarm", "the Sunday reminder"). Two
         alarms both called "alarm" were told apart by nothing, and neither could be
-        cancelled."""
+        cancelled. With `every`, all of those it names ("all the timers")."""
         # Its name as it is, first: "alarm" is the one with no name, not every alarm.
         bare = re.sub(r"[^a-z0-9]", "", re.sub(r"^(the|my)\s+", "", said.lower()))
         if len(exact := [t for t in self.timers if bare in (
@@ -610,7 +614,12 @@ class Timers:
         words = said.lower()
         # What it is, if any is: "the lights timer" may be a command.
         kinds = {k for k in ("alarm", "timer", "reminder") if re.search(rf"\b{k}s?\b", words)}
-        found = [t for t in found if t.kind in kinds] or found
+        of_kind = [t for t in found if t.kind in kinds
+                   or every and "timer" in kinds and t.kind == "command"]
+        # One that is not of the kind named may still be the one meant ("the lights timer"
+        # is a command), but not all of them: "cancel all the timers" with none set took
+        # every alarm and reminder there was. All timers are the commands set for later too.
+        found = of_kind if every and kinds else of_kind or found
         if clock := next((m for m in HOUR.finditer(words) if m[1] or m[3] or m[5]
                           or not m[2].isalpha()), None):
             hour = int(clock[2]) if clock[2].isdigit() else NUMBERS[clock[2]]

@@ -47,6 +47,11 @@ DAY_WORDS = re.compile(r"\b(week ?ends?|week ?days?|work ?days?"
                        r"|(mon|tues|wednes|thurs|fri|satur|sun)days?)\b", re.IGNORECASE)
 # What is said to cancel one, around what says which: "cancel the 8 o'clock alarm".
 CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|please)\b", re.IGNORECASE)
+# The name of all of them, or of all of one kind: "all", "both", "every alarm", "everything".
+# Not the days of one: "every day" is when it comes back.
+EVERY = re.compile(r"^(?:all|both|everything|every\s*one|"
+                   r"every(?=\s*$|\s+(?:of|the|timers?|alarms?|reminders?)\b))\b",
+                   re.IGNORECASE)
 # The name the user gives it: "call it the wake up alarm", "a timer named pasta". Not
 # "remind me to call mom".
 CALLED = re.compile(r"\b(?:call(?:ed)? it|name(?:d)? it|called|named)\s+(?:a |an |the |my )?"
