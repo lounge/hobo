@@ -598,6 +598,13 @@ def test_what_cuts_in_on_a_reply_without_the_wake_word():
     # Talk in the room is not for the assistant.
     for text in ("I think it lies on islands.", "Stockholm", "Nobody stop me", "Notable."):
         assert cuts_in(text) is None, text
+    # Nor what begins as a "no" and is said to someone: cut at the "no", "way!" and
+    # "problem." were commands for the model.
+    for text in ("No way!", "No problem.", "Okay, no worries, I'll do it.", "No kidding."):
+        assert cuts_in(text) is None, text
+    # "Wait" said longer is a "wait", and what comes after it the command.
+    assert cuts_in("Wait a minute.") == "" and cuts_in("Wait a second!") == ""
+    assert cuts_in("Wait a minute, what's the time?") == "what's the time?"
 
 
 def test_a_command_that_begins_with_stop_is_kept_whole():
@@ -1092,6 +1099,16 @@ async def test_a_reply_is_held_at_a_no_and_played_on_if_it_was_not_for_the_assis
     await begin()
     # Told once, though what was said so far was looked at twice.
     assert [m for m in _dicts(sent) if m["type"] == "pause"] == [{"type": "pause", "turn": 1}]
+    await end()
+    assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1}, {"type": "resume", "turn": 1}]
+    assert asked == ["what is stockholm"]
+
+
+@pytest.mark.parametrize("heard", ["No way!", "No problem."])
+async def test_a_reply_held_for_what_was_said_to_someone_else_is_played_on(heard):
+    # Cut at the "no", the rest of it was the next command: "way!", "problem.".
+    _, sent, asked, begin, end = _talked_over(heard)
+    await begin()
     await end()
     assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1}, {"type": "resume", "turn": 1}]
     assert asked == ["what is stockholm"]

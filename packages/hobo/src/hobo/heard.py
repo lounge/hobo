@@ -58,10 +58,13 @@ ANSWERS = {"okay", "ok", "yes", "yeah", "yep", "yup"}
 # Said to make the assistant stop talking, and nothing else: no answer is wanted.
 QUIET = {"shut up", "be quiet", "hush", "stop talking", "never mind", "nevermind",
          "forget it"}
+# "Wait" said longer, which asks for quiet as "wait" does. Cut at the "wait", "Wait a
+# minute." was "a minute." for the model, which could set a timer of it.
+WAIT_A = ("wait a minute", "wait a second", "wait a sec", "wait a moment")
 # The same when said over the assistant's work or its reply. At any other time these
 # are commands: "stop" and "quiet" are for the music.
 STOP = QUIET | {"stop", "stop it", "stop that", "cancel", "cancel that", "wait", "no",
-                "not that", "quiet", "silence", "enough", "thats enough"}
+                "not that", "quiet", "silence", "enough", "thats enough", *WAIT_A}
 # Dropped from around such a phrase: "okay, just stop please".
 POLITE = {"okay", "ok", "oh", "no", "hey", "just", "please", "now", "hobo", "thanks",
           "thank", "you"}
@@ -92,8 +95,13 @@ def declines(text: str) -> bool:
 
 
 # Said first over a reply, these cut it off too, with something else to say after:
-# "no, I meant Gothenburg".
-LEAD = ("shut up", "never mind", "stop", "no", "wait", "cancel", "hush")
+# "no, I meant Gothenburg". The longer before the shorter they begin with.
+LEAD = ("shut up", "never mind", "stop", "no", *WAIT_A, "wait", "cancel", "hush")
+# These begin as a "no" does, and are said to someone in the room, not to the assistant.
+# Cut at the "no", "No way!" and "No problem." over a reply were each a command for the
+# model: "way!" and "problem.".
+EXCLAIMED = ("no way", "no problem", "no problems", "no worries", "no kidding", "no doubt",
+             "no wonder", "no idea")
 # Of these, a lead-in run straight into what follows is part of a command: "stop the
 # music", "cancel my alarm". Only one said apart ("stop, what's the weather?") is cut off.
 TAKES_AN_OBJECT = {"stop", "cancel"}
@@ -131,6 +139,9 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     while words and words[0] in POLITE - {"no"}:
         words = words[1:]
     if unfinished and words and words[0] in UNSURE:
+        return None
+    said = " ".join(words)
+    if any(said == e or said.startswith(e + " ") for e in EXCLAIMED):
         return None
     if is_stop(text, interrupting=True):
         return ""
