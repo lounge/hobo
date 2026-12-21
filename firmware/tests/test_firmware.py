@@ -21,6 +21,7 @@ import subprocess
 import sys
 from contextlib import asynccontextmanager
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from subprocess import PIPE, STDOUT
 from types import SimpleNamespace as NS
@@ -33,7 +34,8 @@ from hobo.llm import Turn
 from hobo.pipeline import Engine
 from hobo.server import listen
 from hobo.vad import Endpointer
-from protocol import MIC_FRAME_SAMPLES
+from protocol import MIC_FRAME_SAMPLES, Msg
+from websockets.exceptions import ConnectionClosed
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qemu  # firmware/qemu.py, beside the firmware it runs
@@ -47,11 +49,12 @@ SILENCE = bytes(FRAME_BYTES)
 VOICE = b"\x01\x00" * 2400  # what the stand-in for the voice says for any sentence: 0.1 s
 LONG = b"\x01\x00" * 24000 * 3  # or, for a reply to talk over, 3 s
 LONGER = b"\x01\x00" * 24000 * 6  # or, for one longer than Hobo sends ahead, 6 s
-# A rate whose pieces of a reply, 3850 bytes each (pipeline.SPEAK_CHUNK_MS), fill the board's
-# inbox for what Hobo sends (link.c) to its last byte, leaving no room even to say that the
-# link is lost; and a reply at it still coming when the link stalls, 40 s.
+# A reply that fills the board's inbox for what Hobo sends (link.c) when its way up stalls,
+# in pieces of 3850 bytes (pipeline.SPEAK_CHUNK_MS), and is still coming then: 120 s. What the
+# board sends fills QEMU's buffers and this machine's for some 25 s before a send of its own
+# is held up, and a reply of 40 s had all been sent by then, 20 s ahead.
 FILLING_RATE = 19250
-LONGEST = b"\x01\x00" * FILLING_RATE * 40
+LONGEST = b"\x01\x00" * FILLING_RATE * 120
 TOKEN = "the test Hobo's token"
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
 MEMORY = re.compile(r"memory free: (\d+) bytes inside, \d+ at the least, and (\d+) in PSRAM; "
@@ -468,12 +471,23 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
 
     # Its way up stalled while the reply kept coming. A send of its own failed, and waited
     # to say so for the lock the client's task held, until that task found the link lost,
-    # with the inbox full to its last byte. Neither task waited for the other for ever: the
-    # bindle was told once it had taken what came before, and the board came back to Hobo.
-    assert "the bindle is not taking what Hobo sends" in stalled
-    assert "the bindle is told once it has taken what came before" in stalled
+    # with the inbox full of audio. Neither task waited for the other for ever, and the board
+    # came back to Hobo. What did not fit of the reply was dropped, and no message, as audio
+    # leaves room for them (link.c): a `speak_end` dropped with the audio left a board waiting
+    # half a minute for a reply that had ended. Here a message is seldom the one left waiting
+    # for room, as a small one fits where audio does not: this holds that none is lost, more
+    # than it shows how one was.
+    assert "the bindle is not taking what Hobo sends: some of it is lost" in stalled
+    assert "a message is lost" not in stalled
     assert "esp_transport_write() returned" in stalled
     assert stalled.count("the connection to Hobo was lost") == 1
+    # And what Hobo said besides the reply went on reaching the bindle meanwhile, all of it:
+    # each `pause` with the `resume` after it.
+    lost = stalled.index("the connection to Hobo was lost")
+    assert stalled.rindex("holding the reply", 0, lost) > stalled.index(
+        "the bindle is not taking what Hobo sends")
+    said = re.findall(r"holding the reply|playing on", stalled[:lost])
+    assert all(one != next_ for one, next_ in pairwise(said)), said
 
 
 @asynccontextmanager
@@ -536,10 +550,26 @@ async def _a_way_up_that_stalls(firmware, tmp_path, authority):
             await on_board.type("wake")
             await on_board.until("bindle: speaking")
             relay.stall()
-            await on_board.until("esp_transport_write() returned", 60)
-            await on_board.until("the connection to Hobo was lost", 30)
-            await on_board.until("bindle: idle", 30)  # back, over a new connection
+            # Hobo says more than the reply meanwhile, as when someone talks over it: a
+            # message is not to be dropped with the audio once the inbox is full of that.
+            [session] = hobo.engine.sessions.values()
+            talking = asyncio.create_task(_talking_over(session))
+            try:
+                await on_board.until("esp_transport_write() returned", 60)
+                await on_board.until("the connection to Hobo was lost", 30)
+            finally:
+                talking.cancel()
+            await on_board.until("bindle: idle", 60)  # back, over a new connection
     return on_board.log
+
+
+async def _talking_over(session):
+    """Have the bindle hold the reply and play on, each moment, as long as it is there."""
+    with contextlib.suppress(ConnectionError, ConnectionClosed):
+        while not session.closed:
+            await session._tell(Msg.PAUSE, session._turn_no)
+            await session._tell(Msg.RESUME, session._turn_no)
+            await asyncio.sleep(0.1)
 
 
 def test_qemu_reaches_hobo_here_by_this_machines_address():
