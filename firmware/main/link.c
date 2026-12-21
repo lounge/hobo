@@ -174,6 +174,7 @@ static void write_hello(void) {
         cJSON_AddStringToObject(m, "room", s_settings->room);
     }
     cJSON_AddStringToObject(m, "wake_word", wake_word_name());  // for Hobo's dashboard
+    cJSON_AddTrueToObject(m, "played");  // it says how its speaker gets on (bindle.c)
     bool written = s_hello && cJSON_PrintPreallocated(m, s_hello, HELLO_MOST, false);
     cJSON_Delete(m);
     if (!written) {

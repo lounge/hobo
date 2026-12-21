@@ -25,6 +25,8 @@ bool audio_can_play(int rate);
 void audio_play(const void *pcm, size_t bytes, int rate);
 // Something is queued, held or still sounding.
 bool audio_playing(void);
+// How much of what was queued is still to play, held or not, in µs.
+int64_t audio_left_us(void);
 // Fall silent at once, dropping what is queued.
 void audio_stop(void);
 // Fall silent, keeping what is queued and what is queued from now on.

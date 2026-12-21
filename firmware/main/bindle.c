@@ -40,6 +40,9 @@ static const char *TAG = "bindle";
 // How long it waits for something to do at most: an ending reply is looked at that often.
 #define LOOK_EVERY pdMS_TO_TICKS(40)
 #define WARN_US (3000 * 1000LL)  // how long the lights say a turn went wrong, after it
+// How often Hobo is told how much of what it sent is still to play, while it plays: as
+// REPORT_SECONDS in client.py.
+#define REPORT_US (500 * 1000LL)
 
 typedef enum { OFFLINE, IDLE, LISTENING, WAITING, SPEAKING } state_t;
 
@@ -54,6 +57,10 @@ static bool s_hearing;   // the microphone has been started
 static int s_turn;
 // Of the reply being played, as Hobo says it in speak_start: 0 if it cannot be played.
 static int s_rate = VOICE_RATE;
+// The `turn` of that speak_start, -1 for what Hobo says unasked: on `played` (report_played).
+static int s_speech_turn = -1;
+static int64_t s_reported_at;  // when Hobo was last told what is still to play, µs
+static int64_t s_reported_ms = -1;  // and what that was, ms
 static bool s_held;  // Hobo has said to hold the reply: someone is talking over it
 static int64_t s_last_heard;  // when Hobo last sent anything, µs
 // The reply has all come, and is being played out, before listening on or going idle.
@@ -197,6 +204,25 @@ static void send_wake(const char *also) {
     static char message[64];
     snprintf(message, sizeof(message), "{\"type\":\"wake\",\"turn\":%d%s%s%s}", s_turn,
              also ? ",\"" : "", also ? also : "", also ? "\":true" : "");
+    link_send(message);
+}
+
+// Tell Hobo how much of what it sent to say the speaker still has to play (see protocol):
+// what has changed since it was last told, and that it has all been played out (`done`).
+static void report_played(bool done) {
+    static char message[80];
+    int64_t left_ms = audio_left_us() / 1000;
+    s_reported_at = now();
+    if (left_ms == s_reported_ms && !done) {
+        return;
+    }
+    s_reported_ms = left_ms;
+    int at = snprintf(message, sizeof(message), "{\"type\":\"played\",\"left\":%d.%02d",
+                      (int)(left_ms / 1000), (int)(left_ms % 1000 / 10));
+    if (s_speech_turn >= 0) {
+        at += snprintf(message + at, sizeof(message) - at, ",\"turn\":%d", s_speech_turn);
+    }
+    snprintf(message + at, sizeof(message) - at, "%s}", done ? ",\"done\":true" : "");
     link_send(message);
 }
 
@@ -384,6 +410,9 @@ static bool on_message(const char *text) {
             if (!s_rate) {
                 ESP_LOGW(TAG, "Hobo sent a reply at a rate that cannot be played: %.80s", text);
             }
+            s_speech_turn = cJSON_IsNumber(turn) ? turn->valueint : -1;
+            s_reported_at = now();
+            s_reported_ms = -1;
             s_failed = false;
             set_state(SPEAKING);
         }
@@ -496,9 +525,13 @@ static void look_at_the_time(void) {
         play_on();  // a held reply would never play out, and this waits for it to
         end_reply(false, false, "Hobo stopped half-way through its reply");
     }
+    if (s_state == SPEAKING && !s_held && t - s_reported_at >= REPORT_US) {
+        report_played(false);
+    }
     if (s_ending.on && !audio_playing()) {
-        if (s_ending.listen && !s_ending.quiet_at) {
+        if (!s_ending.quiet_at) {
             s_ending.quiet_at = t;
+            report_played(true);  // before the `wake` that listens on
         }
         if (!s_ending.listen || t - s_ending.quiet_at >= SETTLE_US) {
             stop_waiting();

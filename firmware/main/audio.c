@@ -56,6 +56,9 @@ static bool s_paused;
 static bool s_sounding;  // the speaker has been given audio since it last played out
 static bool s_overflowed;  // and some was lost: said once
 static size_t s_most;      // the most it held meanwhile, in bytes
+// What was put in, and what of it was played or dropped, in µs from the start: the rest is
+// left to play (audio_left_us). In time, not bytes, as the pieces each have their rate.
+static int64_t s_in_us, s_out_us;
 static int16_t s_step[MOST_RATE * STEP_MS / 1000];  // the player's
 
 static void put(const void *data, size_t bytes) {
@@ -96,6 +99,12 @@ static void play(void *arg) {
                 take(s_step, samples * 2);
                 s_left -= samples * 2;
                 s_sounding = true;
+                // Counted as it is taken, as audio_stop counts what it drops: a step, 40 ms,
+                // ahead of the speaker.
+                s_out_us += (int64_t)samples * 1000000 / rate;
+                if (s_in == s_out && !s_left) {
+                    s_out_us = s_in_us;  // what each piece rounded off
+                }
             }
         }
         // Played out when nothing is left, paused or not: a pause holds up the end of a
@@ -190,12 +199,20 @@ void audio_play(const void *pcm, size_t bytes, int rate) {
         piece_t piece = {.rate = rate, .bytes = whole};
         put(&piece, sizeof(piece));
         put(data, whole);
+        s_in_us += (int64_t)(whole / 2) * 1000000 / rate;
         if (s_in - s_out > s_most) {
             s_most = s_in - s_out;
         }
     }
     xSemaphoreGive(s_lock);
     xTaskNotifyGive(s_player);
+}
+
+int64_t audio_left_us(void) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int64_t left = s_in_us - s_out_us;
+    xSemaphoreGive(s_lock);
+    return left > 0 ? left : 0;
 }
 
 bool audio_playing(void) {
@@ -209,6 +226,7 @@ void audio_stop(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_out = s_in;
     s_left = 0;
+    s_out_us = s_in_us;
     s_paused = false;
     xSemaphoreGive(s_lock);
     xTaskNotifyGive(s_player);
