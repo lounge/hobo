@@ -25,18 +25,25 @@ def config_dir() -> Path:
     return Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
 
 
+def secret(default: str = ""):
+    """A setting that is a key, a password or what leads to someone: taken from
+    secrets.toml alone (`load_config`), as config.toml is in git, and never shown where
+    the settings are printed."""
+    return field(default=default, repr=False, metadata={"secret": True})
+
+
 @dataclass
 class HueConfig:
     host: str = ""
     bridge_id: str = ""
-    app_key: str = ""
+    app_key: str = secret()
 
 
 @dataclass
 class LLMConfig:
     base_url: str = "http://localhost:1234/v1"
     model: str = ""
-    api_key: str = "local"
+    api_key: str = secret("local")
     temperature: float = 0.0
     # Extra fields merged into every chat request, e.g. to switch off "thinking".
     extra_body: dict = field(default_factory=dict)
@@ -134,15 +141,15 @@ class ICloudConfig:
     # The Apple ID, and a password made for Hobo alone at account.apple.com (Sign-In and
     # Security, App-Specific Passwords), not the account's own: in secrets.toml. Without
     # them there is no calendar.
-    user: str = ""
-    password: str = ""
+    user: str = secret()
+    password: str = secret()
     # The calendars read, by name as the Calendar app shows them. Empty: all of them.
     calendars: list[str] = field(default_factory=list)
     # The calendar an event said aloud is added to. Empty: the first one read.
     add_to: str = ""
     # Where "send that to my phone" sends it, through Messages on this Mac: a phone number
     # or an Apple ID's address. In secrets.toml. Empty: nothing is sent to a phone.
-    phone: str = ""
+    phone: str = secret()
 
     @property
     def configured(self) -> bool:
@@ -154,7 +161,7 @@ class ServerConfig:
     # Beyond this machine, Hobo is reached over TLS only, and only with the token.
     host: str = "127.0.0.1"
     port: int = 8765
-    token: str = ""
+    token: str = secret()
     # Where the dashboard is served: on this machine only, or beyond it over HTTPS, to
     # those who give the token. 0: there is none.
     dashboard_host: str = "127.0.0.1"
@@ -241,12 +248,19 @@ def _kind(hint) -> str:
 def load_config() -> Config:
     d = config_dir()
     settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
+    _check_private(d / "secrets.toml")
     known = {f.name for f in fields(Config)}
     for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
         for name in set(table) - known - OTHERS:
             close = difflib.get_close_matches(name, known | OTHERS, n=1)
             log.warning("[%s] in %s is no section Hobo reads%s", name, d / file,
                         f": did you mean [{close[0]}]?" if close else "")
+    if BINDLES in settings:
+        # Not read from there (`bindle_tokens`): the board would have been turned away, and
+        # its token was in git.
+        raise ConfigError(f"[{BINDLES}] in {d / 'config.toml'} holds the bindles' own "
+                          f"tokens, which go in {d / 'secrets.toml'} (not in git): move "
+                          "them there.")
 
     def section(cls, name: str):
         values = {}
@@ -256,6 +270,14 @@ def load_config() -> Config:
                 raise ConfigError(f"{name} in {d / file} is to be a section: [{name}]")
             values |= {key: (value, file) for key, value in part.items()}
         hints = typing.get_type_hints(cls)
+        hidden = {f.name for f in fields(cls) if f.metadata.get("secret")}
+        if shown := sorted(hidden & set(settings.get(name, {}))):
+            # Taken from there, it went into git with the rest of the file; also when
+            # secrets.toml has another, which is the one read.
+            raise ConfigError(f"[{name}] {', '.join(shown)} in {d / 'config.toml'} is a "
+                              f"secret, and config.toml is in git: move it to [{name}] in "
+                              f"{d / 'secrets.toml'}, and make a new one if it was ever "
+                              "committed.")
         for key, (value, file) in values.items():
             where = f"[{name}] {key} in {d / file}"
             if key not in hints:
@@ -310,6 +332,23 @@ def load_config() -> Config:
     return cfg
 
 
+
+
+# The secrets files found open to others on this machine: said once, not at each reading.
+_said_open: set[Path] = set()
+
+
+def _check_private(path: Path) -> None:
+    """Warn of a secrets file others on this machine may read. Hobo writes its own for its
+    owner alone (`write_private`); one made by hand, or copied, is often not."""
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        return  # none yet
+    if mode & 0o077 and path not in _said_open:
+        _said_open.add(path)
+        log.warning("%s may be read by others on this machine (mode %o): `chmod 600 %s`",
+                    path, mode & 0o777, path)
 
 
 # The bindles' own tokens as last read, by the file they were read from, and what was

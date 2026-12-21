@@ -2,9 +2,11 @@
 cannot go by."""
 
 import logging
+import typing
+from dataclasses import fields, is_dataclass
 
 import pytest
-from hobo.config import ConfigError, bindle_rooms, load_config
+from hobo.config import Config, ConfigError, ServerConfig, bindle_rooms, load_config
 
 
 def _files(tmp_path, monkeypatch, config="", secrets=""):
@@ -14,16 +16,18 @@ def _files(tmp_path, monkeypatch, config="", secrets=""):
 
 
 def test_the_settings_are_read_secrets_over_settings(tmp_path, monkeypatch):
-    _files(tmp_path, monkeypatch, '[server]\nport = 9000\ntoken = "old"\n[llm]\ntemperature = 1\n',
-           '[server]\ntoken = "a-token-for-the-tests"\n[bindles]\nkitchen = "its own"\n')
+    _files(tmp_path, monkeypatch, '[server]\nport = 9000\n[llm]\ntemperature = 1\nmodel = "old"\n',
+           '[server]\ntoken = "a-token-for-the-tests"\n[bindles]\nkitchen = "its own"\n'
+           '[llm]\nmodel = "new"\n')
     cfg = load_config()
     assert (cfg.server.port, cfg.server.token) == (9000, "a-token-for-the-tests")
+    assert cfg.llm.model == "new"
     assert cfg.llm.temperature == 1  # a whole number is a number
 
 
 def test_a_setting_spelt_wrong_is_said_with_the_one_meant(tmp_path, monkeypatch):
     # It was a TypeError from deep in Python, and a section spelt wrong was not read at all.
-    _files(tmp_path, monkeypatch, '[server]\ntoken = "x"\n', '[server]\ntokne = "y"\n')
+    _files(tmp_path, monkeypatch, '[server]\nport = 1\n', '[server]\ntokne = "y"\n')
     with pytest.raises(ConfigError, match=r"\[server\] tokne in .*secrets.toml is no setting "
                                           r"of Hobo's: did you mean token\?"):
         load_config()
@@ -136,3 +140,54 @@ def test_calendars_are_a_list_of_names(tmp_path, monkeypatch, line):
     _files(tmp_path, monkeypatch, f"[icloud]\n{line}\n")
     with pytest.raises(ConfigError, match=r"\[icloud\] calendars .* is to be a list of strings"):
         load_config()
+
+
+# Each setting that is a key, a password or what leads to someone.
+SECRETS = {"hue": {"app_key"}, "llm": {"api_key"}, "icloud": {"user", "password", "phone"},
+           "server": {"token"}}
+
+
+def test_the_secrets_are_marked_as_such():
+    # Unmarked, a new one would be taken from config.toml, and so go into git.
+    sections = {name: kind for name, kind in typing.get_type_hints(Config).items()
+                if is_dataclass(kind)}
+    marked = {name: {f.name for f in fields(kind) if f.metadata.get("secret")}
+              for name, kind in sections.items()}
+    assert {k: v for k, v in marked.items() if v} == SECRETS
+    shown = repr(Config(server=ServerConfig(token="a-token-for-the-tests")))
+    assert "a-token-for-the-tests" not in shown and "port=8765" in shown
+
+
+@pytest.mark.parametrize("section,key", sorted(
+    (section, key) for section, keys in SECRETS.items() for key in keys))
+def test_a_secret_in_the_file_in_git_is_refused(tmp_path, monkeypatch, section, key):
+    # Also when secrets.toml has its own, which is the one read: the other is still in git.
+    _files(tmp_path, monkeypatch, f'[{section}]\n{key} = "x"\n', f'[{section}]\n{key} = "y"\n')
+    with pytest.raises(ConfigError, match=rf"\[{section}\] {key} in .*config.toml is a secret, "
+                                          rf"and config.toml is in git: move it to "
+                                          rf"\[{section}\] in .*secrets.toml"):
+        load_config()
+
+
+def test_the_bindles_tokens_in_the_file_in_git_are_refused(tmp_path, monkeypatch):
+    _files(tmp_path, monkeypatch, '[bindles]\nkitchen = "its own"\n')
+    with pytest.raises(ConfigError, match=r"\[bindles\] in .*config.toml holds the bindles' "
+                                          r"own tokens, which go in .*secrets.toml"):
+        load_config()
+
+
+def test_a_secrets_file_others_may_read_is_said_once(tmp_path, monkeypatch, caplog):
+    _files(tmp_path, monkeypatch, secrets='[server]\ntoken = "a-token-for-the-tests"\n')
+    (tmp_path / "secrets.toml").chmod(0o644)
+    with caplog.at_level(logging.WARNING):
+        load_config()
+        load_config()
+    assert caplog.text.count("may be read by others on this machine (mode 644)") == 1
+    caplog.clear()
+    other = tmp_path / "other"
+    other.mkdir()
+    _files(other, monkeypatch, secrets='[server]\ntoken = "a-token-for-the-tests"\n')
+    (other / "secrets.toml").chmod(0o600)
+    with caplog.at_level(logging.WARNING):
+        load_config()
+    assert "may be read by others" not in caplog.text
