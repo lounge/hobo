@@ -67,6 +67,10 @@ REPLY_AHEAD_SECONDS = 20.0
 # long holds nothing: the `pause` reached it after it had played the reply out, and it
 # let it pass. Without this, nothing would be said unasked until its next wake word.
 HOLD_LOST_SECONDS = 2.0
+# What the bindle's speaker says is heard in its microphone, and reaches Hobo, this much
+# later at most than Hobo reckons it was played: the way there and back, and the speaker's
+# own latency. What it was saying that long before what was heard is its own voice too.
+OWN_VOICE_LAG_SECONDS = 2.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
 # How long words for another room wait for its bindle to come back, should it go away
 # before they were said: one on Wi-Fi is back within seconds, under a newer connection.
@@ -301,6 +305,10 @@ class Session:
         self._after_stop = False  # the reply was cut off, and what comes next follows that
         self._reply = 0  # counts replies begun or cut off; one that is cut off sends no more
         self._saying = ""  # the reply being given, as far as it has been written
+        # Of what is being said, how many seconds have been sent to the bindle, and from
+        # when to when in them each sentence is said: what it is saying now (`_playing`).
+        self._sent_s = 0.0
+        self._spoken: list[tuple[float, float, str]] = []
         self._turn: asyncio.Task | None = None
         self._warm: asyncio.Task | None = None
         # For what is said unasked (`announce`), which waits for all of these.
@@ -469,13 +477,18 @@ class Session:
             self._check_overheard(bytes(ep.audio), unfinished=False)
 
     def _check_overheard(self, audio: bytes, unfinished: bool) -> None:
-        task = asyncio.create_task(self._on_overheard(audio, self._turn_no, unfinished))
+        # What the speaker was saying while this was heard: by the time it has been made
+        # out, more has been played.
+        playing = self._playing(len(audio) / 2 / MIC_RATE)
+        task = asyncio.create_task(self._on_overheard(audio, self._turn_no, unfinished,
+                                                      playing))
         self._overheard.add(task)
         task.add_done_callback(self._overheard.discard)
 
-    async def _on_overheard(self, audio: bytes, no: int | None, unfinished: bool) -> None:
+    async def _on_overheard(self, audio: bytes, no: int | None, unfinished: bool,
+                            playing: str = "") -> None:
         try:
-            await self._make_out(audio, no, unfinished)
+            await self._make_out(audio, no, unfinished, playing)
         except Exception:
             # A look that broke must not leave the reply held: nothing else lets go of it,
             # as the bindle sends audio for as long as it keeps it (`_watch_hold`). It
@@ -488,7 +501,8 @@ class Session:
                 except Exception:  # noqa: BLE001 - the connection is probably gone
                     log.debug("could not tell the bindle to play on")
 
-    async def _make_out(self, audio: bytes, no: int | None, unfinished: bool) -> None:
+    async def _make_out(self, audio: bytes, no: int | None, unfinished: bool,
+                        playing: str = "") -> None:
         e = self.engine
         try:
             text = await exclusive(e.stt_lock, e.stt.transcribe, audio)
@@ -500,9 +514,11 @@ class Session:
         rest = cuts_in(text, unfinished)
         # Its own voice, where the bindle did not get all of it out of the
         # microphone: a reply that says "stop" must not stop itself. Word by word:
-        # a "No." over a reply that says "now" or "not" is the person's.
+        # a "No." over a reply that says "now" or "not" is the person's. And by what it was
+        # saying then (`playing`), not all of the reply: that is sent up to 20 s ahead, and
+        # a "No." over it was taken for its own whenever a "no" was still to come.
         heard = bare(text)
-        own = bool(heard) and f" {heard} " in f" {bare(self._saying)} "
+        own = bool(heard) and f" {heard} " in f" {bare(playing)} "
         if rest is None or own:
             log.debug("[%s] overheard %r", self.name, text)
             if not unfinished:
@@ -672,7 +688,27 @@ class Session:
             self._left += len(pcm) / 2 / rate  # kept for later, with the rest
         else:
             self._quiet_at = max(self._quiet_at, time.monotonic()) + len(pcm) / 2 / rate
+        self._sent_s += len(pcm) / 2 / rate
         await self.send(pcm)
+
+    def _says(self, text: str = "") -> None:
+        """Begin to say `text` (a reply begins with none, and is added to sentence by
+        sentence as it is made): what was said before is not said now."""
+        self._saying, self._sent_s, self._spoken = text, 0.0, []
+
+    def _will_say(self, text: str, seconds: float, after: float = 0.0) -> None:
+        """`text` is said in what is sent next, `after` seconds into it, for `seconds`."""
+        start = self._sent_s + after
+        self._spoken.append((start, start + seconds, text))
+
+    def _playing(self, seconds: float) -> str:
+        """What the bindle's speaker has been saying for the last `seconds`, as far as Hobo
+        can tell, and for `OWN_VOICE_LAG_SECONDS` before: sentence by sentence."""
+        ahead = self._left if self._held else max(0.0, self._quiet_at - time.monotonic())
+        now = self._sent_s - ahead  # how far into what was sent the speaker has come
+        since = now - seconds - OWN_VOICE_LAG_SECONDS
+        return " ".join(text for start, end, text in self._spoken
+                        if end >= since and start <= now)
 
     async def close(self) -> None:
         self._closed = True
@@ -752,10 +788,12 @@ class Session:
         answers no command. Runs as the turn, so that the wake word and "stop" cut it
         off as they do a reply, until the bindle has played all of it."""
         e = self.engine
-        self._saying = text
+        self._says(text)
         pcm = await exclusive(e.tts_lock, e.tts.synthesize, text)
         rate = e.tts.sample_rate
-        pcm = self._sound(sound, rate) + pcm
+        before = self._sound(sound, rate)
+        self._will_say(text, len(pcm) / 2 / rate, after=len(before) / 2 / rate)
+        pcm = before + pcm
         self._answering_now, self._overhear = True, None  # listen for "stop" over it
         log.info("[%s] unasked: %r", self.name, text)
         self._failed = False
@@ -832,7 +870,7 @@ class Session:
 
         self._reply += 1
         reply = self._reply
-        self._saying = ""
+        self._says()
         await self._tell(Msg.LISTENING_END, no)
 
         if text is None:
@@ -888,6 +926,7 @@ class Session:
                     first_audio_ms = since()
                     self._failed = False
                     await self._tell(Msg.SPEAK_START, no, rate=e.tts.sample_rate)
+                self._will_say(sentence, len(pcm) / 2 / e.tts.sample_rate)
                 paced_ms += 1000 * await self._send(pcm, e.tts.sample_rate,
                                                     REPLY_AHEAD_SECONDS,
                                                     lambda: reply == self._reply)

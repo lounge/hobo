@@ -708,6 +708,26 @@ async def test_a_reply_that_says_stop_does_not_stop_itself():
     await session.close()
 
 
+async def test_its_own_voice_is_what_it_is_saying_now_not_all_of_the_reply():
+    # The reply is sent up to 20 s ahead of the speaker. Looked for in all of it, a "No."
+    # was its own whenever a "no" was still to come, and was neither held nor obeyed.
+    session, sent, _, start = _long_reply("No.")
+    original = session.assistant.ask
+    session.engine.tts.synthesize = (lambda text: bytes(48000 * 10)
+                                     if text.startswith("Here is") else text.encode())
+
+    async def ask(text, on_text=None):
+        on_text("Here is the forecast for the week, day by day. There is no rain today. ")
+        return await original(text, on_text)
+
+    session.assistant.ask = ask
+    await start()
+    await asyncio.wait([session._turn], timeout=2)
+    assert sent[-1] == {"type": "stop", "listen": False, "turn": 1}
+    assert session._turn.cancelled()
+    await session.close()
+
+
 async def test_its_own_voice_is_told_by_words_and_not_by_letters():
     # "no" is in "now" and in "not", but a "No." over this reply was not said by it.
     session, sent, _, start = _long_reply("No.")
