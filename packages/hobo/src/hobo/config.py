@@ -191,7 +191,10 @@ def _read(path: Path) -> dict:
     with path.open("rb") as f:
         try:
             return tomllib.load(f)
-        except tomllib.TOMLDecodeError as e:
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            # Not UTF-8 is raised before it is parsed, as another error: a room saved in
+            # Latin-1, or a file cut off in the middle of a letter. Let through, it broke
+            # every bindle's connection and the dashboard, which read the file anew.
             raise ConfigError(f"{path} is not TOML that can be read: {e}") from None
 
 

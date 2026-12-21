@@ -96,6 +96,12 @@ def test_a_secrets_file_broken_while_hobo_runs_keeps_the_tokens_and_stops_nothin
     assert bindle_tokens() == {"kitchen": "a new one"}
     (tmp_path / "secrets.toml").write_text("bindles = 1\n")
     assert bindle_tokens() == {"kitchen": "a new one"}
+    # Not UTF-8: a room saved in Latin-1, or a file cut off in the middle of a letter.
+    (tmp_path / "secrets.toml").write_bytes(b'[bindles]\nkitchen = "K\xe4k"\n')
+    assert bindle_tokens() == {"kitchen": "a new one"}
+    assert bindle_rooms() == {}
+    with pytest.raises(ConfigError, match="secrets.toml is not TOML"):
+        load_config()
 
 
 def test_the_rooms_of_bindles_are_read_anew_and_a_broken_file_stops_nothing(
