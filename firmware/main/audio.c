@@ -29,7 +29,7 @@ static const char *TAG = "audio";
 #define MOST_RATE 48000
 #define FRAMES_KEPT 4  // heard and not yet taken: 320 ms. More are dropped, never waited for
 #define TASK_STACK 4096
-#define TASK_PRIORITY 6  // above the WebSocket's 5: the sound must keep time
+#define TASK_PRIORITY 6  // above the link's 5 (link.c): the sound must keep time
 
 // How each piece of audio begins in the queue.
 typedef struct {

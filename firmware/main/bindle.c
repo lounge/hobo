@@ -2,7 +2,8 @@
 // comments say why each step is as it is, and this follows it step for step. One task does
 // all of it, as the Python bindle's one event loop does, so that nothing it keeps is
 // changed under it: what Hobo sends (link.c) and what the microphone hears (audio.c) each
-// come to it in order, from tasks of their own, which tell it when there is something.
+// come to it in order, from tasks of their own, which tell it when there is something. What
+// it says goes to Hobo through a task of link.c's own, so that it never waits on the network.
 //
 // While Hobo works and the reply plays it goes on listening. The wake word there
 // interrupts, and what follows it is the next command. The rest of what is heard is sent
@@ -141,10 +142,11 @@ static void load_chime(void) {
 // a turn or a lost connection keeps any. Each stack is sized by hand, and was never more than
 // this short of overflowing, which restarts the board.
 static void log_memory(void) {
-    // Ours, the WebSocket client's, where TLS runs, and lwIP's and ESP-IDF's own.
-    static const char *const TASKS[] = {"main", "websocket_task", "speaker", "microphone",
-                                        "lights", "console", "tiT", "sys_evt", "esp_timer",
-                                        "wifi"};
+    // Ours, the WebSocket client's and the sender's, where TLS runs, and lwIP's and
+    // ESP-IDF's own.
+    static const char *const TASKS[] = {"main", "websocket_task", "sender", "speaker",
+                                        "microphone", "lights", "console", "tiT", "sys_evt",
+                                        "esp_timer", "wifi"};
     char stacks[192];
     size_t at = 0;
     for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]) && at < sizeof(stacks); i++) {

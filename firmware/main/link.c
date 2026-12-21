@@ -7,7 +7,9 @@
 #include "esp_log.h"
 #include "esp_websocket_client.h"
 #include "freertos/message_buffer.h"
+#include "freertos/ringbuf.h"
 #include "sdkconfig.h"
+#include "sound.h"
 #include "wake_word.h"
 
 #if !CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK
@@ -16,25 +18,20 @@ sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and b
 #endif
 
 // What has come from Hobo and the bindle has not yet taken, in PSRAM. The bindle takes it at
-// once, but for what it sends meanwhile: a reply comes faster than it is said.
+// once, as it never waits on the network (the sender sends for it): this holds what comes while
+// it works out the microphone's frames, as a reply comes in bursts, faster than it is said.
+// Audio and messages wait alike for room in it. While the bindle sent in its own task, and took
+// nothing while the network held a send up, audio left room for the messages behind it, or a
+// `speak_end` was dropped with it; now that it never stops taking, none is dropped but once it
+// has stopped for good.
 #define INBOX_BYTES (64 * 1024)
-// How long the WebSocket's task waits for room in it, and the bindle to send: past that,
-// something is wrong with the link, and it is better lost than waited for.
-#define WAIT pdMS_TO_TICKS(2000)
-// How long it waits at a time for room to say that the link is lost, before it looks again
-// whether the bindle has begun a send (put_in).
-#define LOST_SLICE pdMS_TO_TICKS(50)
-// What audio leaves free in the inbox, for the messages that come after it. While the bindle
-// is in a send that the network holds up, it takes nothing, and a send can be held up for
-// longer than the WebSocket's task waits for room: each write waits up to the client's
-// network_timeout_ms. Past that wait, what does not fit is dropped. With nothing kept for
-// them, a `speak_end` or a `stop` was dropped too, behind the reply's audio, and the bindle
-// waited half a minute for a reply that had ended, or never listened for the answer. Hobo's
-// messages are small, a transcript the longest: this holds dozens of them, and two of the
-// longest the link takes (LINK_MOST).
-#define KEPT_FOR_MESSAGES (8 * 1024)
-// How long it waits at a time for that room to be left, as the bindle takes what came.
-#define AUDIO_SLICE pdMS_TO_TICKS(10)
+// How long the sender waits for the lock the client sends under, and for the network to take
+// each piece of a send: as long as the client's own task waits for that lock to answer Hobo's
+// pings, which ends the link when it cannot. A send held up for longer fails, and the link is
+// lost. The WebSocket's task waits as long for room in the inbox, which is never long in
+// coming, as the bindle takes what comes at once: none in this long means it has stopped for
+// good (link_stop).
+#define WAIT pdMS_TO_TICKS(CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS)
 // The hello, with its id, token and room escaped: at most six bytes for each of theirs.
 #define HELLO_MOST (6 * (sizeof(((settings_t *)0)->id) + sizeof(((settings_t *)0)->token) \
                          + sizeof(((settings_t *)0)->room) + 64) + 128)
@@ -43,6 +40,40 @@ sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and b
 // The client's own default, 120 s, left a board deaf for two minutes after Hobo went away
 // without closing.
 #define PONG_WAIT_S 30
+#define FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))  // the most the bindle says at a time
+#define FRAME_MS (MIC_FRAME_SAMPLES * 1000 / MIC_RATE)
+// What the bindle has said and the sender has not yet sent, in the order it said it, in a
+// ring buffer in PSRAM. It is empty but while the network holds a send up, as Wi-Fi does now
+// and then. In order, a message waits behind the audio said before it: half a second of the
+// microphone's, about what its own queue held while the bindle sent in its own task
+// (audio.c), rides out a moment's hold-up, and a `wake` or a `played` does not wait long
+// behind it on a slow link. Audio past that is dropped, as the microphone cannot wait.
+#define OUTBOX_AUDIO (500 / FRAME_MS)  // frames
+// What audio leaves to the messages, which are not dropped for it: a `played` every half
+// second while a reply plays, and the odd `wake` or `image`, each under 100 bytes. This holds
+// 80 of them, 40 s of `played`: a link held up for that long has been lost, as a send fails
+// after WAIT for the lock and WAIT for the network to take each piece, and the client's task
+// ends the link when it cannot answer Hobo's pings, every 20 s, for the sender's sends.
+#define KEPT_FOR_MESSAGES (8 * 1024)
+// An item as the ring buffer keeps it: rounded up to 4 bytes, after a header of 8.
+#define ITEM_BYTES(length) ((((sizeof(outgoing_t) + (length)) + 3) & ~(size_t)3) + 8)
+// A frame more than audio takes at most: a ring buffer that keeps each item whole leaves its
+// end unused when the next does not fit there.
+#define OUTBOX_BYTES ((OUTBOX_AUDIO + 1) * ITEM_BYTES(FRAME_BYTES) + KEPT_FOR_MESSAGES)
+// The sender's task: TLS runs in it, as it encrypts what it sends.
+#define SENDER_STACK 8192
+// As the WebSocket's task: the link's two, below the sound's (audio.c), above the bindle's.
+#define SENDER_PRIORITY 5
+// Between two tries of a message, should a send fail at once: not to spin above the bindle.
+#define RETRY pdMS_TO_TICKS(100)
+
+// How each item in the outbox begins, before what it says.
+typedef struct {
+    // The links lost that the bindle had been told of when it said this. One lost since that
+    // it had not been told of is the link this was said on: it is not sent on the next.
+    uint32_t losses;
+    bool audio;  // a frame of the microphone's, sent as binary; else a message, as text
+} outgoing_t;
 
 static const char *TAG = "link";
 static const settings_t *s_settings;
@@ -50,7 +81,10 @@ static TaskHandle_t s_listener;
 static esp_websocket_client_handle_t s_client;
 static MessageBufferHandle_t s_inbox;
 static StaticMessageBuffer_t s_inbox_buffer;
-// The WebSocket's task's, and the bindle's: a message's kind, then what it holds.
+static RingbufHandle_t s_outbox;
+static StaticRingbuffer_t s_outbox_buffer;
+// The WebSocket's task's (and the sender's, to say the link is lost), and the bindle's: a
+// message's kind, then what it holds.
 static char *s_hello;  // written once, in PSRAM: the same for every connection
 static uint8_t s_putting[1 + LINK_MOST];
 static uint8_t s_taking[1 + LINK_MOST];
@@ -64,70 +98,30 @@ static uint8_t s_half;
 static bool s_has_half;
 // The connection failed on Hobo's certificate, as the next LINK_LOST is to say.
 static uint8_t s_refused;
-// The tick by which the bindle's task gives up the send it is in, or 0 while it is in none.
-// It takes nothing from the inbox meanwhile, and a send that fails waits, to say so, for the
-// lock the WebSocket's task holds while it hands on what Hobo sent, or that the link is lost:
-// room in the inbox is waited for no longer than the send is given (to say the link is lost,
-// not at all), or each task would wait for the other for ever.
-static volatile TickType_t s_sending_until;
-// That the link is lost, when there was no room in the inbox to say so: told by link_receive
-// once the bindle has taken what came before it. 0 if not, else 1 + the byte LINK_LOST holds.
-static volatile uint8_t s_lost;
+// Links lost, as told in the inbox, and of those, how many the bindle has taken
+// (link_receive): each counted by the task that writes it alone.
+static volatile uint32_t s_losses;
+static uint32_t s_losses_told;
+// Frames of audio put in the outbox, by the bindle, and taken out, by the sender: what is
+// between the two is what waits.
+static volatile uint32_t s_audio_in, s_audio_out;
+// The bindle's: audio has been dropped, as has been said, since the sender last caught up.
+static bool s_dropping;
 
-// Whether there is room in the inbox for `length` bytes of audio, and what is kept for the
-// messages after it, within `wait`: a message buffer waits for room for what is sent alone.
-static bool room_for_audio(size_t length, TickType_t wait) {
-    // Each item takes its length too, as FreeRTOS keeps it.
-    size_t needed = sizeof(configMESSAGE_BUFFER_LENGTH_TYPE) + 1 + length + KEPT_FOR_MESSAGES;
-    TickType_t start = xTaskGetTickCount();
-    while (xMessageBufferSpacesAvailable(s_inbox) < needed) {
-        if (xTaskGetTickCount() - start >= wait) {
-            return false;
-        }
-        vTaskDelay(AUDIO_SLICE);
-    }
-    return true;
-}
-
-// Hand on what s_putting holds: its kind, then `length` bytes.
+// Hand on what s_putting holds: its kind, then `length` bytes. In the WebSocket's task, or in
+// the sender's when a send fails and the link is lost, each under the client's lock, which
+// the client dispatches its events under: one writes to the inbox at a time, as a message
+// buffer needs.
 static void put_in(size_t length) {
-    // That the link is lost is never dropped: the bindle would take what follows for the
-    // same connection. The rest is, if the bindle does not take it in time: audio first, as
-    // it leaves room for the messages (KEPT_FOR_MESSAGES).
-    bool lost = s_putting[0] == LINK_LOST;
-    bool audio = s_putting[0] == LINK_AUDIO;
-    bool in;
-    if (xTaskGetCurrentTaskHandle() == s_listener) {
-        // A send of its own failed, and it alone takes from the inbox.
-        in = (!audio || room_for_audio(length, 0))
-             && xMessageBufferSend(s_inbox, s_putting, 1 + length, 0) != 0;
-    } else if (lost) {
-        // Waited for only while the bindle is in no send, looked at again a slice at a time:
-        // a send it begins as this waits, and that fails, waits for the lock this task holds.
-        do {
-            in = xMessageBufferSend(s_inbox, s_putting, 1 + length, LOST_SLICE) != 0;
-        } while (!in && !s_sending_until);
-    } else {
-        TickType_t wait = WAIT;
-        TickType_t until = s_sending_until;
-        if (until) {
-            int32_t left = (int32_t)(until - xTaskGetTickCount());
-            wait = left <= 0 ? 0 : (TickType_t)left < wait ? (TickType_t)left : wait;
-        }
-        in = audio ? room_for_audio(length, wait)
-                         && xMessageBufferSend(s_inbox, s_putting, 1 + length, 0) != 0
-                   : xMessageBufferSend(s_inbox, s_putting, 1 + length, wait) != 0;
-    }
-    if (!in) {
-        if (lost) {
-            s_lost = 1 + s_putting[1];
-            ESP_LOGW(TAG, "the link is lost: the bindle is told once it has taken what came "
-                     "before");
-        } else if (audio) {
-            ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: some of it is lost");
-        } else {
-            ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: a message is lost");
-        }
+    static const char *const KINDS[] = {"a message", "some of the reply",
+                                        "word that the link is lost"};
+    link_kind_t kind = s_putting[0];
+    if (!xMessageBufferSend(s_inbox, s_putting, 1 + length, WAIT)) {
+        ESP_LOGE(TAG, "the bindle is not taking what Hobo sends: %s is lost", KINDS[kind]);
+    } else if (kind == LINK_LOST) {
+        // Once it is in: counted before, a loss the bindle was never told of would keep all
+        // it says from being sent.
+        s_losses++;
     }
     xTaskNotifyGive(s_listener);
 }
@@ -158,6 +152,45 @@ static void hand_on_audio(const uint8_t *data, size_t length, int offset) {
     s_has_half = total & 1;
     if (s_has_half) {
         s_half = data[length - 1];
+    }
+}
+
+// Whether what `out` says is for the link that is up: none has been lost since it was said
+// that the bindle had not been told of.
+static bool for_this_link(const outgoing_t *out) {
+    return (int32_t)(out->losses - s_losses) >= 0 && esp_websocket_client_is_connected(s_client);
+}
+
+// The sender's task: what the bindle said, in order, sent as the network takes it. A send that
+// fails takes the client's lock, which its own task receives under, to say the link is lost:
+// it waits at most for what that task is handing on, which the bindle takes at once.
+static void send_all(void *arg) {
+    (void)arg;
+    for (;;) {
+        size_t length = 0;
+        outgoing_t *out = xRingbufferReceive(s_outbox, &length, portMAX_DELAY);
+        if (!out) {
+            continue;
+        }
+        const char *data = (const char *)(out + 1);
+        length -= sizeof(*out);
+        bool audio = out->audio;
+        // A send that fails with the link still up waited WAIT for the lock the client's own
+        // task holds while it pings, or answers Hobo's ping. A message is sent again, as Hobo
+        // never hears a `wake` dropped, and the bindle waits half a minute for its answer; a
+        // frame of audio is not, as the frames after it are worth more.
+        while (for_this_link(out)) {
+            int sent = audio ? esp_websocket_client_send_bin(s_client, data, length, WAIT)
+                             : esp_websocket_client_send_text(s_client, data, length, WAIT);
+            if (sent >= 0 || audio) {
+                break;
+            }
+            vTaskDelay(RETRY);
+        }
+        vRingbufferReturnItem(s_outbox, out);
+        if (audio) {
+            s_audio_out++;
+        }
     }
 }
 
@@ -254,6 +287,17 @@ bool link_start(const settings_t *s, TaskHandle_t listener) {
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
     }
     s_inbox = xMessageBufferCreateStatic(INBOX_BYTES, storage, &s_inbox_buffer);
+    uint8_t *outbox = heap_caps_malloc(OUTBOX_BYTES, MALLOC_CAP_SPIRAM);
+    if (!outbox) {
+        ESP_LOGE(TAG, "no PSRAM for what goes to Hobo");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
+    s_outbox = xRingbufferCreateStatic(OUTBOX_BYTES, RINGBUF_TYPE_NOSPLIT, outbox,
+                                       &s_outbox_buffer);
+    if (xTaskCreate(send_all, "sender", SENDER_STACK, NULL, SENDER_PRIORITY, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the task that sends to Hobo");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
     write_hello();
     // Hobo refuses a connection with an Origin header, as a browser's page would send:
     // this client sends none.
@@ -285,15 +329,6 @@ bool link_start(const settings_t *s, TaskHandle_t listener) {
 
 bool link_receive(link_item_t *item) {
     size_t length = xMessageBufferReceive(s_inbox, s_taking, sizeof(s_taking), 0);
-    uint8_t lost = s_lost;
-    if (!length && lost) {
-        // A loss there was no room to say, now that what came before it has been taken, and
-        // before what the next connection brings: it is made reconnect_timeout_ms after.
-        s_lost = 0;
-        s_taking[0] = LINK_LOST;
-        s_taking[1] = lost - 1;
-        length = 2;
-    }
     if (!length) {
         return false;
     }
@@ -301,31 +336,57 @@ bool link_receive(link_item_t *item) {
     item->length = length - 1;
     memcpy(item->data, s_taking + 1, item->length);
     item->data[item->length] = '\0';
+    if (item->kind == LINK_LOST) {
+        s_losses_told++;  // what the bindle says from now on is not for the link that was lost
+    }
     return true;
 }
 
-// Send `length` bytes of `data`, as text or as binary, in the bindle's task.
-static bool send_to_hobo(const char *data, size_t length, bool text) {
+// Put what the bindle says in the outbox, for the sender, at once: never waiting for room.
+static bool say(const void *data, size_t length, bool audio) {
     if (!esp_websocket_client_is_connected(s_client)) {
+        return false;  // nothing to send it on: LINK_LOST is on its way, or has come
+    }
+    if (length > FRAME_BYTES) {
+        ESP_LOGE(TAG, "too long to send to Hobo: %u bytes", (unsigned)length);
         return false;
     }
-    // As long as the WebSocket's task waits for room in the inbox meanwhile: WAIT for the
-    // lock on sending, and WAIT for the network to take it. The send itself can take longer,
-    // as each write waits up to network_timeout_ms: the audio that comes then and does not
-    // fit is dropped, and the messages have the room kept for them (KEPT_FOR_MESSAGES).
-    s_sending_until = (xTaskGetTickCount() + 2 * WAIT) | 1;
-    int sent = text ? esp_websocket_client_send_text(s_client, data, length, WAIT)
-                    : esp_websocket_client_send_bin(s_client, data, length, WAIT);
-    s_sending_until = 0;
-    return sent >= 0;
+    void *item = NULL;
+    if (!audio || s_audio_in - s_audio_out < OUTBOX_AUDIO) {
+        xRingbufferSendAcquire(s_outbox, &item, sizeof(outgoing_t) + length, 0);
+    }
+    if (!item) {
+        if (!audio) {
+            // Audio leaves room for the messages: they fill it only on a link held up for
+            // longer than it is kept (KEPT_FOR_MESSAGES).
+            ESP_LOGE(TAG, "the network is holding up what the bindle sends: a message is lost");
+        } else if (!s_dropping) {
+            ESP_LOGW(TAG, "the network is holding up what the bindle sends: dropping the "
+                     "microphone's audio");
+        }
+        s_dropping = s_dropping || audio;
+        return false;
+    }
+    outgoing_t *out = item;
+    out->losses = s_losses_told;
+    out->audio = audio;
+    memcpy(out + 1, data, length);
+    xRingbufferSendComplete(s_outbox, item);
+    if (audio) {
+        // Once the sender has caught up, more dropped is said again; until then not, as on
+        // a slow link a frame now and then fits, between those dropped.
+        s_dropping = s_dropping && s_audio_in != s_audio_out;
+        s_audio_in++;
+    }
+    return true;
 }
 
 bool link_send(const char *message) {
-    return send_to_hobo(message, strlen(message), true);
+    return say(message, strlen(message), false);
 }
 
 bool link_send_audio(const int16_t *pcm, size_t samples) {
-    return send_to_hobo((const char *)pcm, samples * sizeof(int16_t), false);
+    return say(pcm, samples * sizeof(int16_t), true);
 }
 
 void link_stop(void) {

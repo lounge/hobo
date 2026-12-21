@@ -3,7 +3,7 @@ idf_component_register(
          "lights.c" "wake_word.cc" "features.c"
     INCLUDE_DIRS "."
     REQUIRES nvs_flash esp_wifi esp_netif esp_eth esp_event esp_partition esp_app_format json
-             esp_timer esp_driver_uart esp_websocket_client esp-tflite-micro
+             esp_timer esp_driver_uart esp_ringbuf esp_websocket_client esp-tflite-micro
              esp-micro-speech-features led_strip
     EMBED_FILES "command.pcm" "wake.pcm")
 

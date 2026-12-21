@@ -64,17 +64,17 @@ SILENCE = bytes(FRAME_BYTES)
 VOICE = b"\x01\x00" * 2400  # what the stand-in for the voice says for any sentence: 0.1 s
 LONG = b"\x01\x00" * 24000 * 3  # or, for a reply to talk over, 3 s
 LONGER = b"\x01\x00" * 24000 * 6  # or, for one longer than Hobo sends ahead, 6 s
-# A reply that fills the board's inbox for what Hobo sends (link.c) when its way up stalls,
-# in pieces of 3850 bytes (pipeline.SPEAK_CHUNK_MS), and is still coming then: 120 s. What the
-# board sends fills QEMU's buffers and this machine's for some 25 s before a send of its own
-# is held up, and a reply of 40 s had all been sent by then, 20 s ahead.
-FILLING_RATE = 19250
-LONGEST = b"\x01\x00" * FILLING_RATE * 120
+# A reply still coming when the board's way up stalls and the link is lost for it, some 30 s
+# in: what the board sends fills QEMU's buffers and this machine's for some 25 s before a send
+# of its own is held up. 120 s, with time to spare.
+LONGEST = b"\x01\x00" * 24000 * 120
 TOKEN = "the test Hobo's token"
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
 STATE = re.compile(r"bindle: (offline|idle|listening|waiting|speaking)\s*$")
 MEMORY = re.compile(r"memory free: (\d+) bytes inside, \d+ at the least, and (\d+) in PSRAM; "
                     r"stacks never used:(.*)")
+TASKS = {"main", "websocket_task", "sender", "speaker", "microphone", "lights"}  # sized by hand
+HOLDS = re.compile(r"\((\d+)\) bindle: holding the reply")
 # QEMU's network reaches this machine's 127.0.0.1 at 10.0.2.2, so Hobo listens on this
 # machine alone, with a certificate for that address.
 HOBO_AT = "10.0.2.2"
@@ -498,30 +498,44 @@ async def test_a_board_lasts_through_long_replies_and_hobo_going_away(firmware, 
     free = [MEMORY.search(line).groups() for line in memory]
     inside, psram = [int(f[0]) for f in free], [int(f[1]) for f in free]
     assert inside[1] - inside[-1] < 512 and psram[1] - psram[-1] < 512, "\n".join(memory)
-    # And no task's stack came within half a kilobyte of overflowing.
-    stacks = {task: int(left) for task, left in re.findall(r" (\S+) (\d+)", free[-1][2])}
-    assert {"main", "websocket_task", "speaker", "microphone", "lights"} <= stacks.keys()
+    # And no task's stack came within half a kilobyte of overflowing; nor, below, the
+    # sender's when a send of its own failed and it said that the link was lost.
+    stacks = _stacks(free[-1][2])
+    assert TASKS <= stacks.keys()
     assert min(stacks.values()) >= 512, stacks
 
-    # Its way up stalled while the reply kept coming. A send of its own failed, and waited
-    # to say so for the lock the client's task held, until that task found the link lost,
-    # with the inbox full of audio. Neither task waited for the other for ever, and the board
-    # came back to Hobo. What did not fit of the reply was dropped, and no message, as audio
-    # leaves room for them (link.c): a `speak_end` dropped with the audio left a board waiting
-    # half a minute for a reply that had ended. Here a message is seldom the one left waiting
-    # for room, as a small one fits where audio does not: this holds that none is lost, more
-    # than it shows how one was.
-    assert "the bindle is not taking what Hobo sends: some of it is lost" in stalled
+    # Its way up stalled while the reply kept coming. What the bindle said waited for the
+    # sender (link.c), whose last send the network held up for as long as a send is waited
+    # for (2 s): more of the microphone's audio came meanwhile than is kept for it, and that
+    # was dropped, said once, and no message. Then the send failed, rather than waiting for
+    # ever, the link was taken for lost, and the board came back over a new connection.
+    lost = stalled.index("the connection to Hobo was lost")
+    assert "dropping the microphone's audio" in stalled[:lost]
     assert "a message is lost" not in stalled
     assert "esp_transport_write() returned" in stalled
     assert stalled.count("the connection to Hobo was lost") == 1
-    # And what Hobo said besides the reply went on reaching the bindle meanwhile, all of it:
-    # each `pause` with the `resume` after it.
-    lost = stalled.index("the connection to Hobo was lost")
-    assert stalled.rindex("holding the reply", 0, lost) > stalled.index(
-        "the bindle is not taking what Hobo sends")
+    assert stalled.count("link: connected to") == 2
+    # The bindle's own task waited for none of it, where it once waited in each send of its
+    # own: it took each frame the microphone heard in time (audio.c says when it does not),
+    # and all Hobo sent, none of which was dropped (link.c says when it is).
+    assert "the bindle is not taking what the microphone hears" not in stalled[:lost], stalled
+    assert "the bindle is not taking what Hobo sends" not in stalled
+    # And what Hobo said besides the reply went on reaching the bindle until the link was
+    # lost, all of it: each `pause` with the `resume` after it, the last of them in the
+    # seconds before. The client's own task, which reads what Hobo sends, can wait as long as
+    # a send does for the lock the sender holds, to ping, and reads nothing meanwhile.
     said = re.findall(r"holding the reply|playing on", stalled[:lost])
     assert all(one != next_ for one, next_ in pairwise(said)), said
+    lost_at = int(re.search(r"\((\d+)\) bindle: turn \d+: the connection to Hobo was lost",
+                            stalled).group(1))
+    assert lost_at - int(HOLDS.findall(stalled[:lost])[-1]) < 3000, stalled
+    stacks = _stacks(MEMORY.findall(stalled)[-1][2])
+    assert TASKS <= stacks.keys() and min(stacks.values()) >= 512, stacks
+
+
+def _stacks(never_used: str) -> dict[str, int]:
+    """What the log says of each task's stack that it never used, in bytes, by task."""
+    return {task: int(left) for task, left in re.findall(r" (\S+) (\d+)", never_used)}
 
 
 @asynccontextmanager
@@ -580,9 +594,9 @@ async def _relay(port: int):
 
 async def _a_way_up_that_stalls(firmware, tmp_path, authority):
     """A board whose way up to Hobo stalls during a long reply, while the reply goes on
-    coming: a send of its own fails, and waits to say so, as more of the reply comes than
-    its inbox holds and the link is lost. Its log."""
-    hobo = _hobo(["what time is it"], voice=LONGEST, rate=FILLING_RATE)
+    coming: a send of its own is held up, and fails, and the link is lost. Its log, until it
+    is back and idle."""
+    hobo = _hobo(["what time is it"], voice=LONGEST)
     async with (listen(hobo.engine, "127.0.0.1", 0, authority.tls) as server,
                 _relay(server.sockets[0].getsockname()[1]) as relay):
         flash = _flash(firmware, "qemu-stall", authority.folder, f"wss://{HOBO_AT}:{relay.port}")
@@ -591,16 +605,15 @@ async def _a_way_up_that_stalls(firmware, tmp_path, authority):
             await on_board.type("wake")
             await on_board.until("bindle: speaking")
             relay.stall()
-            # Hobo says more than the reply meanwhile, as when someone talks over it: a
-            # message is not to be dropped with the audio once the inbox is full of that.
+            # Hobo says more than the reply meanwhile, as when someone talks over it: none of
+            # it is to be dropped, nor to wait for the board's own sends.
             [session] = hobo.engine.sessions.values()
             talking = asyncio.create_task(_talking_over(session))
             try:
-                await on_board.until("esp_transport_write() returned", 60)
-                await on_board.until("the connection to Hobo was lost", 30)
+                await on_board.until("the connection to Hobo was lost", 90)
             finally:
                 talking.cancel()
-            await on_board.until("bindle: idle", 60)  # back, over a new connection
+            await on_board.until("memory free", 60)  # back and idle, over a new connection
     return on_board.log
 
 

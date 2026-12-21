@@ -1,6 +1,7 @@
 // The link to Hobo: one WebSocket over TLS, speaking the protocol in packages/protocol,
 // whose module docstring is the spec. What Hobo sends is handed on in the order it came, for
-// the bindle to take in its own task (link_receive); what it says goes back with link_send.
+// the bindle to take in its own task (link_receive); what it says (link_send) is sent in the
+// order it said it by a task of the link's own, so that the bindle never waits on the network.
 #pragma once
 
 #include <stdbool.h>
@@ -28,13 +29,17 @@ typedef struct {
 
 // Connect, say hello, and stay connected, connecting again whenever the link is lost. Each
 // thing Hobo sends is told to `listener` with a task notification. At startup: it stops the
-// board if there is no memory for what comes in. False, having said what to do, if Hobo's
-// address in the settings is not one the client can use.
+// board if there is no memory for what comes in and goes out. False, having said what to do,
+// if Hobo's address in the settings is not one the client can use.
 bool link_start(const settings_t *s, TaskHandle_t listener);
-// The next thing that came from Hobo, if there is one.
+// The next thing that came from Hobo, if there is one. In the listener's task, as are the two
+// below.
 bool link_receive(link_item_t *item);
-// Send a message, or a frame of the microphone's audio. False if it could not be sent: the
-// link is lost, and LINK_LOST is on its way.
+// Send a message, or a frame of the microphone's audio, of a frame's bytes at most: queued, to
+// be sent in turn, and returns at once. False if it is dropped: the link is lost (LINK_LOST
+// is on its way, or has come), or the network has held up what was sent before it for so long
+// that there is no room for audio. What was said before a LINK_LOST that the listener has not
+// yet taken is not sent: it was for the link that was lost, not the next.
 bool link_send(const char *message);
 bool link_send_audio(const int16_t *pcm, size_t samples);
 // Disconnect, for good.
