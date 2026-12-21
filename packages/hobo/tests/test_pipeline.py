@@ -590,49 +590,6 @@ async def test_the_wake_word_over_a_command_still_being_answered_ends_that_one()
     assert [turn for _, turn in kinds] == sorted(turn for _, turn in kinds)
 
 
-def test_what_cuts_in_on_a_reply_without_the_wake_word():
-    for text in ("Stop.", "Shut up!", "Okay, stop.", "Stop, stop.", "No.", "Be quiet"):
-        assert cuts_in(text) == "", text
-    assert cuts_in("No, I meant Gothenburg.") == "I meant Gothenburg."
-    assert cuts_in("Stop, what is the weather?") == "what is the weather?"
-    assert cuts_in("Okay, never mind, turn on the lights") == "turn on the lights"
-    # Talk in the room is not for the assistant.
-    for text in ("I think it lies on islands.", "Stockholm", "Nobody stop me", "Notable."):
-        assert cuts_in(text) is None, text
-    # Nor what begins as a "no" and is said to someone: cut at the "no", "way!" and
-    # "problem." were commands for the model.
-    for text in ("No way!", "No problem.", "Okay, no worries, I'll do it.", "No kidding."):
-        assert cuts_in(text) is None, text
-    # "Wait" said longer is a "wait", and what comes after it the command.
-    assert cuts_in("Wait a minute.") == "" and cuts_in("Wait a second!") == ""
-    assert cuts_in("Wait a minute, what's the time?") == "what's the time?"
-
-
-def test_a_command_that_begins_with_stop_is_kept_whole():
-    # It was "the music" that the model was asked, and "the timer".
-    for text in ("Stop the music.", "Cancel my alarm", "Okay, stop playing music",
-                 "Hobo, stop the music."):
-        assert cuts_in(text) == text.removeprefix("Hobo, "), text
-    # Said apart, the lead-in is still only that; and "stop stop" is no command.
-    assert cuts_in("Cancel. Play some jazz.") == "Play some jazz."
-    assert cuts_in("Stop stop.") == "" and cuts_in("Cancel, stop.") == ""
-
-
-def test_what_follows_a_lead_in_is_cut_where_its_words_end_and_not_at_a_space():
-    # "7:30" is two words, as "AC/DC" and "twenty-five" are. Counted by the spaces, what
-    # followed was cut from the wrong place, or the whole of it was looked at again, for
-    # ever: "no, make it 7:30" said over a reply broke the turn, or kept the reply held.
-    assert cuts_in("No, make it 7:30.") == "make it 7:30."
-    assert cuts_in("Wait, it's 3.5 degrees") == "it's 3.5 degrees"
-    assert cuts_in("Stop, play AC/DC") == "play AC/DC"
-    assert cuts_in("No, set alarms at 7:30 and 8:15.") == "set alarms at 7:30 and 8:15."
-    assert cuts_in("No, wait, the twenty-five minute timer") == "the twenty-five minute timer"
-    assert cuts_in("Hobo, no, set it to 7:30") == "set it to 7:30"
-    assert cuts_in("Okay,Hobo, turn on the lights") == "turn on the lights"
-    assert cuts_in("Stop—what's the time?") == "what's the time?"
-    assert cuts_in("Stop the music at 7:30") == "Stop the music at 7:30"
-
-
 async def test_stop_the_music_said_after_the_wake_word_over_a_reply_is_asked_whole():
     session, _, assistant = _session("Stop the music.", "Okay.", ["end"])
     await session.on_wake(interrupted=True, turn=2)

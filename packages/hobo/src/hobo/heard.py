@@ -94,16 +94,14 @@ def declines(text: str) -> bool:
     return " ".join(words) in NO | NOTHING
 
 
-# Said first over a reply, these cut it off too, with something else to say after:
-# "no, I meant Gothenburg". The longer before the shorter they begin with.
+# Said first over a reply, these cut it off too, with something else to say after, said
+# apart from it: "no, I meant Gothenburg". The longer before the shorter they begin with.
 LEAD = ("shut up", "never mind", "stop", "no", *WAIT_A, "wait", "cancel", "hush")
-# These begin as a "no" does, and are said to someone in the room, not to the assistant.
-# Cut at the "no", "No way!" and "No problem." over a reply were each a command for the
-# model: "way!" and "problem.".
-EXCLAIMED = ("no way", "no problem", "no problems", "no worries", "no kidding", "no doubt",
-             "no wonder", "no idea")
-# Of these, a lead-in run straight into what follows is part of a command: "stop the
-# music", "cancel my alarm". Only one said apart ("stop, what's the weather?") is cut off.
+# Run straight into what follows, a lead-in is a word of what is said, and what follows
+# no command of its own (`cuts_in`). Of these it is a command, all of it: "stop the music",
+# "cancel my alarm". Of the others it is said to someone in the room: "no way", "no
+# problem", "wait for me". Cut at the lead-in, "way!" and "problem." were each a command
+# for the model, and a list of such phrases was one more each time.
 TAKES_AN_OBJECT = {"stop", "cancel"}
 
 
@@ -133,15 +131,14 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     word, interrupts it. None: it does not, and is not for the assistant. "": it asks
     for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
     as far as it was heard, or all of it for a command that begins with "stop" or
-    "cancel" ("stop the music").
+    "cancel" ("stop the music"). What came after is carried on as a command only where
+    it could stand as one: said apart from the lead-in, as Whisper writes a pause, and
+    more than a filler.
     `unfinished` is for what someone has said so far, while they are still talking."""
     words = bare(text).split()
     while words and words[0] in POLITE - {"no"}:
         words = words[1:]
     if unfinished and words and words[0] in UNSURE:
-        return None
-    said = " ".join(words)
-    if any(said == e or said.startswith(e + " ") for e in EXCLAIMED):
         return None
     if is_stop(text, interrupting=True):
         return ""
@@ -158,14 +155,18 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
             # shorter than `text`, so that looking at it again comes to an end.
             end = _after(text, len(bare(text).split()) - len(words) + len(lead.split()))
             rest = text[end:].lstrip(PAUSE + " ")
-            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen"
+            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen", "no no"
             if again == "":
                 return ""
             # Whisper writes a comma, or a full stop, where the voice paused.
             apart = bool(text[end:len(text) - len(rest)].strip())
             if lead in TAKES_AN_OBJECT and not apart:
                 return text  # "stop the music" is that, and not "the music"
-            return again if again is not None else rest if is_command(rest) else ""
+            if again is not None:
+                return again
+            if not apart:
+                return None  # "no way", "no problem at all", "wait for me"
+            return rest if is_command(rest) else ""
     return None
 
 

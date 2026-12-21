@@ -1,0 +1,62 @@
+"""What is said over a reply without the wake word, and what of it is carried on as a
+command (`heard.cuts_in`): one table, each case with what went wrong without it."""
+
+import pytest
+from hobo.heard import cuts_in
+
+# What was heard, and what `cuts_in` makes of it: None, not for the assistant; "", quiet
+# and nothing more; otherwise the command carried on.
+CUTS_IN = [
+    # Quiet, and nothing more.
+    ("Stop.", ""), ("Shut up!", ""), ("Okay, stop.", ""), ("Stop, stop.", ""), ("No.", ""),
+    ("Be quiet", ""), ("No, thanks.", ""), ("No, no.", ""),
+    # "Wait" said longer is a "wait", and what comes after it the command. Cut at the
+    # "wait", "Wait a minute." was "a minute." for the model, which could set a timer of it.
+    ("Wait a minute.", ""), ("Wait a second!", ""),
+    ("Wait a minute, what's the time?", "what's the time?"),
+    # Said apart from the lead-in, what follows is a command, or a correction.
+    ("No, I meant Gothenburg.", "I meant Gothenburg."),
+    ("Stop, what is the weather?", "what is the weather?"),
+    ("Okay, never mind, turn on the lights", "turn on the lights"),
+    ("No, the kitchen.", "the kitchen."),
+    ("Stop—what's the time?", "what's the time?"),
+    ("No, no, the kitchen", "the kitchen"),
+    # A lead-in run straight into what follows is a word of what is said. Of "stop" and
+    # "cancel", a command, all of it: it was "the music" that the model was asked, and
+    # "the timer".
+    ("Stop the music.", "Stop the music."), ("Cancel my alarm", "Cancel my alarm"),
+    ("Okay, stop playing music", "Okay, stop playing music"),
+    ("Stop the music at 7:30", "Stop the music at 7:30"),
+    # Said apart, the lead-in is still only that; and "stop stop" is no command.
+    ("Cancel. Play some jazz.", "Play some jazz."), ("Stop stop.", ""), ("Cancel, stop.", ""),
+    # Of the others, said to someone in the room: cut at the "no", "way!" and "problem."
+    # were commands for the model, and a list of such phrases grew by one each time.
+    ("No way!", None), ("No problem.", None), ("Okay, no worries, I'll do it.", None),
+    ("No kidding.", None), ("No rush.", None), ("No problem at all, take your time.", None),
+    ("No idea what he meant.", None), ("Wait for me!", None), ("Wait up.", None),
+    ("Never mind him.", None),
+    # As often said to someone in the room ("coffee?") as to the assistant, which "stop"
+    # still stops.
+    ("No thanks.", None),
+    # Talk in the room is not for the assistant.
+    ("I think it lies on islands.", None), ("Stockholm", None), ("Nobody stop me", None),
+    ("Notable.", None),
+    # What follows a lead-in is cut where its words end, not at a space: "7:30" is two
+    # words, as "AC/DC" and "twenty-five" are. Counted by the spaces, it was cut from the
+    # wrong place, or looked at again for ever: "no, make it 7:30" broke the turn.
+    ("No, make it 7:30.", "make it 7:30."),
+    ("Wait, it's 3.5 degrees", "it's 3.5 degrees"),
+    ("Stop, play AC/DC", "play AC/DC"),
+    ("No, set alarms at 7:30 and 8:15.", "set alarms at 7:30 and 8:15."),
+    ("No, wait, the twenty-five minute timer", "the twenty-five minute timer"),
+    # The assistant's name first: what follows is for it, run straight in or not.
+    ("Hobo, stop the music.", "stop the music."),
+    ("Hobo, no, set it to 7:30", "set it to 7:30"),
+    ("Okay,Hobo, turn on the lights", "turn on the lights"),
+    ("Hobo, no way.", "no way."),
+]
+
+
+@pytest.mark.parametrize("text, expected", CUTS_IN)
+def test_what_cuts_in_on_a_reply_and_what_is_carried_on(text, expected):
+    assert cuts_in(text) == expected
