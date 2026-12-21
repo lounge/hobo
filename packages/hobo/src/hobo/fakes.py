@@ -1,5 +1,5 @@
 """The pretend home: stand-ins for the lights, the speakers, Spotify, the internet,
-the camera and the timers, that record what was asked of them.
+the camera, the timers, the calendar and the phone, that record what was asked of them.
 
 Used by the tests, by `hobo-cli --dry-run`, and by `hobo-eval` so models can
 be compared without touching the real home.
@@ -8,6 +8,7 @@ be compared without touching the real home.
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -397,17 +398,19 @@ def _recorded(tool, log: list, made=None):
     return replace(tool, handler=handler)
 
 
-def fake_info(log: list) -> list:
-    """The information tools over the pretend internet, each call recorded in `log`."""
+def fake_info(log: list) -> tuple:
+    """The information tools over the pretend internet, each call recorded in `log`; and
+    what serves them, for the address of what was read (`read_last`)."""
     from .config import WeatherConfig
     from .tools.info import Info
 
     info = Info(WeatherConfig(59.33, 18.07), FAKE_FEEDS, fetch=fake_fetch)
-    return [_recorded(tool, log) for tool in info.tools()]
+    return info, [_recorded(tool, log) for tool in info.tools()]
 
 
-def fake_vision(log: list) -> list:
-    """The tool that looks, with a camera and a model that always see the same."""
+def fake_vision(log: list) -> tuple:
+    """The tool that looks, with a camera and a model that always see the same; and what
+    keeps its pictures, for the phone (`taken`)."""
     from .config import VisionConfig
     from .vision import Vision
 
@@ -419,7 +422,7 @@ def fake_vision(log: list) -> list:
 
     vision = Vision(VisionConfig("pretend"), None, describe=describe)
     vision.see = see
-    return [_recorded(tool, log) for tool in vision.tools()]
+    return vision, [_recorded(tool, log) for tool in vision.tools()]
 
 
 # The bindles of the pretend home, by name, with their rooms.
@@ -453,3 +456,95 @@ def fake_timers(log: list) -> tuple:
 
     return timers, [_recorded(tool, log, made if tool.name == "set_timer" else None)
                     for tool in timers.tools()]
+
+
+class FakeICloud:
+    """A pretend iCloud's calendars, with events dated from `now`: what `Calendars` asks of
+    `ICloud`, blocking as it does. Added events are noted in `log`, as `add_event`."""
+
+    def __init__(self, log: list | None = None, now: datetime | None = None) -> None:
+        from .tools.calendars import Event
+
+        self.log = log if log is not None else []
+        now = now or datetime.now()
+        today = datetime.combine(now.date(), datetime.min.time())
+
+        def at(days: int, hour: float, minutes: int = 60) -> tuple[datetime, datetime]:
+            start = today + timedelta(days=days, hours=hour)
+            return start, start + timedelta(minutes=minutes)
+
+        # One going on now, whenever the pretend home is started: for the dashboard.
+        started = now.replace(minute=0, second=0, microsecond=0)
+        thursday = (3 - today.weekday()) % 7
+        self.held: dict[str, list] = {
+            "Home": [
+                Event("Dentist", *at(0, 9), "Home", place="Main Street 12",
+                      notes="Bring the insurance card."),
+                Event("Video call with Sam", started, started + timedelta(hours=1), "Home"),
+                Event("Lunch with Anna", *at(1, 12), "Home", place="Café Lilla"),
+                Event("Dinner at Bob's", *at(3, 19, 180), "Home", attendees=["Bob"]),
+            ],
+            "Family": [
+                Event("Anna's birthday", today + timedelta(days=2), today + timedelta(days=3),
+                      "Family", all_day=True),
+            ],
+            "Work": [Event("Football practice", *at(thursday + 7 * week, 18.5), "Work")
+                     for week in range(13)],
+        }
+
+    def calendars(self) -> list:
+        from .tools.calendars import Calendar
+
+        return [Calendar(name, f"https://caldav.example/{name.lower()}/") for name in self.held]
+
+    def read(self, calendar, start: datetime, end: datetime) -> list:
+        return [e for e in self.held[calendar.name] if e.during(start, end)]
+
+    def add(self, calendar, event) -> None:
+        self.held[calendar.name].append(event)
+        # The title in small letters: the model writes "Lunch with Anna" or "lunch with Anna".
+        self.log.append(("add_event", calendar.name, {
+            "title": event.title.lower(), "day": event.start.date(), "all_day": event.all_day,
+            "at": "" if event.all_day else f"{event.start:%H:%M}",
+            "minutes": round((event.end - event.start).total_seconds() / 60)}))
+
+
+def fake_calendars(log: list, now: datetime | None = None) -> tuple:
+    """The calendar over a pretend iCloud, and its tools, each question noted in `log` with
+    the day it was settled to be (`on`; None for one found by its title). Its copy of the
+    coming week is read by `Calendars.run`, which Hobo runs: until then each question reads
+    the pretend iCloud."""
+    from dataclasses import replace
+
+    from .timer_words import tidy
+    from .tools.base import utterance
+    from .tools.calendars import Calendars, day_said
+
+    calendar = Calendars(FakeICloud(log, now), now=lambda: now or datetime.now())
+
+    def asked(tool):
+        async def handler(**arguments) -> str:
+            result = await tool.handler(**arguments)
+            on = None if tidy(arguments.get("find")) else day_said(
+                tidy(arguments.get("day") or ""), calendar.now().date(), utterance.get())[0]
+            log.append(("info", tool.name, {**arguments, "on": on}))
+            return result
+
+        return replace(tool, handler=handler)
+
+    return calendar, [asked(t) if t.name == "calendar_events" else t for t in calendar.tools()]
+
+
+FAKE_PHONE = "+46 70 000 00 00"
+
+
+def fake_phone(log: list, link=str) -> tuple:
+    """The tool that sends to the user's phone, noting in `log` what it sent, a picture as
+    "[picture]" before the text; and the phone, for the pictures to be given to."""
+    from .tools.messages import Phone
+
+    async def send(text: str, to: str, picture: bytes = b"") -> None:
+        log.append(("send_to_phone", to, f"[picture] {text}".strip() if picture else text))
+
+    phone = Phone(FAKE_PHONE, send=send, link=link)
+    return phone, phone.tools()

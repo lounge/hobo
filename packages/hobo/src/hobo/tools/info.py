@@ -21,10 +21,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from ..config import WeatherConfig
-from .base import DAYS, Tool, ToolError, match_name
+from .base import DAYS, Tool, ToolError, asker, match_name, turn_number
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,10 @@ TITLE_CHARS = 200  # a headline is a line, not an article
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 WIKIPEDIA_URL = "https://en.wikipedia.org/w/api.php"
+# Wikipedia's API says it could not answer (too busy, too many asking) with an answer of its
+# own, which had been taken for one with nothing found: asked once more after this.
+WIKIPEDIA_AGAIN_S = 1.0
+WIKIPEDIA_PAGE = "https://en.wikipedia.org/wiki/"  # and the title, for a link to send
 
 SHORT = 600  # characters of an answer that is spoken more or less as it is
 LONG = 4000  # characters of an article the LLM is to summarise
@@ -177,6 +181,10 @@ async def http_get(url: str, params: dict | None = None) -> bytes:
 
     # The thread also stops by itself, at its next read after the deadline.
     return await asyncio.wait_for(asyncio.to_thread(get), FETCH_SECONDS)
+
+
+def _wikipedia(title: str) -> str:
+    return WIKIPEDIA_PAGE + quote(title.replace(" ", "_"))
 
 
 def _cap(text: str, limit: int) -> str:
@@ -449,6 +457,17 @@ class Info:
         self._stories: list[Story] = []  # the headlines as last numbered
         self._stories_at: float | None = None
         self._pages: list[str] = []  # titles of looked-up pages, newest last
+        # The address of the page or the article each bindle had read last, with the turn
+        # (`turn_number`) it was read in: for "send that to my phone" in the turn after.
+        self._read: dict[str, tuple[int, str]] = {}
+
+    def _note_read(self, link: str) -> None:
+        self._read[asker.get()] = (turn_number.get(), link)
+
+    def read_last(self) -> str:
+        """The address of what this bindle's last turn read about, or "" if it read none."""
+        when, link = self._read.get(asker.get(), (0, ""))
+        return link if when and when == turn_number.get() - 1 else ""
 
     async def _get(self, what: str, url: str, params: dict | None = None) -> bytes:
         try:
@@ -523,17 +542,30 @@ class Info:
     async def look_up(self, query: str) -> str:
         # A few pages, not the top one: for a question in plain words ("who is the
         # king of Sweden") Wikipedia's search often puts the right page second.
-        pages = (await self._json("Wikipedia", WIKIPEDIA_URL, {
+        params = {
             "action": "query", "format": "json", "generator": "search", "gsrsearch": query,
             "gsrlimit": MATCHES, "prop": "extracts", "exintro": 1, "explaintext": 1,
             "exsentences": 2, "exlimit": MATCHES, "redirects": 1,
-        })).get("query", {}).get("pages", {})
+        }
+        answer = await self._json("Wikipedia", WIKIPEDIA_URL, params)
+        if "error" in answer:
+            await asyncio.sleep(WIKIPEDIA_AGAIN_S)
+            answer = await self._json("Wikipedia", WIKIPEDIA_URL, params)
+        if "error" in answer:
+            error = answer["error"] if isinstance(answer["error"], dict) else {}
+            log.warning("Wikipedia did not answer %r: %s", query, answer["error"])
+            raise ToolError(f"Wikipedia did not answer ({error.get('code') or 'an error'}). Say "
+                            "so; do not answer from memory.", final=True)
+        pages = answer.get("query", {}).get("pages", {})
         found = [p for p in sorted(pages.values(), key=lambda p: p.get("index", 0))
                  if p.get("extract", "").strip()]
         if not found:
+            # What it sent, for when it had something after all.
+            log.info("Wikipedia has nothing on %r: %s", query, json.dumps(answer)[:500])
             raise ToolError(f"Wikipedia has nothing on '{query}'. Say so; do not answer from "
                             "memory.", final=True)
         titles = [p["title"] for p in found]
+        self._note_read(_wikipedia(titles[0]))
         # The best match last, where `read_more` looks first.
         kept = [t for t in self._pages if t not in titles]
         self._pages = [*kept, *reversed(titles)][-PAGES_KEPT:]
@@ -575,6 +607,7 @@ class Info:
             text = next(iter(pages.values()), {}).get("extract", "").strip()
             if not text:
                 raise ToolError(f"Wikipedia has no more on '{found}'.", final=True)
+            self._note_read(_wikipedia(found))
             return _cap(f"{found}:\n{text}", LONG)
         text = ""
         if found.link.startswith(("http://", "https://")):
@@ -587,6 +620,8 @@ class Info:
         text = text if len(text) >= 200 else found.summary
         if not text:
             raise ToolError("Could not read that article.", final=True)
+        if found.link.startswith(("http://", "https://")):
+            self._note_read(found.link)
         return _cap(f"{found.title} ({found.source}):\n{text}", LONG)
 
     async def calculate(self, expression: str) -> str:

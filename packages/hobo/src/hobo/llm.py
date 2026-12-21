@@ -18,9 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .config import ConversationConfig, LLMConfig
-from .heard import asks_one_thing, asks_to_look, awaits_answer, bare, leaves_rude
+from .heard import asks_one_thing, asks_to_look, asks_to_send, awaits_answer, bare, leaves_rude
 from .memory import Memory
-from .tools.base import Tool, ToolError, here, say, utterance
+from .tools.base import Tool, ToolError, answered, called, here, say, turn_number, utterance
 
 log = logging.getLogger(__name__)
 
@@ -281,6 +281,7 @@ class Assistant:
         self._said = ""  # what the user has said in the exchange so far, for the tools
         self._asking = asyncio.Lock()  # one turn at a time: see `ask`
         self._calls = 0  # tool calls made here and not by the model, for their ids (`_call`)
+        self._turns = 0  # how many there have been, for the tools (`turn_number`)
 
     @property
     def system(self) -> str:
@@ -387,6 +388,10 @@ class Assistant:
         tool = self.tools.get(name)
         if not tool:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
+        # Before the first await: a call the model made after this one, in the same message,
+        # starts after it, and so finds it here.
+        if (names := called.get()) is not None:
+            names.append(name)
         speaks = bool(tool.speaks and speak)
         if speaks:
             said: list[str] = []
@@ -471,6 +476,11 @@ class Assistant:
         self._said = f"{self._said} {text}" if answering else text
         utterance.set(self._said)
         here.set(self.room)
+        answered.set(next((m["content"] for m in reversed(self.history)
+                           if m["role"] == "assistant" and m.get("content")), ""))
+        self._turns += 1
+        turn_number.set(self._turns)
+        called.set([])
         if not answering:
             self._forget_asked_before(text)
         before = len(self.history)
@@ -489,6 +499,8 @@ class Assistant:
                 self.rude = False
             elif alone and "look" in self.tools and asks_to_look(text):
                 return await self._look(turn, start, on_text)
+            elif alone and "send_to_phone" in self.tools and asks_to_send(text):
+                return await self._send(turn, start, on_text)
             try:
                 return await self._answer(turn, start, on_text)
             except Exception as e:
@@ -611,6 +623,15 @@ class Assistant:
         await self._found(turn, start, call, groan, hear)
         turn.total = time.perf_counter() - start
         return turn
+
+    async def _send(self, turn: Turn, start: float,
+                    on_text: Callable[[str], None] | None) -> Turn:
+        """Send the reply before to the phone, and have the model say what came of it: it
+        had said it sent what it never did. Tools again only for a failure that it can put
+        right, a picture asked for with none taken."""
+        call = await self._call(turn, start, "send_to_phone", {})
+        return await self._answer(turn, start, on_text,
+                                  allow_tools=not call.ok and not call.final)
 
     def _hearer(self, turn: Turn, start: float,
                 on_text: Callable[[str], None] | None) -> Callable[..., str]:

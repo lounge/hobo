@@ -9,7 +9,8 @@ import openai
 import pytest
 from hobo.config import ConversationConfig, LLMConfig
 from hobo.devices import fake_home
-from hobo.heard import asks_to_look, awaits_answer, leaves_rude
+from hobo.fakes import FAKE_PHONE
+from hobo.heard import asks_to_look, asks_to_send, awaits_answer, leaves_rude
 from hobo.llm import (
     GROANS,
     MAX_ROUNDS,
@@ -106,6 +107,77 @@ async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tool
     assistant.room = ""  # a bindle that has not said: the prompt is as it was
     await assistant.ask("turn on the lights")
     assert client.requests[-1]["messages"][0]["content"] == plain
+
+
+async def test_that_to_send_is_the_reply_before_as_it_was_given():
+    client = ScriptedClient(
+        [_chunk(content="It will be sunny, 4 degrees.")],
+        [_chunk(content="Sent.")])
+    assistant, actions = _assistant(client)
+    await assistant.ask("what's the weather tomorrow")
+    await assistant.ask("send that to my phone")
+    assert actions[-1] == ("send_to_phone", FAKE_PHONE, "It will be sunny, 4 degrees.")
+    # Sent by Hobo, not left to the model, which only says so.
+    assert client.requests[-1]["tool_choice"] == "none"
+
+
+async def test_send_with_nothing_said_before_is_not_said_to_be_sent():
+    # First in a conversation, "Sent to my iPhone." was answered "I've sent the message to
+    # your iPhone", with nothing called.
+    client = ScriptedClient([_chunk(content="What should I send to your phone?")])
+    assistant, actions = _assistant(client)
+    turn = await assistant.ask("Sent to my iPhone.")
+    assert actions == [] and [c.name for c in turn.calls] == ["send_to_phone"]
+    told = client.requests[0]["messages"][-1]
+    assert told["role"] == "tool" and "nothing said before" in told["content"]
+
+
+@pytest.mark.parametrize("said", [
+    "Send that to my phone.", "Sent to my iPhone.", "text it to me", "send it to my i phone",
+    "Could you send the picture to my phone?",
+])
+def test_a_plain_send_is_sent_by_hobo(said):
+    assert asks_to_send(said)
+
+
+@pytest.mark.parametrize("said", [
+    "text me the door code 4411", "send the weather to my phone", "send a message to Anna",
+    "look up Africa and send it to my phone", "message me",
+])
+def test_a_send_with_more_to_it_is_left_to_the_model(said):
+    assert not asks_to_send(said)
+
+
+async def test_what_was_found_this_turn_is_sent_not_the_reply_before():
+    # "Get tomorrow's weather and send it to my phone", with both called at once: the
+    # reply before had been sent in place of the weather.
+    client = ScriptedClient(
+        [_chunk(content="The kitchen lights are on.")],
+        [_chunk(tool_calls=[_tool(0, "get_weather", '{"when":"tomorrow"}', "a"),
+                            _tool(1, "send_to_phone", "{}", "b")])],
+        [_chunk(tool_calls=[_tool(0, "send_to_phone", '{"text":"Sunny tomorrow."}', "c")])],
+        [_chunk(content="Sent.")])
+    assistant, actions = _assistant(client)
+    await assistant.ask("are the kitchen lights on")
+    turn = await assistant.ask("get tomorrow's weather and send it to my phone")
+    assert [a for a in actions if a[0] == "send_to_phone"] == [
+        ("send_to_phone", FAKE_PHONE, "Sunny tomorrow.")]
+    assert sorted(c.ok for c in turn.calls if c.name == "send_to_phone") == [False, True]
+    # The turn after starts afresh: "send that" alone sends the reply before again.
+    client.responses.append([_chunk(tool_calls=[_tool(0, "send_to_phone", "{}", "d")])])
+    client.responses.append([_chunk(content="Sent.")])
+    await assistant.ask("send that to my phone")
+    assert actions[-1] == ("send_to_phone", FAKE_PHONE, "Sent.")
+
+
+async def test_a_picture_taken_in_the_turn_is_sent_to_the_phone():
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "look", "{}", "a"),
+                            _tool(1, "send_to_phone", "{}", "b")])],
+        [_chunk(content="Sent: a person at the door with a parcel.")])
+    assistant, actions = _assistant(client)
+    await assistant.ask("take a picture and send it to my phone")
+    assert ("send_to_phone", FAKE_PHONE, "[picture]") in actions
 
 
 async def test_two_tool_calls_in_one_response():

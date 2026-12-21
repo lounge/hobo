@@ -247,6 +247,21 @@ def asks_to_look(text: str) -> bool:
     return bool(LOOKS.search(plain(text)))
 
 
+# "Send that to my phone", and nothing else: what to send is the reply before. First in a
+# conversation, with no reply before, "Sent to my iPhone." (as "send" was heard) was answered
+# "I've sent the message to your iPhone", with nothing called. In bare words, the whole of
+# what was said; "text me the door code 4411", with what to send in it, is the model's.
+SENDS = re.compile(
+    r"((please|hobo|now|ok|okay) )*((can|could|would|will) you )?"
+    r"(send|sent|text|message|forward) (that|it|this|them|the (answer|reply|picture|photo|link"
+    r"|article|recipe))? ?(over )?to (me|my (i ?phone|phone|mobile|cell))( please| now)?")
+
+
+def asks_to_send(text: str) -> bool:
+    """Whether what was said plainly asks for the reply before on the user's phone."""
+    return bool(SENDS.fullmatch(plain(text)))
+
+
 # A reply whose last sentence is a question, whatever quote or emoji trails it.
 ASKS = re.compile(r"\?[^\w.!?]*$")
 # A last question that asks for a new command, not about the one it answers ("Which

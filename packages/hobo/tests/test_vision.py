@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config, VisionConfig
 from hobo.pipeline import Engine, Session
-from hobo.tools.base import ToolError, asker, say, utterance
+from hobo.tools.base import ToolError, asker, say, turn_number, utterance
 from hobo.vision import LookError, Vision, picture_type
 
 JPEG = b"\xff\xd8\xff\xe0 a picture"
@@ -192,3 +192,50 @@ async def test_hobo_looks_through_the_bindle_that_is_being_talked_to():
     assert await vision.see("kitchen") == JPEG
     with pytest.raises(LookError, match="not connected"):
         await vision.see("bedroom")
+
+
+async def test_the_picture_is_kept_for_the_command_it_was_taken_in_and_the_next():
+    vision, _ = _vision(Model())
+    asker.set("kitchen")
+    turn_number.set(4)
+    await vision.look()
+    assert await vision.taken() == (JPEG, 0)
+    turn_number.set(5)
+    assert await vision.taken() == (JPEG, 1)
+    asker.set("bedroom")  # another bindle's camera took none
+    assert await vision.taken() is None
+    asker.set("kitchen")
+    turn_number.set(6)
+    assert await vision.taken() is None  # and it is let go of
+    turn_number.set(5)
+    assert await vision.taken() is None
+
+
+async def test_a_picture_being_taken_is_waited_for_to_send_it():
+    # "Take a picture and send it to my phone": both tools start side by side.
+    vision, _ = _vision(Model())
+    shutter = asyncio.Event()
+
+    async def see(bindle):
+        await shutter.wait()
+        return JPEG
+
+    vision.see = see
+    asker.set("kitchen")
+    turn_number.set(1)
+    looking = asyncio.create_task(vision.look())
+    await asyncio.sleep(0)
+    sending = asyncio.create_task(vision.taken())
+    await asyncio.sleep(0)
+    assert not sending.done()
+    shutter.set()
+    assert await sending == (JPEG, 0)
+    await looking
+
+
+async def test_the_vision_model_is_told_the_sending_is_done_for_it():
+    model = Model()
+    vision, _ = _vision(model)
+    utterance.set("Take a picture and send the picture to my phone.")
+    await vision.look()
+    assert "sending it on, is done for you" in model.asked[0]["messages"][0]["content"]

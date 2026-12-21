@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import statistics
+from collections.abc import Callable
+from datetime import date
 
 from .config import load_config
 from .devices import fake_home
+from .fakes import FAKE_PHONE
 from .llm import Assistant, new_client
 from .timer_words import EVERY_DAY
+from .tools.calendars import day_said
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
@@ -28,6 +33,36 @@ def plays_musik(room: str) -> list[tuple]:
 def asks(tool: str, arguments: dict | None = None) -> tuple:
     """An information tool called, with at least these arguments (None: with any)."""
     return ("info", tool, arguments)
+
+
+class Mentions:
+    """A text the model words itself, held only to its subject: what was sent to the phone
+    is what was found this turn, not the reply before."""
+
+    def __init__(self, word: str) -> None:
+        self.word = word
+
+    def __call__(self, text) -> bool:
+        return self.word.lower() in str(text).lower()
+
+    def __repr__(self) -> str:
+        return f"mentions {self.word!r}"
+
+
+class Reply:
+    """The reply to the last command, held to `check`: for what a command that does nothing
+    must not say. Not an action, so not matched against them."""
+
+    def __init__(self, check: Callable[[str], bool], what: str) -> None:
+        self.check, self.what = check, what
+
+    def __repr__(self) -> str:
+        return f"a reply that {self.what}"
+
+
+def _on(day: str) -> date:
+    """The date a day in words is today, as the calendar settles it."""
+    return day_said(day, date.today())[0]
 
 
 # (what is said, actions the home must record). An expected action matches a
@@ -203,6 +238,37 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("let everyone know we are leaving in five minutes",
      [("announce", "Kitchen", None), ("announce", "Bedroom", None),
       ("announce", "Living Room", None)]),
+    # The calendar: the day as settled from what was said (`on`), or None for an event
+    # looked for by its title.
+    ("what's on tomorrow", [asks("calendar_events", {"on": _on("tomorrow")})]),
+    ("am I free on Thursday afternoon", [asks("calendar_events", {"on": _on("thursday")})]),
+    ("when is the dentist", [asks("calendar_events", {"on": None})]),
+    ("add lunch with Anna on Friday at 12",
+     [("add_event", "Home", {"title": "lunch with anna", "day": _on("friday"), "at": "12:00"})]),
+    ("put the dentist in my calendar on the 3rd at 9",
+     [("add_event", "Home", {"day": _on("the 3rd"), "at": "09:00"})]),
+    # Sent to the phone: the reply before, or what the user said to send.
+    (("what's the weather tomorrow", "send that to my phone"),
+     [asks("get_weather"), ("send_to_phone", FAKE_PHONE, None)]),
+    # Both called at once, the reply before (the weather) had been sent.
+    (("what's the weather tomorrow", "look up Ada Lovelace and send it to my phone"),
+     [asks("get_weather"), asks("look_up"),
+      ("send_to_phone", FAKE_PHONE, Mentions("Lovelace"))]),
+    # The picture the camera took goes too; the camera's model had said it cannot send it.
+    ("take a picture and send it to my phone",
+     [asks("look"), ("send_to_phone", FAKE_PHONE, Mentions("[picture]"))]),
+    (("what do you see", "send that to my phone"),
+     [asks("look"), ("send_to_phone", FAKE_PHONE, Mentions("[picture]"))]),
+    ("text me the door code 4411", [("send_to_phone", FAKE_PHONE, None)]),
+    # "Send" heard as "sent", and "iPhone". First in a conversation, with nothing said
+    # before to send, it was answered "I've sent the message to your iPhone", with nothing
+    # sent: asking what to send is right.
+    (("what's the weather tomorrow", "sent to my iPhone"),
+     [asks("get_weather"), ("send_to_phone", FAKE_PHONE, None)]),
+    ("sent to my iPhone",
+     [Reply(lambda r: not re.search(r"\bi('ve| have)? (just )?(sent|texted)\b|\bbeen sent\b",
+                                    r, re.IGNORECASE),
+            "does not say it was sent")]),
 ]
 
 # Said to a bindle that has told Hobo which room it is in (`[bindle] room`), as (the
@@ -237,7 +303,10 @@ def _matches(expected: tuple, actual: tuple) -> bool:
     for want, got in zip(expected[2:], actual[2:]):
         if want is None:
             continue
-        if isinstance(want, dict):
+        if isinstance(want, Mentions):
+            if not want(got):
+                return False
+        elif isinstance(want, dict):
             if any(got.get(k) != v for k, v in want.items()):
                 return False
         elif want != got:
@@ -272,7 +341,9 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         assistant.rude = rude
         for said in [text] if isinstance(text, str) else text:
             turn = await assistant.ask(said)
-        ok = done_as_expected(expected, actions)
+        replies = [e for e in expected if isinstance(e, Reply)]
+        ok = (done_as_expected([e for e in expected if not isinstance(e, Reply)], actions)
+              and all(r.check(turn.reply) for r in replies))
         passed += ok
         if i:  # the first request includes model load and prompt caching
             totals.append(turn.total)

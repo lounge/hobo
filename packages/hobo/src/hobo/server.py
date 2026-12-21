@@ -218,6 +218,8 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         if cfg.vision.model:
             vision = Vision(cfg.vision, llm, cfg.llm.extra_body)
             home.tools += vision.tools()
+        if home.phone:  # what it sends a picture from is the camera Hobo looks through
+            home.phone.pictures = vision.taken if vision else None
         # And the bindles to say things on: those connected, not the pretend home's.
         intercom = Intercom()
         home.tools = [t for t in home.tools if t.name != "announce"] + intercom.tools()
@@ -358,12 +360,15 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             models = asyncio.create_task(_models(engine, Keeper(cfg, quiet=engine.idle)))
             ticking = (asyncio.create_task(supervised("ringing the timers", engine.timers.run))
                        if engine.timers else None)
+            reading = (asyncio.create_task(supervised("reading the calendar", home.calendar.run))
+                       if home.calendar else None)
             try:
                 await asyncio.Future()
             finally:
                 models.cancel()
-                if ticking:
-                    ticking.cancel()
+                for task in (ticking, reading):
+                    if task:
+                        task.cancel()
     finally:
         if dashboard:
             await dashboard.close()

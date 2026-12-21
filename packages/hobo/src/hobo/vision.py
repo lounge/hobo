@@ -2,23 +2,29 @@
 
 The model that takes the commands need not be one that sees, and the ones that do are
 slower at the rest. So the picture goes to a model of its own (`[vision] model`), and
-only its answer, as text, to the one that talks."""
+only its answer, as text, to the one that talks.
+
+The last picture each bindle took is kept in memory, never on disk, for "send it to my
+phone" (`taken`): in the command it was taken in, or the one after."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from collections.abc import Awaitable, Callable
 
 from .config import VisionConfig
-from .tools.base import Tool, ToolError, asker, say, utterance
+from .tools.base import Tool, ToolError, asker, say, turn_number, utterance
 
 log = logging.getLogger(__name__)
 
 SYSTEM = ("You are the eyes of a voice assistant in a home. You are shown a picture its camera "
           "has just taken. Answer the question about it in one or two short, plain sentences. "
-          "No lists, no markdown. If the picture does not show it, say so.")
+          "No lists, no markdown. If the picture does not show it, say so. Taking the picture, "
+          "and sending it on, is done for you: say only what it shows.")
 MAX_TOKENS = 200  # it is spoken, so it is short
+TAKING_S = 10  # the most a picture being taken is waited for, to send it
 
 
 class LookError(Exception):
@@ -42,6 +48,28 @@ class Vision:
         # whoever has the bindles (`Engine`).
         self.see: Callable[[str], Awaitable[bytes]] | None = None
         self._describe = describe or self._ask_model  # a stand-in, in the pretend home
+        # Each bindle's last picture, with the turn it was taken in; and the ones being
+        # taken now, for "take a picture and send it to my phone", whose two tools start
+        # side by side.
+        self._taken: dict[str, tuple[int, bytes]] = {}
+        self._taking: dict[str, asyncio.Event] = {}
+
+    async def taken(self) -> tuple[bytes, int] | None:
+        """The picture this bindle took last, and how many of its turns ago: 0 in this one,
+        1 in the one before. None for none, or one older, which is let go of then. One
+        being taken now is waited for."""
+        who = asker.get()
+        if (taking := self._taking.get(who)) is not None:
+            try:
+                await asyncio.wait_for(taking.wait(), TAKING_S)
+            except TimeoutError:
+                return None
+        turn, picture = self._taken.get(who, (0, b""))
+        ago = turn_number.get() - turn
+        if not picture or not 0 <= ago <= 1:
+            self._taken.pop(who, None)
+            return None
+        return picture, ago
 
     async def _ask_model(self, picture: bytes, question: str) -> str:
         kind = picture_type(picture)
@@ -77,10 +105,18 @@ class Vision:
     async def look(self, question: str | None = "") -> str:
         if self.see is None:
             raise ToolError("There is no camera to look through here.", final=True)
+        who = asker.get()
+        taking = self._taking[who] = asyncio.Event()
         try:
-            picture = await self.see(asker.get())
+            picture = await self.see(who)
         except LookError as e:
             raise ToolError(f"Could not look: {e}.", final=True) from None
+        else:
+            self._taken[who] = (turn_number.get(), picture)
+        finally:
+            if self._taking.get(who) is taking:
+                del self._taking[who]
+            taking.set()
         # What the person said, where it is known, and not the model's wording of it:
         # it turned "what am I holding?" into "what do you see".
         question = " ".join((utterance.get() or str(question or "")).split())

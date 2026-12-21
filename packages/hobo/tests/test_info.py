@@ -6,7 +6,7 @@ import time
 import pytest
 from hobo.config import WeatherConfig
 from hobo.fakes import FAKE_FEEDS, fake_fetch
-from hobo.tools.base import ToolError
+from hobo.tools.base import ToolError, asker, turn_number
 from hobo.tools.info import (
     FEED_TTL_S,
     LONG,
@@ -26,11 +26,15 @@ class Internet:
     def __init__(self) -> None:
         self.asked: list[str] = []
         self.down = False
+        self.busy = 0  # Wikipedia's next answers that say it could not answer
 
     async def __call__(self, url: str, params: dict | None = None) -> bytes:
         self.asked.append(url)
         if self.down:
             raise ConnectionError("down")
+        if self.busy and "wikipedia.org" in url:
+            self.busy -= 1
+            return b'{"error": {"code": "maxlag", "info": "Waiting for a database server"}}'
         return await fake_fetch(url, params)
 
 
@@ -262,6 +266,36 @@ async def test_look_up_and_read_more_of_the_page(info):
     more = await info.read_more("ada lovelace")
     assert more.startswith("Ada Lovelace:\n") and "Lord Byron" in more
     assert len(more) <= LONG
+
+
+async def test_what_was_read_is_known_in_the_turn_after_alone(info):
+    # For "send that to my phone": the page just read goes with it, not one read before.
+    asker.set("kitchen")
+    turn_number.set(4)
+    await info.look_up("who was ada lovelace")
+    turn_number.set(5)
+    assert info.read_last() == "https://en.wikipedia.org/wiki/Ada_Lovelace"
+    asker.set("bedroom")  # another bindle read nothing
+    assert info.read_last() == ""
+    asker.set("kitchen")
+    turn_number.set(6)
+    assert info.read_last() == ""
+    await info.get_news()
+    await info.read_more("3")
+    turn_number.set(7)
+    assert info.read_last() == "https://planet.example/rate"
+
+
+async def test_wikipedia_that_could_not_answer_is_asked_again(info, net, monkeypatch,
+                                                              caplog):
+    # Its own answer that it could not answer had been said as "has nothing on 'Africa'".
+    monkeypatch.setattr("hobo.tools.info.WIKIPEDIA_AGAIN_S", 0)
+    net.busy = 1
+    assert (await info.look_up("ada lovelace")).startswith("Ada Lovelace")
+    net.busy = 2
+    with pytest.raises(ToolError, match=r"Wikipedia did not answer \(maxlag\)") as e:
+        await info.look_up("ada lovelace")
+    assert e.value.final and "Waiting for a database server" in caplog.text
 
 
 async def test_look_up_that_finds_nothing_says_so(info):

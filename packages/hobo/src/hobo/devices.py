@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from dataclasses import dataclass, field
 
 from .config import Config, config_dir
 from .timers import Timers
 from .tools.base import Tool
+from .tools.calendars import WAIT_S, Calendars, ICloud
 from .tools.hue import AiohueClient, find_bridge
 from .tools.info import Info
 from .tools.lights import Combined, LightClient, Lights
+from .tools.messages import Phone
 from .tools.plejd import PlejdClient, load_site
 from .tools.sonos import Sonos
 
@@ -28,6 +31,11 @@ class Home:
     # state of: nothing is switched through these.
     lights: LightClient | None = None
     music: Sonos | None = None
+    # The calendar, whose copy of the coming week the dashboard shows and Hobo keeps
+    # (`Calendars.run`). None without [icloud].
+    calendar: Calendars | None = None
+    # "Send that to my phone", for Hobo to give the camera's pictures to (`build_engine`).
+    phone: Phone | None = None
     _clients: list = field(default_factory=list)  # connections to close
 
     async def close(self) -> None:
@@ -91,7 +99,24 @@ async def connect_home(cfg: Config) -> Home:
         home.tools += s.tools()
         parts.append(s.describe())
 
-    await asyncio.gather(hue(), plejd(), sonos())
+    async def calendar() -> None:
+        icloud = cfg.icloud
+        if not icloud.configured:
+            return
+        home.calendar = Calendars(ICloud(icloud.user, icloud.password), icloud,
+                                  clock=cfg.timers.clock)
+        # Read once now, for the dashboard and to say at the start what is wrong. The tools
+        # are there whatever came of it: they ask again, as `run` does.
+        try:
+            await asyncio.wait_for(home.calendar.refresh(), 2 * WAIT_S)
+        except TimeoutError:
+            home.notes.append("Calendar: iCloud did not answer in time; it is asked again "
+                              "in the background.")
+            return
+        if home.calendar.failed:
+            home.notes.append(f"Calendar: {home.calendar.failed}")
+
+    await asyncio.gather(hue(), plejd(), sonos(), calendar())
     home._clients = [systems[name] for name in ("hue", "plejd") if name in systems]
     if home._clients:
         home.lights = Combined(home._clients)
@@ -102,7 +127,19 @@ async def connect_home(cfg: Config) -> Home:
     # Last, after the tools that act on the home: those are what is asked for most.
     if not cfg.weather.configured:
         home.notes.append("Weather: set latitude and longitude under [weather] in the config.")
-    home.tools += Info(cfg.weather, cfg.news).tools()
+    info = Info(cfg.weather, cfg.news)
+    home.tools += info.tools()
+    if home.calendar:
+        home.tools += home.calendar.tools()
+    if not cfg.icloud.configured and not cfg.icloud.phone:
+        home.notes.append("iCloud: run `uv run hobo-icloud-setup` for the calendar, and for "
+                          "sending to the phone.")
+    if cfg.icloud.phone:
+        if sys.platform == "darwin":
+            home.phone = Phone(cfg.icloud.phone, link=info.read_last)
+            home.tools += home.phone.tools()
+        else:
+            home.notes.append("Phone: sending to it takes Messages, on a Mac.")
     return home
 
 
@@ -112,8 +149,10 @@ def fake_home() -> tuple[Home, list]:
         FAVORITES,
         FakeHue,
         FakeSpotify,
+        fake_calendars,
         fake_info,
         fake_intercom,
+        fake_phone,
         fake_sonos,
         fake_timers,
         fake_vision,
@@ -126,7 +165,13 @@ def fake_home() -> tuple[Home, list]:
     sonos = fake_sonos(hue.log, FAVORITES, spotify=FakeSpotify())
     description = f"{lights.describe()}\n{sonos.describe()}"
     timers, timer_tools = fake_timers(hue.log)
-    tools = (lights.tools() + sonos.tools() + fake_info(hue.log) + timer_tools
-             + fake_vision(hue.log) + fake_intercom(hue.log))
+    info, info_tools = fake_info(hue.log)
+    calendar, calendar_tools = fake_calendars(hue.log)
+    phone, phone_tools = fake_phone(hue.log, info.read_last)
+    vision, vision_tools = fake_vision(hue.log)
+    phone.pictures = vision.taken
+    # In the order a real home has them, the timers aside: Hobo adds those after.
+    tools = (lights.tools() + sonos.tools() + info_tools + calendar_tools + phone_tools
+             + timer_tools + vision_tools + fake_intercom(hue.log))
     return Home(tools=tools, description=description, timers=timers, lights=systems,
-                music=sonos), hue.log
+                music=sonos, calendar=calendar, phone=phone), hue.log

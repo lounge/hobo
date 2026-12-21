@@ -40,6 +40,16 @@ asker: ContextVar[str] = ContextVar("asker", default="")
 # The room that bindle is in, if it has said (`[bindle] room`): what is asked for with
 # no room named is meant for there.
 here: ContextVar[str] = ContextVar("here", default="")
+# The reply before this turn, as it was given (the plain one in rude mode): what "send that
+# to my phone" sends. The model copying it into an argument took a second or more, and put
+# it in its own words.
+answered: ContextVar[str] = ContextVar("answered", default="")
+# The tools called so far this turn, by name, each added as it starts: "look up Africa and
+# send it to my phone" means what was found, not the reply before (`answered`).
+called: ContextVar[list[str] | None] = ContextVar("called", default=None)
+# This bindle's turns, counted, for a tool to tell what it did in the turn before from what
+# it did earlier: the page sent with "send that to my phone" is the one just read.
+turn_number: ContextVar[int] = ContextVar("turn_number", default=0)
 # Set while a tool that `speaks` runs as the one thing asked for: give it the result
 # piece by piece as it is made, and it is spoken then, before the tool has returned.
 say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)

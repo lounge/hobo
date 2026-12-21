@@ -294,7 +294,7 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
         closed.append(True)
 
     async def build(cfg, dry_run):
-        return engine, NS(close=close)
+        return engine, NS(close=close, calendar=None)
 
     engine.new_assistant = lambda: NS(warm_up=warm_up)
     monkeypatch.setattr(server, "build_engine", build)
