@@ -84,6 +84,19 @@ Hobo sends over what it says unasked carry the `turn` of the bindle's last `wake
 none before its first: that is still the bindle's current turn, so they are not to be
 dropped as an earlier turn's.
 
+A bindle that says `played` in `hello` tells Hobo how its speaker is getting on with
+what it is sent to say: `played` with `left`, the seconds it still has to play of all it
+was given, every half second or so while it plays (not while it holds a reply), and once
+more with `done` set when the reply, or what was said unasked, has ended and been played
+out: with `listen` set, before its `wake` with `follow_up`. It carries the `turn` of the
+`speak_start` it is about, and none for what was said unasked. Hobo then knows how far
+ahead of the speaker it is, what the speaker was saying when someone talked over it,
+and when it fell quiet, where it would guess from what it sent and when: what is said
+unasked waits for that `done`, and counts as said only once it has come, and a hold is
+over when the bindle had played everything out. Nothing is sent after `stop`, nor when
+the wake word cuts a reply off: Hobo knows the speaker is quiet then. Hobo goes on
+guessing for a bindle that does not say `played`.
+
 `event` is kept for what a bindle notices by itself, such as someone at the door. No
 bindle sends one yet, and Hobo only logs it.
 """
@@ -99,14 +112,17 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 
 class Msg(StrEnum):
     # bindle -> Hobo
-    # id, token, room, camera; wake_word, the file name of the model it wakes with, which
-    # Hobo only shows
+    # id, token, room, camera, played (it sends `played`); wake_word, the file name of the
+    # model it wakes with, which Hobo only shows
     HELLO = "hello"
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
     EVENT = "event"  # name, data: anything else a bindle notices (e.g. a person at the door)
     # Announces one binary frame holding a JPEG: the answer to `look`. Or `failed`: no picture.
     IMAGE = "image"
+    # left, the seconds of speech still to play; done, once it has ended and played out;
+    # turn, of its speak_start. Only from a bindle that says `played` in its hello.
+    PLAYED = "played"
     # Hobo -> bindle
     READY = "ready"
     # These carry the `turn` of the wake they belong to, up to `idle`.
