@@ -1,13 +1,15 @@
 """Hobo from the command line: `hobo-cli`, where a command is typed instead of
-spoken, and the one-time setup commands for Hue, Spotify and Plejd."""
+spoken, and the one-time setup commands for Hue, Spotify, Plejd and iCloud."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import logging
 import os
 import sys
+from collections.abc import Callable
 
 from .config import bindle_token, config_dir, load_config, save_secret
 from .devices import connect_home, fake_home
@@ -180,6 +182,127 @@ async def _plejd_setup() -> int:
 
 def plejd_setup_main() -> None:
     sys.exit(asyncio.run(_plejd_setup()))
+
+
+def _pick(ask: Callable[[str], str], question: str, most: int, several: bool) -> list[int]:
+    """Numbers from 1 to `most`, as typed: one, or with `several` any of them ("1 3", or
+    "all"). [] for Enter alone."""
+    answer = ask(question).strip().lower()
+    while True:
+        if several and answer == "all":
+            return list(range(1, most + 1))
+        numbers = answer.replace(",", " ").split()
+        if all(n.isdecimal() and 1 <= int(n) <= most for n in numbers) and (
+                several or len(numbers) <= 1):
+            return sorted({int(n) for n in numbers})
+        answer = ask(f"{'Numbers' if several else 'A number'} from 1 to {most}"
+                     f"{', or all' if several else ''}: ").strip().lower()
+
+
+def icloud_setup(ask: Callable[[str], str] = input,
+                 ask_secret: Callable[[str], str] = getpass.getpass,
+                 connect: Callable | None = None, send: Callable | None = None,
+                 mac: bool = sys.platform == "darwin") -> int:
+    """`hobo-icloud-setup`: the Apple ID and an app-specific password, tried on iCloud
+    before they are kept; the calendars read, and the one added to; and the phone's number,
+    for "send that to my phone", with a message there to try it, which also has macOS ask,
+    now and not at the first command, to let this terminal control Messages. Run again,
+    Enter keeps what was saved. `connect` and `send` stand in for iCloud and Messages in
+    the tests."""
+    from .tools.calendars import ICloud, LoginRefused, trouble
+    from .tools.messages import SendFailed, osascript, why
+
+    connect, send = connect or ICloud, send or osascript
+    saved = load_config().icloud
+    print("Hobo reads and adds to your iCloud calendar with a password made for it alone, not\n"
+          "your Apple ID's own. Make one at https://account.apple.com (Sign-In and Security,\n"
+          "App-Specific Passwords), named Hobo. It is kept in config/secrets.toml.\n")
+    user = ask(f"Apple ID{f' [{saved.user}]' if saved.user else ''}: ").strip() or saved.user
+    if not user:
+        print("Without an Apple ID there is nothing to set up.", file=sys.stderr)
+        return 1
+    keep = saved.password if user == saved.user else ""
+    password = ask_secret(f"App-specific password{' [the one saved]' if keep else ''}: ")
+    password = password.strip() or keep
+    if not password:
+        print("Without the password there is nothing to set up.", file=sys.stderr)
+        return 1
+    print("Asking iCloud for your calendars...")
+    try:
+        found = connect(user, password).calendars()
+    except LoginRefused:
+        print("iCloud refused them. Give an app-specific password made for this Apple ID, "
+              "not the Apple ID's own password.", file=sys.stderr)
+        return 1
+    except Exception as e:  # noqa: BLE001 - said, whatever it was
+        print(trouble(e), file=sys.stderr)
+        return 1
+    if not found:
+        print("This Apple ID has no calendars with events in them.", file=sys.stderr)
+        return 1
+    save_secret("icloud", "user", user)
+    path = save_secret("icloud", "password", password)
+    names = [c.name for c in found]
+    print()
+    for n, name in enumerate(names, 1):
+        print(f"  {n}. {name}")
+    # Hobo reads them all when none is named, so all of them is kept as [].
+    kept = [names.index(name) + 1 for name in saved.calendars if name in names]
+    chosen = _pick(ask, "\nWhich are read? Their numbers, such as 1 3, or all "
+                        f"[{' '.join(map(str, kept)) if kept else 'all'}]: ",
+                   len(names), several=True) or kept
+    chosen = [] if len(chosen) == len(names) else chosen
+    save_secret("icloud", "calendars", [names[n - 1] for n in chosen])
+    read = chosen or range(1, len(names) + 1)
+    first = names.index(saved.add_to) + 1 if saved.add_to in names else read[0]
+    if len(names) > 1:
+        picked = _pick(ask, f"Which one are new events added to? [{first}]: ", len(names),
+                       several=False)
+        first = picked[0] if picked else first
+    save_secret("icloud", "add_to", names[first - 1])
+    if not mac:
+        print("\nSending to the phone takes Messages, on a Mac: left out here.")
+    else:
+        # Not the Apple ID by default. Messages here is signed in to it, as a rule, and what
+        # it sent to itself came to the phone from its address or the phone's, as Messages
+        # chose: in two threads there.
+        phone = ask(f'\nYour phone\'s number, for "send that to my phone"'
+                    f"{f' [{saved.phone}]' if saved.phone else ''}: ").strip() or saved.phone
+        if not phone:
+            print("Without it nothing is sent to the phone.")
+        else:
+            save_secret("icloud", "phone", phone)
+            print("If Messages on this Mac is signed in to your own Apple ID, set its Settings,"
+                  "\niMessage, \"Start new conversations from\" to this number too: from your"
+                  "\nemail, what Hobo sends lands in another thread on the phone.")
+        if phone and ask("Send a message there now, to try it? macOS asks to let this "
+                         "terminal control Messages: allow it. [Y/n] "
+                         ).strip().lower() in ("", "y", "yes"):
+            try:
+                asyncio.run(send("Hobo can send to this phone.", phone))
+                print("Sent: it should be on the phone in a moment. Run Hobo from this "
+                      "terminal app, or allow the one that runs it too.")
+            except SendFailed as e:
+                print(why(str(e)), file=sys.stderr)
+            except TimeoutError:
+                print("Messages did not answer.", file=sys.stderr)
+    print(f"\nSaved to {path}. Restart Hobo to use them.")
+    return 0
+
+
+def icloud_setup_main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(
+        prog="hobo-icloud-setup",
+        description="Connect Hobo to iCloud: the Apple ID and an app-specific password, "
+                    "tried before they are kept in secrets.toml; the calendars it reads and "
+                    "adds to; and the phone that \"send that to my phone\" sends to. Run it "
+                    "again to change them: Enter keeps each answer saved before.",
+    ).parse_args(argv)
+    try:
+        sys.exit(icloud_setup())
+    except (KeyboardInterrupt, EOFError):
+        print()
+        sys.exit(130)
 
 
 def bindle_token_main(argv: list[str] | None = None) -> None:

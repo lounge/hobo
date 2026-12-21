@@ -5,10 +5,12 @@ import stat
 import tomllib
 
 import pytest
-from hobo.cli import spotify_setup_main
-from hobo.config import Config, save_secret, write_private
+from hobo.cli import icloud_setup, spotify_setup_main
+from hobo.config import Config, load_config, save_secret, write_private
 from hobo.devices import connect_home
 from hobo.memory import Memory
+from hobo.tools.calendars import Calendar, LoginRefused
+from hobo.tools.messages import SendFailed
 from hobo.tools.plejd import SITE_FILE
 from hobo.tools.spotify import TOKENS_FILE
 
@@ -145,3 +147,105 @@ def test_a_bindle_on_another_machine_is_given_a_token_of_its_own(tmp_path, monke
     assert f'hall = "{token}"' in (tmp_path / "secrets.toml").read_text()
     bindle_token_main(["hall", "--new"])
     assert capsys.readouterr().out.strip() != token
+
+
+class Typed:
+    """Stands in for the person at hobo-icloud-setup's prompts: the answers in order."""
+
+    def __init__(self, *answers: str):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, prompt: str = "") -> str:
+        self.asked.append(prompt)
+        return self.answers.pop(0)
+
+
+class Account:
+    """Stands in for iCloud: one Apple ID, its app-specific password, three calendars."""
+
+    def __init__(self, user, password):
+        self.user, self.password = user, password
+
+    def calendars(self):
+        if (self.user, self.password) != ("me@icloud.com", "abcd-efgh-ijkl-mnop"):
+            raise LoginRefused()
+        return [Calendar(name, f"https://caldav.example/{name}/")
+                for name in ("Home", "Work", "Family")]
+
+
+def sender(sent, said=""):
+    async def send(text, to):
+        if said:
+            raise SendFailed(said)
+        sent.append((text, to))
+    return send
+
+
+def setup(typed, secret="abcd-efgh-ijkl-mnop", sent=None, said="", mac=True):
+    return icloud_setup(ask=typed, ask_secret=lambda prompt: secret, connect=Account,
+                        send=sender([] if sent is None else sent, said), mac=mac)
+
+
+def test_icloud_setup_keeps_what_was_chosen_and_tries_the_phone(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    sent = []
+    # The Apple ID; Home and Family read; added to Work; the phone's number.
+    assert setup(Typed("me@icloud.com", "1 3", "2", "+46700000000", "y"), sent=sent) == 0
+    assert tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"] == {
+        "user": "me@icloud.com", "password": "abcd-efgh-ijkl-mnop",
+        "calendars": ["Home", "Family"], "add_to": "Work", "phone": "+46700000000"}
+    assert sent == [("Hobo can send to this phone.", "+46700000000")]
+    assert load_config().icloud.configured
+    assert stat.S_IMODE((tmp_path / "secrets.toml").stat().st_mode) == 0o600
+
+
+def test_icloud_setup_run_again_keeps_each_answer_left_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    setup(Typed("me@icloud.com", "1 3", "2", "+46700000000", "n"))
+    typed = Typed("", "", "", "", "n")
+    assert setup(typed, secret="") == 0
+    assert tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"] == {
+        "user": "me@icloud.com", "password": "abcd-efgh-ijkl-mnop",
+        "calendars": ["Home", "Family"], "add_to": "Work", "phone": "+46700000000"}
+    assert typed.asked[0] == "Apple ID [me@icloud.com]: "
+    assert "[1 3]" in typed.asked[1] and "[2]" in typed.asked[2]
+
+
+def test_icloud_setup_with_every_calendar_reads_them_all(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    setup(Typed("me@icloud.com", "1 2", ""), mac=False)  # off a Mac, no phone asked for
+    # "all", or every one by number, is kept as none named: a calendar made later is read too.
+    typed = Typed("", "7", "all", "9", "")
+    assert setup(typed, mac=False) == 0
+    icloud = tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"]
+    assert icloud["calendars"] == [] and icloud["add_to"] == "Home" and "phone" not in icloud
+    assert typed.asked[2] == "Numbers from 1 to 3, or all: "
+    assert typed.asked[4] == "A number from 1 to 3: "
+
+
+def test_icloud_setup_keeps_nothing_that_icloud_refused(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    assert setup(Typed("me@icloud.com"), secret="my-own-password") == 1
+    assert "app-specific password" in capsys.readouterr().err
+    assert not (tmp_path / "secrets.toml").exists()
+
+
+def test_icloud_setup_says_what_to_do_when_messages_may_not_be_used(tmp_path, monkeypatch,
+                                                                   capsys):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    said = "execution error: Not authorized to send Apple events to Messages. (-1743)"
+    assert setup(Typed("me@icloud.com", "", "", "+46700000000", ""), said=said) == 0
+    assert "Privacy & Security, Automation" in capsys.readouterr().err
+    assert load_config().icloud.phone == "+46700000000"  # kept, to be allowed later
+
+
+def test_icloud_setup_does_not_take_the_apple_id_for_the_phone(tmp_path, monkeypatch):
+    # Messages here sends from the Apple ID, as a rule: sent to it, what Hobo sent came to
+    # the phone from one address of the user's or another, in two threads.
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    sent = []
+    typed = Typed("me@icloud.com", "", "", "")
+    assert setup(typed, sent=sent) == 0
+    assert "me@icloud.com" not in typed.asked[-1]
+    assert "phone" not in tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"]
+    assert sent == []
