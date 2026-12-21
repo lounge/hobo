@@ -12,6 +12,7 @@ config/memory.json
 config/memory.json.damaged-*
 config/timers.json
 config/turns.jsonl
+config/logins.json
 config/.*.tmp
 config/hobo-ca.pem
 config/hobo-signer.pem

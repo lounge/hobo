@@ -372,12 +372,14 @@ async def _dashboard(engine: Engine, home, dry_run: bool, secure: ssl.SSLContext
     if not s.dashboard_port:
         return None
     from .dashboard import Dashboard
+    from .logins import Logins
 
     beyond = beyond_this_machine(s.dashboard_host)
     dashboard = Dashboard(engine, home, s.dashboard_port, pretend=dry_run,
                           host=s.dashboard_host, tls=secure if beyond else None,
                           authority=tls.authority(config_dir()) if beyond else None,
-                          known=lambda: bindle_tokens().keys())
+                          known=lambda: bindle_tokens().keys(),
+                          logins=Logins() if beyond and s.token else None)
     try:
         await dashboard.start()
     except OSError as e:

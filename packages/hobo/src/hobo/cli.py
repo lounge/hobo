@@ -9,11 +9,13 @@ import getpass
 import logging
 import os
 import sys
+import time
 from collections.abc import Callable
 
 from .config import bindle_token, config_dir, load_config, save_secret
 from .devices import connect_home, fake_home
 from .llm import Assistant
+from .logins import Logins
 from .memory import MEMORY_FILE, Memory
 
 
@@ -320,3 +322,34 @@ def bindle_token_main(argv: list[str] | None = None) -> None:
     if not args.id.strip():
         sys.exit("The bindle needs a name.")
     print(bindle_token(args.id.strip(), new=args.new))
+
+
+def logins_main(argv: list[str] | None = None) -> None:
+    """`hobo-logins`: the browsers on other machines let into the dashboard."""
+    p = argparse.ArgumentParser(
+        prog="hobo-logins",
+        description="List the browsers on other machines that gave Hobo's token to see the "
+                    "dashboard, or forget some: a browser forgotten must give the token "
+                    "again, from its next request, also while Hobo runs. A new token in "
+                    "[server] forgets them all.")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--forget", type=int, nargs="+", metavar="N",
+                       help="forget these, by their number in the list")
+    which.add_argument("--forget-all", action="store_true", help="forget every one")
+    args = p.parse_args(argv)
+    logins = Logins()
+    if args.forget_all or args.forget:
+        listed = len(logins.listed())
+        if args.forget and (wrong := [n for n in args.forget if not 1 <= n <= listed]):
+            sys.exit(f"There is no login {', '.join(map(str, wrong))}: there are {listed}.")
+        print(f"Forgot {logins.forget(None if args.forget_all else args.forget)}.")
+        return
+    listed = logins.listed()
+    if not listed:
+        print("No browser on another machine is let in.")
+        return
+    for n, login in enumerate(listed, 1):
+        print(f"{n:>3}  since {time.strftime('%Y-%m-%d %H:%M', time.localtime(login.since))}, "
+              f"last {time.strftime('%Y-%m-%d', time.localtime(login.seen))}, "
+              f"from {login.address or 'an unknown address'}\n"
+              f"     {login.browser or 'a browser that did not say'}")

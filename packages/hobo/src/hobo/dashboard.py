@@ -15,7 +15,6 @@ there and needs no Node to run.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -27,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
+from .logins import COOKIE_DAYS, Logins
 from .tls import local_name
 
 if TYPE_CHECKING:
@@ -54,12 +54,11 @@ KNOWN_EVERY_S = 5
 # The only names a browser on this machine reaches the dashboard by.
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # What a browser on another machine is given once it has given Hobo's token, to show
-# with every request after: made from the token, which it does not give away, and of no
-# more use once the token is changed. As long as a browser keeps a cookie, 400 days.
+# with every request after: an id of its own (`Logins`), of no more use once it is
+# forgotten (`hobo-logins`) or the token is changed. As long as a browser keeps a cookie.
 # `__Host-`: a browser takes it only over HTTPS and from this name itself, so a page on
 # another machine of the home cannot set one of its own for Hobo's.
 COOKIE = "__Host-hobo"
-COOKIE_DAYS = 400
 # A wrong token is answered after this, and no other from that address is taken
 # meanwhile: one at a time, and slowly. One given while another is tried is answered at
 # once, and not looked at, or tokens tried side by side would each be told at once whether
@@ -146,17 +145,16 @@ class Dashboard:
     def __init__(self, engine: Engine, home: Home, port: int, pretend: bool = False,
                  host: str = "127.0.0.1", tls: ssl.SSLContext | None = None,
                  authority: bytes | None = None,
-                 known: Callable[[], Iterable[str]] = tuple) -> None:
+                 known: Callable[[], Iterable[str]] = tuple,
+                 logins: Logins | None = None) -> None:
         """Served to this machine alone, or with `tls` to others too, who give the token
         and may fetch `authority`, the certificate to trust Hobo by. `known`: the bindles
-        with a token of their own, which are shown when they are not connected."""
+        with a token of their own, which are shown when they are not connected. `logins`:
+        the browsers on other machines let in by the token; with none, none is."""
         self.engine, self.home, self.port, self.pretend = engine, home, port, pretend
         self.known, self._known, self._known_at = known, [], 0.0
         self.host, self.tls, self.authority = host, tls, authority
-        token = engine.cfg.server.token
-        # What the cookie holds: no token, no way in but this machine.
-        self._pass = hmac.new(token.encode("utf-8", "surrogatepass"), b"hobo dashboard",
-                              hashlib.sha256).hexdigest() if token else ""
+        self.logins = logins
         # The addresses a token given by is being looked at, or a wrong one answered: one
         # at a time from each. One at a time in all, a page anywhere that sent wrong ones
         # kept the owner's own browser out.
@@ -364,8 +362,8 @@ class Dashboard:
     def _may(self, request: web.Request) -> bool:
         if _this_machine(request):
             return True
-        given = request.cookies.get(COOKIE, "").encode("utf-8", "surrogatepass")
-        return bool(self.tls and self._pass) and hmac.compare_digest(given, self._pass.encode())
+        return bool(self.tls and self.logins) and self.logins.lets_in(
+            request.cookies.get(COOKIE, ""), self.engine.cfg.server.token)
 
     async def _may_see(self, request: web.Request) -> web.Response:
         """Whether this browser may see what the dashboard shows, or must give the token."""
@@ -411,10 +409,12 @@ class Dashboard:
             await self._check_token(given, address)
         finally:
             self._trying.discard(address)
+        cookie = self.logins.add(self.engine.cfg.server.token, address,
+                                 request.headers.get("User-Agent", ""))
         response = web.Response(status=204)
         # Never sent but over HTTPS, nor with a request another site's page makes, and
         # not for the page's script to read.
-        response.set_cookie(COOKIE, self._pass, max_age=COOKIE_DAYS * 86400, path="/",
+        response.set_cookie(COOKIE, cookie, max_age=COOKIE_DAYS * 86400, path="/",
                             secure=True, httponly=True, samesite="Strict")
         return response
 

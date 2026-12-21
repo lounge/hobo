@@ -19,6 +19,7 @@ from hobo.config import Config, LLMConfig
 from hobo.dashboard import QUIET_S, Dashboard
 from hobo.devices import Home, fake_home
 from hobo.llm import Assistant, ToolCall, Turn
+from hobo.logins import Logins
 from hobo.pipeline import Engine, Session
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
@@ -468,7 +469,8 @@ async def secured(shown, tmp_path):
     trust = ssl.create_default_context(cafile=str(tmp_path / tls.CA_FILE))
 
     async def start(engine):
-        dashboard, _ = await shown(engine, tls=context, authority=tls.authority(tmp_path))
+        dashboard, _ = await shown(engine, tls=context, authority=tls.authority(tmp_path),
+                                   logins=Logins(tmp_path / "logins.json"))
 
         async def ask(path, method="GET", cookie=None, host="hobo.local", **more):
             headers = {"Host": f"{host}:{dashboard.port}"}
@@ -522,7 +524,8 @@ async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
     assert (await ask("/login", cookie=kept))[0] == 204
     status, _, body = await ask("/state", cookie=kept)
     assert status == 200 and b"turn on the kitchen lights" in body
-    status, _, _ = await ask("/state", cookie=kept[:-1] + "0")
+    # Another letter at its end: one the cookie, random, does not already end in.
+    status, _, _ = await ask("/state", cookie=kept[:-1] + ("B" if kept[-1] == "A" else "A"))
     assert status == 401
 
 
@@ -558,16 +561,18 @@ async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secu
     assert status == 413
 
 
-async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatch, caplog):
+async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatch, caplog,
+                                                                      tmp_path):
     # Answered one at a time in all, a page anywhere that sent wrong ones kept the owner's
     # own browser out, and nothing said so.
     monkeypatch.setattr(dashboard_module, "WRONG_S", 0.2)
-    dashboard = Dashboard(_engine(FakeAssistant("")), HOME, 0, tls=object())
+    dashboard = Dashboard(_engine(FakeAssistant("")), HOME, 0, tls=object(),
+                          logins=Logins(tmp_path / "logins.json"))
 
     def login(token, address):
         async def json():
             return {"token": token}
-        return dashboard._login(NS(remote=address, json=json))
+        return dashboard._login(NS(remote=address, json=json, headers={}))
 
     with caplog.at_level(logging.WARNING):
         guessing = asyncio.create_task(login("guess", "10.0.0.66"))
@@ -578,6 +583,49 @@ async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatc
         with pytest.raises(web.HTTPUnauthorized):
             await guessing
     assert "dashboard: a wrong token, from 10.0.0.66" in caplog.text
+
+
+async def test_each_browser_is_let_in_by_a_cookie_of_its_own(secured, tmp_path):
+    # One cookie for all, made from the token, could not be taken back from one browser
+    # alone, and a short token could be found from it by trying.
+    engine = _engine(FakeAssistant("Done."))
+    _, ask = await secured(engine)
+    phone, laptop = [re.match(r"__Host-hobo=([^;]+);", await _logged_in(ask))[1]
+                     for _ in range(2)]
+    assert phone != laptop
+    kept = (tmp_path / "logins.json").read_text()
+    assert "not-for-a-screen" not in kept and phone not in kept and laptop not in kept
+    assert (tmp_path / "logins.json").stat().st_mode & 0o777 == 0o600
+    # As hobo-logins does it, while Hobo runs.
+    listed = Logins(tmp_path / "logins.json")
+    assert [x.address for x in listed.listed()] == ["127.0.0.1"] * 2
+    assert all(x.browser.startswith("Python/") for x in listed.listed())  # aiohttp's
+    assert listed.forget([1]) == 1
+    assert (await ask("/state", cookie=phone))[0] == 401
+    assert (await ask("/state", cookie=laptop))[0] == 200
+    listed.forget()
+    assert (await ask("/state", cookie=laptop))[0] == 401
+
+
+async def test_a_new_token_lets_no_browser_in_that_had_the_old_one(secured):
+    engine = _engine(FakeAssistant("Done."))
+    _, ask = await secured(engine)
+    cookie = re.match(r"__Host-hobo=([^;]+);", await _logged_in(ask))[1]
+    engine.cfg.server.token = "a-new-one"
+    assert (await ask("/state", cookie=cookie))[0] == 401
+    cookie = re.match(r"__Host-hobo=([^;]+);", await _logged_in(ask, "a-new-one"))[1]
+    assert (await ask("/state", cookie=cookie))[0] == 200
+
+
+async def test_logins_that_cannot_be_read_let_no_one_in(secured, tmp_path, caplog):
+    _, ask = await secured(_engine(FakeAssistant("")))
+    cookie = re.match(r"__Host-hobo=([^;]+);", await _logged_in(ask))[1]
+    (tmp_path / "logins.json").write_text('{"logins": [{"key": ')
+    with caplog.at_level(logging.WARNING):
+        assert (await ask("/state", cookie=cookie))[0] == 401
+    assert "logins.json cannot be read" in caplog.text
+    cookie = re.match(r"__Host-hobo=([^;]+);", await _logged_in(ask))[1]
+    assert (await ask("/state", cookie=cookie))[0] == 200
 
 
 async def test_a_token_never_sent_keeps_no_one_else_out(secured, monkeypatch, tmp_path):
