@@ -12,6 +12,7 @@ from types import SimpleNamespace as NS
 
 import aiohttp
 import pytest
+from aiohttp import web
 from hobo import dashboard as dashboard_module
 from hobo import tls
 from hobo.config import Config, LLMConfig
@@ -555,6 +556,28 @@ async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secu
     # Nor is more taken in than a token needs.
     status, _, _ = await ask("/login", "POST", json={"token": "x" * 10_000})
     assert status == 413
+
+
+async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatch, caplog):
+    # Answered one at a time in all, a page anywhere that sent wrong ones kept the owner's
+    # own browser out, and nothing said so.
+    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.2)
+    dashboard = Dashboard(_engine(FakeAssistant("")), HOME, 0, tls=object())
+
+    def login(token, address):
+        async def json():
+            return {"token": token}
+        return dashboard._login(NS(remote=address, json=json))
+
+    with caplog.at_level(logging.WARNING):
+        guessing = asyncio.create_task(login("guess", "10.0.0.66"))
+        await asyncio.sleep(0.05)
+        with pytest.raises(web.HTTPTooManyRequests):
+            await login("not-for-a-screen", "10.0.0.66")
+        assert (await login("not-for-a-screen", "10.0.0.7")).status == 204
+        with pytest.raises(web.HTTPUnauthorized):
+            await guessing
+    assert "dashboard: a wrong token, from 10.0.0.66" in caplog.text
 
 
 async def test_a_token_never_sent_keeps_no_one_else_out(secured, monkeypatch, tmp_path):

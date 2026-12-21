@@ -20,8 +20,9 @@ from websockets.exceptions import ConnectionClosedError, InvalidMessage, Invalid
 class FakeSocket:
     """Hands out `incoming` in order; an exception among them is raised instead."""
 
-    def __init__(self, *incoming):
+    def __init__(self, *incoming, address="192.168.1.20"):
         self.incoming, self.sent, self.closed = list(incoming), [], None
+        self.remote_address = (address, 50000)
 
     async def recv(self):
         if not self.incoming:
@@ -74,8 +75,8 @@ async def test_a_wrong_or_missing_token_is_turned_away():
         assert ws.sent == [{"type": "error", "message": "not authorized"}] and ws.closed == 1008
 
 
-def _hello(bindle, token):
-    return FakeSocket(encode(Msg.HELLO, id=bindle, token=token))
+def _hello(bindle, token, address="192.168.1.20"):
+    return FakeSocket(encode(Msg.HELLO, id=bindle, token=token), address=address)
 
 
 async def test_a_bindle_with_a_token_of_its_own_is_let_in_by_it_and_as_itself_alone():
@@ -127,42 +128,68 @@ async def test_a_bindles_own_token_counts_from_when_it_is_made_or_taken_away(tmp
         assert (ws.sent[0]["type"] == "ready") is let_in
 
 
-async def test_while_a_wrong_token_is_answered_no_other_is_looked_at(monkeypatch):
+async def test_while_a_wrong_token_is_answered_no_other_from_there_is_looked_at(
+        monkeypatch, caplog):
     # Not even the right one: tried side by side, each would be told at once whether it
     # was. Turned back as a busy line, not as a wrong token, which a bindle takes as final.
     monkeypatch.setattr(server, "WRONG_S", 0.2)
     engine = _engine("secret")
     door = Door(engine.cfg.server)
-    wrong = asyncio.create_task(handle(_hello("mac", "guess"), engine, door))
-    async with asyncio.timeout(2):
-        while not door.trying:
-            await asyncio.sleep(0)
-    for token in ("another guess", "secret"):
-        ws = _hello("mac", token)
+    with caplog.at_level(logging.WARNING, logger="hobo"):
+        wrong = asyncio.create_task(handle(_hello("mac", "guess", "10.0.0.66"), engine, door))
+        async with asyncio.timeout(2):
+            while not door.trying:
+                await asyncio.sleep(0)
+        for token in ("another guess", "secret"):
+            ws = _hello("mac", token, "10.0.0.66")
+            await handle(ws, engine, door)
+            assert ws.sent == [] and ws.closed == 1013
+        # From elsewhere, it is looked at: one sending a wrong token a second kept every
+        # bindle out.
+        ws = _hello("kitchen", "secret", "10.0.0.7")
         await handle(ws, engine, door)
-        assert ws.sent == [] and ws.closed == 1013
-    await wrong
-    ws = _hello("mac", "secret")
+        assert ws.sent == [{"type": "ready"}]
+        await wrong
+    assert "[mac] turned away: a wrong token, from 10.0.0.66" in caplog.text
+    ws = _hello("mac", "secret", "10.0.0.66")
     await handle(ws, engine, door)
     assert ws.sent == [{"type": "ready"}]
 
 
-async def test_only_so_many_may_be_connected_without_having_said_hello():
+async def test_only_so_many_may_be_connected_without_having_said_hello(monkeypatch, caplog):
     engine = _engine("secret")
     door = Door(engine.cfg.server)
-    quiet = [asyncio.create_task(handle(FakeSocket(), engine, door))
-             for _ in range(MOST_UNKNOWN)]
-    async with asyncio.timeout(2):
-        while door.unknown < MOST_UNKNOWN:
-            await asyncio.sleep(0)
-    ws = _hello("mac", "secret")
+
+    def quiet(address):
+        return asyncio.create_task(handle(FakeSocket(address=address), engine, door))
+
+    async def until(count):
+        async with asyncio.timeout(2):
+            while sum(door.unknown.values()) < count:
+                await asyncio.sleep(0)
+
+    # From one address, so many: the rest from there are busy, and others are let in.
+    waiting = [quiet("10.0.0.66") for _ in range(server.MOST_UNKNOWN_EACH)]
+    await until(server.MOST_UNKNOWN_EACH)
+    with caplog.at_level(logging.WARNING, logger="hobo"):
+        ws = _hello("mac", "secret", "10.0.0.66")
+        await handle(ws, engine, door)
+    assert ws.sent == [] and ws.closed == 1013
+    assert "turned back as busy" in caplog.text
+    ws = _hello("kitchen", "secret", "10.0.0.7")
+    await handle(ws, engine, door)
+    assert ws.sent == [{"type": "ready"}]
+    # And so many in all, whatever their addresses, for the memory they may take.
+    waiting += [quiet(f"10.0.1.{i}") for i in range(MOST_UNKNOWN - len(waiting))]
+    await until(MOST_UNKNOWN)
+    ws = _hello("kitchen", "secret", "10.0.0.7")
     await handle(ws, engine, door)
     assert ws.sent == [] and ws.closed == 1013
-    for task in quiet:
+    for task in waiting:
         task.cancel()
-    await asyncio.gather(*quiet, return_exceptions=True)
-    assert door.unknown == 0
-    ws = _hello("mac", "secret")
+    await asyncio.gather(*waiting, return_exceptions=True)
+    assert door.unknown == {}
+    ws = _hello("mac", "secret", "10.0.0.66")
     await handle(ws, engine, door)
     assert ws.sent == [{"type": "ready"}]
 

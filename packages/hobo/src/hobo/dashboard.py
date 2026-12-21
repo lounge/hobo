@@ -60,10 +60,10 @@ LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # another machine of the home cannot set one of its own for Hobo's.
 COOKIE = "__Host-hobo"
 COOKIE_DAYS = 400
-# A wrong token is answered after this, and no other is taken meanwhile: one at a time,
-# and slowly. One given while another is tried is answered at once, and not looked at, or
-# tokens tried side by side would each be told at once whether they were right, and those
-# waiting their turn be kept, each with what it sent, without end.
+# A wrong token is answered after this, and no other from that address is taken
+# meanwhile: one at a time, and slowly. One given while another is tried is answered at
+# once, and not looked at, or tokens tried side by side would each be told at once whether
+# they were right, and those waiting their turn be kept, each with what it sent, without end.
 WRONG_S = 1.0
 # The most a request may send: the token, in a line of JSON.
 MOST_SENT = 4096
@@ -157,7 +157,10 @@ class Dashboard:
         # What the cookie holds: no token, no way in but this machine.
         self._pass = hmac.new(token.encode("utf-8", "surrogatepass"), b"hobo dashboard",
                               hashlib.sha256).hexdigest() if token else ""
-        self._trying = False  # a token given is being looked at, or a wrong one answered
+        # The addresses a token given by is being looked at, or a wrong one answered: one
+        # at a time from each. One at a time in all, a page anywhere that sent wrong ones
+        # kept the owner's own browser out.
+        self._trying: set[str] = set()
         self.recent = Recent()
         self.started = time.time()
         self._runner: web.AppRunner | None = None
@@ -381,11 +384,13 @@ class Dashboard:
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(text='Expected {"token": "..."}.') from None
 
-    async def _check_token(self, given: object) -> None:
-        """Raises unless `given` is Hobo's token; slowly, if it is another."""
+    async def _check_token(self, given: object, address: str = "") -> None:
+        """Raises unless `given` is Hobo's token; slowly, if it is another, and said in
+        the log with the `address` it came from."""
         token = self.engine.cfg.server.token.encode("utf-8", "surrogatepass")
         if not (token and isinstance(given, str) and hmac.compare_digest(
                 given.encode("utf-8", "surrogatepass"), token)):
+            log.warning("dashboard: a wrong token, from %s", address or "an unknown address")
             await asyncio.sleep(WRONG_S)
             raise web.HTTPUnauthorized(text="That is not Hobo's token.")
 
@@ -397,14 +402,15 @@ class Dashboard:
         # Read before the turn is taken: one that sent its length and never the token
         # kept every other browser out for as long as it stayed connected.
         given = await self._given(request)
-        if self._trying:
+        address = request.remote or ""
+        if address in self._trying:
             raise web.HTTPTooManyRequests(text="Another token is being tried: try again in a "
                                                "moment.")
-        self._trying = True
+        self._trying.add(address)
         try:
-            await self._check_token(given)
+            await self._check_token(given, address)
         finally:
-            self._trying = False
+            self._trying.discard(address)
         response = web.Response(status=204)
         # Never sent but over HTTPS, nor with a request another site's page makes, and
         # not for the page's script to read.

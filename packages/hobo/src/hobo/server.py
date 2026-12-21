@@ -6,8 +6,10 @@ import argparse
 import asyncio
 import hmac
 import logging
+import math
 import ssl
 import sys
+import time
 from collections.abc import Awaitable, Callable
 
 from protocol import Msg, decode, encode
@@ -26,13 +28,17 @@ log = logging.getLogger("hobo")
 # A token shorter than this is warned of when Hobo listens beyond this machine: anyone
 # on the network may try one token after another.
 SHORT_TOKEN = 16
-# A wrong token is answered after this, and no other looked at meanwhile: one at a time,
-# and slowly (`Door`).
+# A wrong token is answered after this, and no other from that address looked at
+# meanwhile: one at a time, and slowly (`Door`).
 WRONG_S = 1.0
-# How many may be connected at once without having said hello. Each may send a message as
-# long as a picture (`listen`'s max_size) before it does: whoever reaches the port could
-# fill Hobo's memory with them.
-MOST_UNKNOWN = 8
+# How many may be connected at once without having said hello: in all, and from any one
+# address. Each may send a message as long as a picture (`listen`'s max_size) before it
+# does: whoever reaches the port could fill Hobo's memory with them. Counted in all
+# alone, a few connections that never said hello kept every bindle out.
+MOST_UNKNOWN = 16
+MOST_UNKNOWN_EACH = 2
+# How often a door that is full says so in the log, at most.
+FULL_SAID_EVERY_S = 60.0
 # Before a job that runs for as long as Hobo does is started again, once it has failed.
 RESTART_S = 10.0
 
@@ -54,9 +60,12 @@ class Door:
     token`), or by anything if Hobo has none: it then listens on this machine alone. So a
     board that is lost gives away its own token, which can be taken back, and not Hobo's.
 
-    A wrong token is answered slowly, and while it is, any other is turned back unread: as
-    a busy line, not as a wrong token, which a bindle takes as final. Tokens tried side by
-    side would each be told at once whether they were right.
+    A wrong token is answered slowly, and while it is, any other from the same address is
+    turned back unread: as a busy line, not as a wrong token, which a bindle takes as
+    final. Tokens tried side by side would each be told at once whether they were right.
+    Not those from other addresses: turned back too, anyone on the network kept every
+    bindle out with a wrong token a second, and nothing said so. Each wrong token is
+    logged, with where it came from.
 
     A bindle with a token of its own that is turned away is kept in `turned_away` until it
     is let in: the dashboard shows it red, as its lights are. Not one without: anyone on
@@ -67,8 +76,28 @@ class Door:
                  turned_away: set[str] | None = None) -> None:
         self.cfg, self.own_tokens = cfg, own_tokens
         self.turned_away = set() if turned_away is None else turned_away
-        self.unknown = 0  # connected, and not yet let in or turned away
-        self.trying = False  # a wrong token is being answered
+        # Connected, and not yet let in or turned away: by address, and in all.
+        self.unknown: dict[str, int] = {}
+        self.trying: set[str] = set()  # the addresses whose wrong token is being answered
+        self._full_said = -math.inf  # when it was last logged that the door was full
+
+    def enter(self, address: str) -> bool:
+        """Count in a connection from `address` that has not said hello yet, if there is
+        room for it (see `MOST_UNKNOWN`); `leave` counts it out."""
+        if (sum(self.unknown.values()) >= MOST_UNKNOWN
+                or self.unknown.get(address, 0) >= MOST_UNKNOWN_EACH):
+            if time.monotonic() - self._full_said >= FULL_SAID_EVERY_S:
+                self._full_said = time.monotonic()
+                log.warning("too many connections that have not said hello, the last from "
+                            "%s: turned back as busy", address or "an unknown address")
+            return False
+        self.unknown[address] = self.unknown.get(address, 0) + 1
+        return True
+
+    def leave(self, address: str) -> None:
+        self.unknown[address] -= 1
+        if not self.unknown[address]:
+            del self.unknown[address]
 
     def lets_in(self, bindle: str, given: str) -> bool:
         if own := self.own_tokens().get(bindle):
@@ -81,7 +110,13 @@ class Door:
         return not token or _same(given, token)
 
 
-async def _greeted(ws, door: Door) -> dict | None:
+def _address(ws) -> str:
+    """The address a connection comes from, as far as the socket says."""
+    remote = getattr(ws, "remote_address", None)
+    return str(remote[0]) if isinstance(remote, tuple) and remote else ""
+
+
+async def _greeted(ws, door: Door, address: str) -> dict | None:
     """The bindle's hello, if it is let in; None once it has been told why not."""
     try:
         kind, hello = decode(await asyncio.wait_for(ws.recv(), 5))
@@ -90,18 +125,20 @@ async def _greeted(ws, door: Door) -> dict | None:
     except (ValueError, TimeoutError):
         await ws.close(1002, "expected hello")
         return None
-    if door.trying:
+    if address in door.trying:
         await ws.close(1013, "busy: try again")
         return None
-    if kind is Msg.HELLO and door.lets_in(str(hello.get("id", "bindle")),
-                                          str(hello.get("token", ""))):
+    bindle = str(hello.get("id", "bindle"))
+    if kind is Msg.HELLO and door.lets_in(bindle, str(hello.get("token", ""))):
         return hello
     if kind is Msg.HELLO:
-        door.trying = True
+        log.warning("[%s] turned away: a wrong token, from %s", bindle,
+                    address or "an unknown address")
+        door.trying.add(address)
         try:
             await asyncio.sleep(WRONG_S)
         finally:
-            door.trying = False
+            door.trying.discard(address)
     await ws.send(encode(Msg.ERROR, message="not authorized"))
     await ws.close(1008, "not authorized")
     return None
@@ -112,14 +149,14 @@ async def handle(ws, engine: Engine, door: Door | None = None,
     """Serve one bindle until it disconnects. `rooms`: the rooms Hobo puts bindles in, by
     their id, over the one each says ([rooms], `bindle_rooms`), read as each connects."""
     door = door or Door(engine.cfg.server)
-    if door.unknown >= MOST_UNKNOWN:
+    address = _address(ws)
+    if not door.enter(address):
         await ws.close(1013, "busy: try again")
         return
-    door.unknown += 1
     try:
-        hello = await _greeted(ws, door)
+        hello = await _greeted(ws, door, address)
     finally:
-        door.unknown -= 1
+        door.leave(address)
     if hello is None:
         return
 
