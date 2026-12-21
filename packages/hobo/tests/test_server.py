@@ -405,9 +405,25 @@ async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     ws = FakeSocket(encode(Msg.HELLO, id="door", camera=True), encode(Msg.IMAGE, turn=1),
                     b"\xff\xd8 a JPEG", encode(Msg.IMAGE, failed="the lens is covered"))
     await handle(ws, _engine())
-    assert made == [{"camera": True, "room": "", "wake_word": ""}]
+    assert made == [{"camera": True, "room": "", "wake_word": "", "played": False}]
     # The second has no frame after it: nothing that follows is taken for its picture.
     assert got == [(b"\xff\xd8 a JPEG", ""), (None, "the lens is covered")]
+
+
+async def test_what_a_bindle_says_it_has_played_reaches_its_session(monkeypatch):
+    got = []
+    session = NS(close=lambda: asyncio.sleep(0),
+                 on_played=lambda left, done=False, turn=None: got.append((left, done, turn)))
+    made = []
+    monkeypatch.setattr(server, "Session", lambda engine, send, name, **has: made.append(
+        has) or session)
+    ws = FakeSocket(encode(Msg.HELLO, id="kitchen", played=True),
+                    encode(Msg.PLAYED, left=1.5, turn=3), encode(Msg.PLAYED, left=0, done=True),
+                    # Not a number of seconds: no word of how far it has come.
+                    encode(Msg.PLAYED, left="soon"), encode(Msg.PLAYED, left=True))
+    await handle(ws, _engine())
+    assert made[0]["played"] is True
+    assert got == [(1.5, False, 3), (0.0, True, None)]
 
 
 async def test_the_models_are_loaded_before_the_warm_up_and_then_kept():

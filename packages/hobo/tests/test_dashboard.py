@@ -114,7 +114,7 @@ async def test_it_shows_who_is_connected_and_what_was_said_and_answered(shown):
     engine = _engine(assistant)
     _, url = await shown(engine, pretend=True)
     session = await _say(engine)
-    await session._turn
+    await session._turn.task
 
     status, headers, body = await _get(url + "/state")
     state = json.loads(body)
@@ -165,14 +165,14 @@ async def test_it_follows_a_bindle_through_a_command(shown):
     await asyncio.sleep(0.05)
     assert doing() == "thinking"  # the model has not begun to answer
     go.set()
-    await session._turn
+    await session._turn.task
     # Sent in a moment, and played for as long as it is: the bindle is still saying it.
     [bindle] = dashboard.state()["bindles"]
     assert bindle == {"name": "hall", "doing": "speaking", "light": "speaking", "camera": True,
                       "room": "Hallway", "wake_word": "hey_hobo.tflite", "saying": "Done.",
                       "connected": session.connected, "talk": {"rude": False, "messages": 2}}
     assert time.time() - 5 < session.connected <= time.time()  # up since it connected
-    session._quiet_at = time.monotonic()  # ...and has now played it out
+    session.speaker.quiet_at = time.monotonic()  # ...and has now played it out
     assert doing() == "idle"
 
 
@@ -357,7 +357,7 @@ async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):
 async def test_a_bindles_conversation_is_shown_when_asked_for(shown):
     engine = _engine(FakeAssistant("Okay."))
     _, url = await shown(engine)
-    await (await _say(engine, "living room"))._turn
+    await (await _say(engine, "living room"))._turn.task
     status, _, body = await _get(url + "/conversation/living%20room")
     assert status == 200 and json.loads(body)["messages"][0]["content"] == "hello"
     status, _, body = await _get(url + "/conversation/attic")
@@ -672,7 +672,7 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     dashboard = Dashboard(engine, home, 0, known=lambda: ["attic"])
     try:
         session = await _say(engine)
-        await session._turn
+        await session._turn.task
         dashboard.recent.handle(logging.makeLogRecord(
             {"msg": "a line for the log", "levelno": logging.WARNING, "levelname": "WARNING",
              "name": "hobo"}))

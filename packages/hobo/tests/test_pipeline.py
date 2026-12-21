@@ -13,7 +13,7 @@ import pytest
 from hobo.config import Config
 from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in, may_take_an_object
 from hobo.llm import ToolCall, Turn
-from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Session
+from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker
 from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
 
@@ -37,8 +37,9 @@ class FakeAssistant:
         return Turn(reply=self.reply, kept=self.kept, calls=list(self.calls))
 
 
-def _session(heard, reply, results):
-    """`results` is what the endpointer returns for each audio frame fed."""
+def _session(heard, reply, results, played=False):
+    """`results` is what the endpointer returns for each audio frame fed; `played`: the
+    bindle says how far its speaker has come."""
     sent = []
 
     async def send(message):
@@ -54,7 +55,7 @@ def _session(heard, reply, results):
         new_endpointer=lambda: endpointer,
         new_assistant=lambda: assistant,
     )
-    return Session(engine, send), sent, assistant
+    return Session(engine, send, played=played), sent, assistant
 
 
 async def test_full_turn_speaks_each_sentence():
@@ -62,7 +63,7 @@ async def test_full_turn_speaks_each_sentence():
     await session.on_wake()
     await session.on_audio(b"a")
     await session.on_audio(b"b")
-    await session._turn
+    await session._turn.task
 
     assert assistant.asked == ["lights off"] and assistant.warmed == 1
     assert [m["type"] for m in sent if isinstance(m, dict)] == [
@@ -74,7 +75,7 @@ async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
     session, sent, assistant = _session("Okay.", "Which room?", ["end", "end", "end"])
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == []  # after the wake word a lone "okay" is noise
     assert sent[-1] == {"type": "idle"}
 
@@ -82,7 +83,7 @@ async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
     session.engine.stt.transcribe = lambda pcm: "the lights"
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     # Said to be a question: a board shows that it listens for the answer.
     assert sent[-1] == {"type": "speak_end", "listen": True, "asked": True}
 
@@ -90,7 +91,7 @@ async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
     session.engine.stt.transcribe = lambda pcm: "Okay."
     await session.on_wake(follow_up=True)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["the lights", "Okay."]  # as an answer it counts
     assert sent[-1] == {"type": "speak_end", "listen": False}
 
@@ -102,7 +103,7 @@ async def test_a_question_is_recognised_by_how_the_reply_ends():
         session, sent, _ = _session("the lights", reply, ["end"])
         await session.on_wake()
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         asked = {"asked": True} if asks else {}
         assert sent[-1] == {"type": "speak_end", "listen": asks, **asked}, reply
 
@@ -115,7 +116,7 @@ async def test_in_rude_mode_a_question_is_recognised_by_the_reply_and_not_the_in
         assistant.kept = kept
         await session.on_wake()
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         asked = {"asked": True} if asks else {}
         assert sent[-1] == {"type": "speak_end", "listen": asks, **asked}, reply
 
@@ -139,13 +140,13 @@ async def test_keep_listening_takes_the_next_command_without_the_wake_word():
     session.engine.cfg.conversation.keep_listening = True
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert sent[-1] == {"type": "speak_end", "listen": True}  # listened on, not asked
 
     session.engine.stt.transcribe = lambda pcm: "and the kitchen"
     await session.on_wake(follow_up=True)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["lights off", "and the kitchen"]
 
     # Nothing was asked, so "okay" is no answer: it ends the exchange. So does "yes",
@@ -154,7 +155,7 @@ async def test_keep_listening_takes_the_next_command_without_the_wake_word():
         session.engine.stt.transcribe = lambda pcm, heard=heard: heard
         await session.on_wake(follow_up=True)
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         assert assistant.asked == ["lights off", "and the kitchen"]
         assert sent[-1] == {"type": "idle"}
 
@@ -169,7 +170,7 @@ async def test_follow_up_listening_can_be_switched_off():
     session.engine.cfg.conversation.follow_up = False
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert sent[-1] == {"type": "speak_end", "listen": False}
 
 
@@ -180,7 +181,7 @@ async def test_a_reply_after_a_call_that_failed_tells_the_bindle_so():
         assistant.calls = [ToolCall("set_lights", {}, "", ok=ok) for ok in worked]
         await session.on_wake()
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         assert sent[-1] == {"type": "speak_end", "listen": False, **failed}, worked
 
 
@@ -193,7 +194,7 @@ async def test_the_light_says_whether_a_command_or_an_answer_is_listened_for():
     await session.on_wake()
     assert session.status()["light"] == "listening"
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     await session.on_wake(follow_up=True)
     assert session.status()["light"] == "answer"
 
@@ -214,7 +215,7 @@ async def test_the_light_is_amber_for_a_reply_that_says_what_was_not_done(monkey
     await session.on_audio(b"a")
     assert session.status()["light"] == "waiting"
     working.set()
-    await session._turn
+    await session._turn.task
     assert session.status()["light"] == "trouble"  # and for a while after the reply
     await asyncio.sleep(0.3)
     assert session.status()["light"] == "idle"
@@ -227,7 +228,7 @@ async def test_nothing_heard_goes_idle_without_asking():
     session, sent, assistant = _session("", "unused", ["end"])
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == []
     assert [m["type"] for m in sent] == ["listening_end", "transcript", "idle"]
 
@@ -250,7 +251,7 @@ async def test_filler_is_ignored():
     session, sent, assistant = _session("Uh.", "unused", ["end"])
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == [] and sent[-1] == {"type": "idle"}
 
 
@@ -305,8 +306,8 @@ async def test_a_bindle_leaving_mid_reply_ends_the_turn_quietly(caplog):
     await asyncio.sleep(0.05)
     gone = True
     await session.close()
-    await asyncio.gather(session._turn, return_exceptions=True)
-    assert session._turn.cancelled() and "turn failed" not in caplog.text
+    await asyncio.gather(session._turn.task, return_exceptions=True)
+    assert session._turn.task.cancelled() and "turn failed" not in caplog.text
 
 
 async def test_a_new_wake_word_abandons_the_answer_still_in_progress():
@@ -321,7 +322,7 @@ async def test_a_new_wake_word_abandons_the_answer_still_in_progress():
     await session.on_audio(b"a")
     await session.on_audio(b"b")
     await asyncio.sleep(0.01)
-    stuck = session._turn
+    stuck = session._turn.task
     await session.on_wake()
     await asyncio.gather(stuck, return_exceptions=True)
     assert stuck.cancelled() and session._endpointer is not None
@@ -341,7 +342,7 @@ async def test_an_abandoned_reply_is_not_ended_with_idle():
     await session.on_wake()
     await session.on_audio(b"a")
     await _until(lambda: b"One." in sent)
-    stuck = session._turn
+    stuck = session._turn.task
     await session.on_wake()
     await asyncio.gather(stuck, return_exceptions=True)
     assert sent[-2:] == [{"type": "speak_start", "rate": 24000}, b"One."]
@@ -374,7 +375,7 @@ async def test_a_number_given_as_an_answer_is_acted_on():
     session._asked = True  # the reply before asked "How bright?"
     await session.on_wake(follow_up=True)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["30%."] and sent[-1]["type"] == "speak_end"
 
 
@@ -395,14 +396,14 @@ async def test_no_to_a_question_ends_it_without_the_model():
     session._asked = True
     await session.on_wake(follow_up=True)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == [] and assistant.turned_down == ["No, thank you."]
     assert sent[-1] == {"type": "idle"}
 
     # After the wake word it answers nothing Hobo asked, and is the model's to read.
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["No, thank you."]
     await session.close()
 
@@ -440,8 +441,8 @@ async def test_a_model_runs_one_call_at_a_time_even_when_a_turn_is_abandoned(sta
     await asyncio.sleep(0.05)
     assert most[0] == 1  # b has not started beside a's call that is still running
     release.set()
-    await asyncio.wait_for(b._turn, 5)
-    assert a._turn.cancelled() and most[0] == 1
+    await asyncio.wait_for(b._turn.task, 5)
+    assert a._turn.task.cancelled() and most[0] == 1
 
 
 async def test_a_sentence_that_cannot_be_spoken_is_skipped():
@@ -455,7 +456,7 @@ async def test_a_sentence_that_cannot_be_spoken_is_skipped():
     session.engine.tts.synthesize = synthesize
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert [m for m in sent if isinstance(m, bytes)] == [b"One.", b"Three."]
     assert sent[-1] == {"type": "speak_end", "listen": False}
 
@@ -471,7 +472,7 @@ async def test_a_turn_that_fails_says_so_and_goes_idle(caplog):
     with caplog.at_level(logging.ERROR):
         await session.on_wake()
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
     assert [m["type"] for m in sent] == ["listening_end", "transcript", "error", "idle"]
     assert "turn failed" in caplog.text
     session.assistant.status = dict  # the conversation's, for the dashboard: not here
@@ -487,7 +488,7 @@ async def test_keep_listening_stops_after_so_many_commands_in_a_row():
     async def command(follow_up):
         await session.on_wake(follow_up=follow_up)
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         return sent[-1]["listen"]
 
     # The wake word, then two commands without it; after that it is needed again.
@@ -539,7 +540,7 @@ async def test_stop_said_over_a_reply_is_obeyed_and_not_answered():
     session, sent, assistant = _session("Stop.", "unused", ["end"])
     await session.on_wake(interrupted=True, turn=7)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == []
     assert sent == [{"type": "listening_end", "turn": 7},
                     {"type": "transcript", "text": "Stop.", "turn": 7},
@@ -550,13 +551,13 @@ async def test_stop_at_any_other_time_is_a_command_and_shut_up_never_is():
     session, sent, assistant = _session("Stop.", "Paused.", ["end"])
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["Stop."]
 
     session, sent, assistant = _session("Shut up.", "unused", ["end"])
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == [] and sent[-1] == {"type": "idle"}
 
 
@@ -573,7 +574,7 @@ async def test_the_wake_word_over_a_command_still_being_answered_ends_that_one()
     assistant.ask = ask
     await session.on_wake(turn=1)
     await session.on_audio(b"a")
-    first = session._turn
+    first = session._turn.task
     await asyncio.wait_for(thinking.wait(), 2)
     # The bindle need not say that it interrupted: Hobo was still at it.
     await session.on_wake(turn=2)
@@ -581,7 +582,7 @@ async def test_the_wake_word_over_a_command_still_being_answered_ends_that_one()
     assert first.cancelled()
     session.engine.stt.transcribe = lambda pcm: "stop"
     await session.on_audio(b"b")
-    await session._turn
+    await session._turn.task
     assert asked == ["what is stockholm"]
     kinds = [(m["type"], m["turn"]) for m in sent if isinstance(m, dict)]
     assert kinds[-3:] == [("listening_end", 2), ("transcript", 2), ("idle", 2)]
@@ -636,7 +637,7 @@ async def test_stop_the_music_said_after_the_wake_word_over_a_reply_is_asked_who
     session, _, assistant = _session("Stop the music.", "Okay.", ["end"])
     await session.on_wake(interrupted=True, turn=2)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["Stop the music."]
 
 
@@ -674,8 +675,8 @@ async def test_stop_said_over_a_reply_without_the_wake_word_silences_it(heard, k
     session, sent, asked, start = _long_reply(heard)
     session.engine.cfg.conversation.keep_listening = keep
     await start()
-    await asyncio.gather(session._turn, return_exceptions=True)
-    assert session._turn.cancelled() and asked == ["what is stockholm"]
+    await asyncio.gather(session._turn.task, return_exceptions=True)
+    assert session._turn.task.cancelled() and asked == ["what is stockholm"]
     # After more than a "stop" it listens: over the reply only part of that was heard.
     # After a lone "stop" it does not, even with `keep_listening`: the sounds of the
     # room were taken for the next command, and that one stopped, and so on.
@@ -689,7 +690,7 @@ async def test_stop_said_over_a_reply_without_the_wake_word_silences_it(heard, k
 async def test_talk_in_the_room_and_its_own_voice_do_not_stop_a_reply(heard):
     session, sent, _, start = _long_reply(heard)
     await start()
-    assert not session._turn.done() and "stop" not in [
+    assert not session._turn.task.done() and "stop" not in [
         m["type"] for m in sent if isinstance(m, dict)]
     await session.close()
 
@@ -704,7 +705,7 @@ async def test_a_reply_that_says_stop_does_not_stop_itself():
 
     session.assistant.ask = ask
     await start()
-    assert not session._turn.done()
+    assert not session._turn.task.done()
     await session.close()
 
 
@@ -722,9 +723,9 @@ async def test_its_own_voice_is_what_it_is_saying_now_not_all_of_the_reply():
 
     session.assistant.ask = ask
     await start()
-    await asyncio.wait([session._turn], timeout=2)
+    await asyncio.wait([session._turn.task], timeout=2)
     assert sent[-1] == {"type": "stop", "listen": False, "turn": 1}
-    assert session._turn.cancelled()
+    assert session._turn.task.cancelled()
     await session.close()
 
 
@@ -739,8 +740,8 @@ async def test_its_own_voice_is_told_by_words_and_not_by_letters():
 
     session.assistant.ask = ask
     await start()
-    await asyncio.wait_for(asyncio.gather(session._turn, return_exceptions=True), 2)
-    assert session._turn.cancelled() and sent[-1]["type"] == "stop"
+    await asyncio.wait_for(asyncio.gather(session._turn.task, return_exceptions=True), 2)
+    assert session._turn.task.cancelled() and sent[-1]["type"] == "stop"
 
 
 async def test_stop_after_the_wake_word_over_a_reply_ends_the_listening():
@@ -748,7 +749,7 @@ async def test_stop_after_the_wake_word_over_a_reply_ends_the_listening():
     session.engine.cfg.conversation.keep_listening = True
     await session.on_wake(interrupted=True, turn=2)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     # No command, "stop" is not for the music, and nothing is listened for after it.
     assert assistant.asked == [] and sent[-1] == {"type": "idle", "turn": 2}
     assert not session._after_stop
@@ -760,7 +761,7 @@ async def test_a_command_right_after_a_stop_is_answered_without_the_stops():
     session._after_stop = True  # the reply was just cut off by a "stop"
     await session.on_wake(follow_up=True, turn=4)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["What's Africa?"]
 
 
@@ -769,7 +770,7 @@ async def test_never_mind_ends_the_listening_when_nothing_is_being_stopped():
     session.engine.cfg.conversation.keep_listening = True
     await session.on_wake(follow_up=True, turn=3)
     await session.on_audio(b"b")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == [] and sent[-1] == {"type": "idle", "turn": 3}
 
 
@@ -796,7 +797,7 @@ async def test_stop_is_obeyed_while_the_person_is_still_saying_it():
         await session.on_audio(bytes(1600))
         await asyncio.sleep(0)
         await asyncio.gather(*session._overheard)
-        if session._turn.cancelled():
+        if session._turn.task.cancelled():
             break
     # "No" so far could be the start of anything; at "stop" the reply is cut, and
     # nothing more is listened for: they want quiet.
@@ -854,7 +855,7 @@ async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_ov
     await asyncio.sleep(0.03)
     assert sent == []
     await session.on_audio(b"b")
-    await session._turn
+    await session._turn.task
     ended = time.monotonic()
     assert _kinds(sent)[-1] == "speak_end" and not saying.done()
     assert await saying
@@ -900,7 +901,7 @@ async def test_what_the_wake_word_cut_off_is_said_again_after_the_command(unaske
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
     await session.on_wake(interrupted=True, turn=1)  # as it began: perhaps not heard
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["lights off"] and not saying.done()
     assert await saying
     assert _kinds(sent)[-3:] == ["speak_start", "audio", "speak_end"]
@@ -926,7 +927,7 @@ async def test_what_the_wake_word_cut_off_before_it_was_played_is_said_again_in_
     await session.on_wake(turn=1)  # the bindle was idle: nothing of it had come
     made.set()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert await asyncio.wait_for(saying, 2)
     # The "stop" was a command like any other, said to a bindle that was quiet.
     audio = [m for m in sent if isinstance(m, bytes)]
@@ -940,7 +941,7 @@ async def test_what_is_said_unasked_waits_for_the_bindle_to_listen_on(unasked):
     session, sent, _ = _session("turn off the lights", "Which room?", ["end"])
     await session.on_wake(turn=1)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert sent[-1]["type"] == "speak_end" and sent[-1]["listen"]
     saying = asyncio.create_task(session.announce("Time is up."))
     await asyncio.sleep(0.1)
@@ -965,14 +966,14 @@ async def test_what_is_said_unasked_as_the_bindle_listens_on_is_not_taken_for_he
         text.encode())
     await session.on_wake(turn=1)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"] and "turn" not in sent[-1])
     session.engine.stt.transcribe = lambda pcm: "No."
     session.engine.tts.synthesize = lambda text: text.encode()
     await session.on_wake(follow_up=True, turn=2)
     await session.on_audio(b"b")
-    await session._turn
+    await session._turn.task
     assert assistant.turned_down == ["No."]  # the answer to the question
     assert await asyncio.wait_for(saying, 2)
     # Said again, ring and all.
@@ -1009,7 +1010,7 @@ async def test_what_is_said_unasked_is_sent_no_further_ahead_than_it_needs(unask
 
     async def noted(message):
         if isinstance(message, bytes):
-            ahead.append(session._quiet_at - time.monotonic())
+            ahead.append(session.speaker.quiet_at - time.monotonic())
         await send(message)
 
     session.send = noted
@@ -1029,13 +1030,13 @@ async def test_a_long_reply_is_sent_no_further_ahead_than_it_needs(monkeypatch):
 
     async def noted(message):
         if isinstance(message, bytes):
-            ahead.append(session._quiet_at - time.monotonic())
+            ahead.append(session.speaker.quiet_at - time.monotonic())
         await send(message)
 
     session.send = noted
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert sum(len(m) for m in sent if isinstance(m, bytes)) == 3 * 9600  # all of it
     assert max(ahead) <= 0.3 + SPEAK_CHUNK_MS / 1000 + 0.02 and min(ahead) > 0
     assert sent[-1] == {"type": "speak_end", "listen": False}
@@ -1052,7 +1053,7 @@ async def test_what_rang_and_the_wake_word_cut_off_is_said_again_after_the_chime
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
     await session.on_wake(interrupted=True, turn=1)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert await saying and assistant.asked == ["lights off"]
     # The ring was heard, or the wake word would not have been said over it.
     audio = [m for m in sent if isinstance(m, bytes)]
@@ -1067,7 +1068,7 @@ async def test_the_wake_word_and_stop_over_what_rang_end_it(unasked):
     await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
     await session.on_wake(interrupted=True, turn=1)  # "hey hobo, stop"
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert await asyncio.wait_for(saying, 0.5)  # heard, and not said again
     await asyncio.sleep(0.05)
     assert _kinds(sent).count("speak_start") == 1 and assistant.asked == []
@@ -1113,7 +1114,7 @@ async def test_the_tools_are_told_which_bindle_is_asking():
     assistant.ask = ask
     await session.on_wake()
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert seen == ["kitchen"]
 
 
@@ -1147,7 +1148,7 @@ def _talked_over(heard_over_it, reply_seconds=0.0, so_far=None):
     async def begin():
         await session.on_wake(turn=1)
         await session.on_audio(b"a")
-        await session._turn
+        await session._turn.task
         endpointer.started = True  # the detector hears a voice in what comes next
         session.engine.stt.transcribe = lambda pcm: so_far
         await session.on_audio(b"b")
@@ -1212,7 +1213,7 @@ async def test_whoever_a_reply_is_held_for_is_given_longer_to_finish():
     endpointer.end_silence_ms = 400
     await begin()
     # A pause after "no, wait" is not the end of what they have to say.
-    assert session._held and endpointer.end_silence_ms == 800
+    assert session.speaker.held and endpointer.end_silence_ms == 800
     await end()
 
 
@@ -1242,7 +1243,7 @@ async def test_a_held_reply_is_stopped_when_what_was_said_is_stop():
     await end()
     assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1},
                                  {"type": "stop", "listen": False, "turn": 1}]
-    assert asked == ["what is stockholm"] and not session._held
+    assert asked == ["what is stockholm"] and not session.speaker.held
 
 
 async def test_a_command_said_over_a_held_reply_is_answered_without_being_said_again():
@@ -1253,7 +1254,7 @@ async def test_a_command_said_over_a_held_reply_is_answered_without_being_said_a
     assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
     session.engine.stt.transcribe = lambda pcm: pytest.fail("it was heard already")
     await session.on_wake(follow_up=True, turn=2)
-    await session._turn
+    await session._turn.task
     assert asked == ["what is stockholm", "turn on the kitchen lights."]
     assert [m["type"] for m in _dicts(sent)][-4:] == [
         "listening_end", "transcript", "speak_start", "speak_end"]
@@ -1290,21 +1291,21 @@ async def test_a_correction_with_a_time_said_over_a_held_reply_is_answered():
     await begin()
     await end()
     assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
-    assert session._carry == "make it 7:30." and not session._held
+    assert session._carry == "make it 7:30." and not session.speaker.held
 
 
 async def test_a_correction_with_a_time_after_the_wake_word_is_answered():
     session, sent, assistant = _session("No, make it 7:30.", "Done.", ["end"])
     await session.on_wake(interrupted=True, turn=2)
     await session.on_audio(b"a")
-    await session._turn
+    await session._turn.task
     assert assistant.asked == ["make it 7:30."] and sent[-1]["type"] == "speak_end"
 
 
 async def test_a_reply_held_for_what_could_not_be_made_out_is_played_on(monkeypatch, caplog):
     session, sent, _, begin, end = _talked_over("No, the kitchen.")
     await begin()
-    assert session._held
+    assert session.speaker.held
 
     def broken(text, unfinished=False):
         raise RecursionError("maximum recursion depth exceeded")
@@ -1312,7 +1313,7 @@ async def test_a_reply_held_for_what_could_not_be_made_out_is_played_on(monkeypa
     monkeypatch.setattr("hobo.pipeline.cuts_in", broken)
     await end()
     # Nothing else would let go of it: the bindle sends audio for as long as it holds it.
-    assert sent[-1] == {"type": "resume", "turn": 1} and not session._held
+    assert sent[-1] == {"type": "resume", "turn": 1} and not session.speaker.held
     assert "could not make out" in caplog.text
 
 
@@ -1322,22 +1323,22 @@ async def test_a_stop_so_far_holds_the_reply_until_it_is_said_what_is_to_stop():
     session, sent, asked, begin, end = _talked_over("Stop the music.", so_far="Stop")
     await begin()
     # As quiet as if it were stopped, but "stop" may go on "the music".
-    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session._held
+    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session.speaker.held
     await end()
     assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
     await session.on_wake(follow_up=True, turn=2)
-    await session._turn
+    await session._turn.task
     assert asked == ["what is stockholm", "Stop the music."]
 
 
 async def test_a_stop_heard_with_half_its_object_so_far_holds_the_reply_too():
     session, sent, asked, begin, end = _talked_over("Stop the music.", so_far="Stop the")
     await begin()
-    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session._held
+    assert _dicts(sent)[-1] == {"type": "pause", "turn": 1} and session.speaker.held
     await end()
     assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
     await session.on_wake(follow_up=True, turn=2)
-    await session._turn
+    await session._turn.task
     assert asked == ["what is stockholm", "Stop the music."]
 
 
@@ -1347,7 +1348,7 @@ async def test_a_stop_and_nothing_more_over_a_held_reply_stops_it():
     await end()
     assert _dicts(sent)[-2:] == [{"type": "pause", "turn": 1},
                                  {"type": "stop", "listen": False, "turn": 1}]
-    assert session._carry is None and not session._held
+    assert session._carry is None and not session.speaker.held
 
 
 async def test_without_holding_a_stop_so_far_stops_the_reply_at_once():
@@ -1387,7 +1388,7 @@ async def test_a_turn_that_fails_while_its_reply_is_held_lets_the_hold_go(unaske
 
     session.assistant.ask = ask
     endpointer = session.engine.new_endpointer()
-    endpointer.feed = lambda pcm: "end" if not session._answering_now else None
+    endpointer.feed = lambda pcm: "end" if not session._overhearing else None
     await session.on_wake(turn=1)
     await session.on_audio(b"a")
     await held.wait()
@@ -1398,12 +1399,12 @@ async def test_a_turn_that_fails_while_its_reply_is_held_lets_the_hold_go(unaske
         endpointer.audio += bytes(16000)
         await session.on_audio(b"more")
         await asyncio.gather(*session._overheard)
-    assert session._held
+    assert session.speaker.held
     failing.set()
-    await asyncio.gather(session._turn, return_exceptions=True)
+    await asyncio.gather(session._turn.task, return_exceptions=True)
     assert [m["type"] for m in _dicts(sent)][-3:] == ["pause", "error", "idle"]
     # The turn is over, and the hold with it: what is said unasked is not kept waiting.
-    assert not session._held
+    assert not session.speaker.held
     assert await asyncio.wait_for(session.announce("Time is up."), 2)
 
 
@@ -1413,10 +1414,10 @@ async def test_a_hold_the_bindle_is_not_keeping_does_not_keep_hobo_waiting(
     # The `pause` reached the bindle after it had played the reply out and gone quiet.
     session, sent, _, begin, _ = _talked_over("unused", so_far="No")
     await begin()
-    assert session._held and _dicts(sent)[-1] == {"type": "pause", "turn": 1}
+    assert session.speaker.held and _dicts(sent)[-1] == {"type": "pause", "turn": 1}
     saying = asyncio.create_task(session.announce("Time is up."))
     assert await asyncio.wait_for(saying, 2)  # and no more audio came
-    assert not session._held and _dicts(sent)[-1]["type"] == "speak_end"
+    assert not session.speaker.held and _dicts(sent)[-1]["type"] == "speak_end"
 
 
 async def test_a_command_after_the_assistants_name_over_a_reply_is_done():
@@ -1426,7 +1427,7 @@ async def test_a_command_after_the_assistants_name_over_a_reply_is_done():
     await end()
     assert sent[-1] == {"type": "stop", "listen": True, "turn": 1}
     await session.on_wake(follow_up=True, turn=2)
-    await session._turn
+    await session._turn.task
     assert asked == ["what is stockholm", "turn on the kitchen lights."]
 
 
@@ -1444,7 +1445,7 @@ async def test_a_hold_the_bindle_is_not_keeping_is_let_go_of_with_nothing_waitin
     assert session.status()["light"] == "held"
     await asyncio.sleep(0.3)  # and no more audio came
     assert session.status()["doing"] == "idle" and session.engine.idle()
-    assert session._quiet_at < math.inf
+    assert session.speaker.quiet_at < math.inf
 
 
 async def test_something_said_unasked_that_is_held_and_not_kept_held_ends(
@@ -1481,3 +1482,129 @@ async def test_a_bindle_that_connects_anew_goes_on_with_its_conversation():
     other = Session(engine, session.send, name="bedroom")
     assert first.assistant is again.assistant and other.assistant is not first.assistant
     assert len(made) == 2 and first.assistant.room == "Kitchen" and other.assistant.room == ""
+
+
+# A bindle that says how far its speaker has come (`played` in its hello, see protocol).
+
+
+def test_how_far_ahead_of_the_speaker_hobo_is_is_what_the_bindle_says():
+    speaker = Speaker(told=True)
+    speaker.begin(1)
+    speaker.will_say("Stop the music.", 2.0)
+    speaker.sending(2.0)
+    speaker.will_say("Then play jazz.", 2.0)
+    speaker.sending(23.0)  # a long reply, sent as fast as it was made
+    assert speaker.ahead() == pytest.approx(25.0, abs=0.01)
+    # Its speaker started late, and has 3 s still to play of what came: more is sent now.
+    assert speaker.heard(3.0, False, 1)
+    assert speaker.ahead() == pytest.approx(3.0, abs=0.01) and speaker.started
+    # 22 s in, it is saying neither sentence: it is past both.
+    assert speaker.playing(1.0) == ""
+    speaker.heard(24.0, False, 1)  # 1 s in: the first
+    assert speaker.playing(0.5) == "Stop the music."
+    # What is left of another turn's speech says nothing of this one.
+    assert not speaker.heard(0.0, True, 2) and not speaker.played_out
+    assert speaker.heard(0.0, True, 1) and speaker.played_out and speaker.ahead() == 0.0
+    assert not speaker.heard(5.0, False, 1)  # nor what comes after it played out
+
+
+async def test_what_is_said_unasked_waits_for_the_bindle_to_say_it_has_played_it(unasked):
+    # Reckoned from when it was sent, it was over before the bindle had played it, and
+    # what came next was sent as it still played, or as it listened on.
+    session, sent, _ = _session("unused", "unused", [], played=True)
+    session.assistant.status = dict
+    saying = asyncio.create_task(session.announce("Your pasta timer is done."))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
+    await asyncio.sleep(0.1)  # long past its reckoned end
+    assert not saying.done() and session.status()["doing"] == "speaking"
+    session.on_played(0.4)  # still playing
+    await asyncio.sleep(0.02)
+    assert not saying.done()
+    session.on_played(0.0, done=True, turn=7)  # another turn's
+    await asyncio.sleep(0.02)
+    assert not saying.done()
+    session.on_played(0.0, done=True)
+    assert await asyncio.wait_for(saying, 1)
+    assert session.status()["doing"] == "idle"
+
+
+async def test_what_is_not_said_to_have_been_played_is_said_again(unasked, monkeypatch, caplog):
+    # As on a connection gone dead unseen: written to it, and heard by nobody. Not for ever,
+    # should a bindle never say it.
+    monkeypatch.setattr("hobo.pipeline.LISTEN_ON_SECONDS", 0.05)
+    session, sent, _ = _session("unused", "unused", [], played=True)
+    assert await asyncio.wait_for(session.announce("Time is up."), 2)
+    assert _kinds(sent).count("speak_start") == 3
+    assert caplog.text.count("did not say it had played") == 2
+
+
+async def test_what_is_said_unasked_waits_for_a_bindle_that_listens_on_to_have_played_out(
+        unasked, monkeypatch):
+    # Not by Hobo's reckoning of the reply, five seconds or not: by the bindle's word.
+    monkeypatch.setattr("hobo.pipeline.LISTEN_ON_SECONDS", 0.05)
+    session, sent, _ = _session("turn off the lights", "Which room?", ["end"], played=True)
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await session._turn.task
+    saying = asyncio.create_task(session.announce("Time is up."))
+    session.on_played(2.0, turn=1)  # its speaker is behind
+    await asyncio.sleep(0.2)
+    assert _kinds(sent).count("speak_start") == 1  # the reply's alone
+    session.engine.new_endpointer = lambda: NS(audio=b"", feed=lambda pcm: "timeout")
+    session.on_played(0.0, done=True, turn=1)
+    await session.on_wake(follow_up=True, turn=2)  # as it does once played out
+    assert session.phase is Phase.LISTENING
+    await session.on_audio(b"b")  # nothing was said
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"] and "turn" not in sent[-1])
+    session.on_played(0.0, done=True)
+    assert await asyncio.wait_for(saying, 2)
+    assert _kinds(sent)[-4:] == ["idle", "speak_start", "audio", "speak_end"]
+
+
+async def test_a_hold_a_bindle_let_pass_ends_when_it_says_it_had_played_out(unasked):
+    session, sent, _ = _session("lights off", "Done.", ["end"], played=True)
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await session._turn.task
+    await session._hold()  # someone began to talk, as the bindle played the last of it
+    assert session.speaker.held and sent[-1] == {"type": "pause", "turn": 1}
+    session.on_played(0.0, done=True, turn=1)  # it had, and let the pause pass
+    assert not session.speaker.held and session._hold_watch is None
+    session.assistant.status = dict
+    assert session.status()["doing"] == "idle"
+    await session._hold()  # and nothing more is held once it has played out
+    assert sent[-1] == {"type": "pause", "turn": 1} and _kinds(sent).count("pause") == 1
+
+
+async def test_what_the_wake_word_cut_before_the_bindle_said_it_played_is_said_in_full(unasked):
+    # The ring was not heard yet, as far as Hobo knows: all of it again.
+    session, sent, _ = _session("lights off", "Done.", ["end"], played=True)
+    session.engine.cfg.timers.ring_times = 10
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
+    await session.on_wake(interrupted=True, turn=1)
+    await session.on_audio(b"a")
+    await session._turn.task
+    session.on_played(0.0, done=True, turn=1)  # the reply to the command
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"] and "turn" not in sent[-1])
+    session.on_played(0.0, done=True)
+    assert await asyncio.wait_for(saying, 2)
+    audio = [m for m in sent if isinstance(m, bytes)]
+    assert audio[-1] == b"ring " * 10 + b"Time is up."
+
+
+async def test_what_the_wake_word_cut_as_the_bindle_said_it_played_is_said_after_the_chime(
+        unasked):
+    session, sent, _ = _session("lights off", "Done.", ["end"], played=True)
+    session.engine.cfg.timers.ring_times = 10
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"])
+    session.on_played(0.5)  # playing it
+    await session.on_wake(interrupted=True, turn=1)
+    await session.on_audio(b"a")
+    await session._turn.task
+    session.on_played(0.0, done=True, turn=1)  # the reply to the command
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"] and "turn" not in sent[-1])
+    session.on_played(0.0, done=True)
+    assert await asyncio.wait_for(saying, 2)
+    assert [m for m in sent if isinstance(m, bytes)][-1] == b"ding Time is up."

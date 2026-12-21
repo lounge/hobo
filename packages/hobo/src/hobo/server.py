@@ -166,7 +166,8 @@ async def handle(ws, engine: Engine, door: Door | None = None,
     room = rooms().get(name, said)
     wake_word = hello.get("wake_word")
     session = Session(engine, ws.send, name, camera=bool(hello.get("camera")), room=room,
-                      wake_word=wake_word if isinstance(wake_word, str) else "")
+                      wake_word=wake_word if isinstance(wake_word, str) else "",
+                      played=hello.get("played") is True)
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected%s%s", name, f", in {room}" if room else "",
              f" ([rooms]: it says {said or 'none'})" if room != said else "")
@@ -198,6 +199,11 @@ async def handle(ws, engine: Engine, door: Door | None = None,
                 turn = data.get("turn")
                 await session.on_wake(follow_up=bool(data.get("follow_up")),
                                       interrupted=bool(data.get("interrupted")),
+                                      turn=turn if isinstance(turn, int) else None)
+            elif kind is Msg.PLAYED:
+                left, turn = data.get("left"), data.get("turn")
+                if isinstance(left, int | float) and not isinstance(left, bool):
+                    session.on_played(float(left), done=data.get("done") is True,
                                       turn=turn if isinstance(turn, int) else None)
             elif kind is Msg.IMAGE:
                 if data.get("failed"):  # no picture follows
