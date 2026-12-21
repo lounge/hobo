@@ -285,6 +285,9 @@ class Dashboard:
                         "command": t.command,
                         "says": "" if t.kind == "command" else t.announcement()}
                        for t in sorted(timers, key=lambda t: t.due)],
+            # The coming week as last read, not asked for here: this is made every quarter
+            # of a second for each page. None without [icloud].
+            "calendar": self.home.calendar.shown() if self.home.calendar else None,
             "home": {"description": self.home.description, "notes": self.home.notes,
                      "tools": [t.name for t in self.home.tools], "rooms": self.rooms()},
         }

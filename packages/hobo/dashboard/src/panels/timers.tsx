@@ -9,7 +9,7 @@ import { day, hhmm, moment, span } from "@/lib/format"
 import type { Timer } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
-import { Empty, Panel } from "./panel"
+import { Panel } from "./panel"
 
 // Each kind by its icon: an alarm looked like any timer. Named too, for whoever hovers
 // over one, as "something to do" is not what a bolt says to everyone.
@@ -20,24 +20,23 @@ const KINDS = {
   command: { Icon: Zap, name: "Something to do" },
 }
 
+/** The timers set, the next due first. Not shown when none is: it comes as one is set,
+ * and goes as the last rings out or is cancelled. */
 export function Timers({ timers, now }: { timers: Timer[]; now: number }) {
+  if (!timers.length) return null
   return (
     <Panel title="Timers">
-      {timers.length ? (
-        <ul className="divide-y">
-          {timers.map((t) => (
-            // By what it is and not where: by its place, a row that moved up when the
-            // one above rang kept that one's open tooltip.
-            <OneTimer
-              key={`${t.due} ${t.bindle} ${t.label}`}
-              timer={t}
-              now={now}
-            />
-          ))}
-        </ul>
-      ) : (
-        <Empty>None set.</Empty>
-      )}
+      <ul className="divide-y">
+        {timers.map((t) => (
+          // By what it is and not where: by its place, a row that moved up when the
+          // one above rang kept that one's open tooltip.
+          <OneTimer
+            key={`${t.due} ${t.bindle} ${t.label}`}
+            timer={t}
+            now={now}
+          />
+        ))}
+      </ul>
     </Panel>
   )
 }

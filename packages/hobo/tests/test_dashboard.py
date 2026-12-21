@@ -240,6 +240,22 @@ async def test_it_shows_each_rooms_lights_and_what_its_speaker_plays():
         await dashboard.close()
 
 
+async def test_the_calendar_is_its_copy_of_the_coming_week():
+    home, _ = fake_home()
+    dashboard = Dashboard(_engine(FakeAssistant("")), home, 0)
+    try:
+        assert dashboard.state()["calendar"] == {"events": [], "read": 0.0, "failed": ""}
+        await home.calendar.refresh()
+        calendar = dashboard.state()["calendar"]
+        assert calendar["read"] and not calendar["failed"]
+        dentist = next(e for e in calendar["events"] if e["title"] == "Dentist")
+        assert dentist["place"] == "Main Street 12" and dentist["end"] - dentist["start"] == 3600
+        home.calendar = None  # without [icloud]
+        assert dashboard.state()["calendar"] is None
+    finally:
+        await dashboard.close()
+
+
 async def test_a_speaker_that_does_not_answer_does_not_hide_the_rest():
     home, _ = fake_home()
 
@@ -637,14 +653,16 @@ async def test_what_hobo_sends_is_what_the_page_reads():
         dashboard.recent.handle(logging.makeLogRecord(
             {"msg": "a line for the log", "levelno": logging.WARNING, "levelname": "WARNING",
              "name": "hobo"}))
+        await home.calendar.refresh()
         dashboard.state()  # which has the speakers asked what they play
         await dashboard._asking
         state = dashboard.state()
     finally:
         await dashboard.close()
     _same("State", state, types["State"])
-    for part in ("llm", "home"):
+    for part in ("llm", "home", "calendar"):
         _same(part, state[part], types["State"][part][1])
+    _same("CalendarEvent", state["calendar"]["events"][0], types["CalendarEvent"])
     for key, kind in (("bindles", "Bindle"), ("away", "Away"), ("turns", "Turn"),
                       ("timers", "Timer"), ("log", "LogLine")):
         _same(kind, state[key][0], types[kind])

@@ -147,39 +147,37 @@ function groups(rooms: Room[]): Group[] {
   return found
 }
 
-/** What the speakers play and where. Not shown in a home without speakers. */
+/** What the speakers play and where. Not shown while nothing plays, nor in a home
+ * without speakers: it comes as music starts, a few seconds after (the speakers are
+ * asked in the background), and goes as the last stops. */
 export const Playing = memo(function Playing({ rooms }: { rooms: Room[] }) {
-  if (!rooms.some((room) => room.music)) return null
   const playing = groups(rooms)
+  if (!playing.length) return null
   return (
     <Panel title="Playing">
-      {playing.length ? (
-        <ul className="divide-y">
-          {playing.map((group) => (
-            <li
-              key={group.rooms.join()}
-              className="flex gap-2.5 py-3 first:pt-0 last:pb-0"
-            >
-              <AudioLines className="mt-0.5 size-3.5 shrink-0 text-highlight" />
-              <div className="grid min-w-0 gap-0.5">
-                <span className="font-medium wrap-anywhere">
-                  {group.title || "No title"}
+      <ul className="divide-y">
+        {playing.map((group) => (
+          <li
+            key={group.rooms.join()}
+            className="flex gap-2.5 py-3 first:pt-0 last:pb-0"
+          >
+            <AudioLines className="mt-0.5 size-3.5 shrink-0 text-highlight" />
+            <div className="grid min-w-0 gap-0.5">
+              <span className="font-medium wrap-anywhere">
+                {group.title || "No title"}
+              </span>
+              {group.artist && (
+                <span className="wrap-anywhere text-muted-foreground">
+                  {group.artist}
                 </span>
-                {group.artist && (
-                  <span className="text-muted-foreground wrap-anywhere">
-                    {group.artist}
-                  </span>
-                )}
-                <span className="text-xs text-muted-foreground">
-                  {group.rooms.join(", ")}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Empty>Nothing.</Empty>
-      )}
+              )}
+              <span className="text-xs text-muted-foreground">
+                {group.rooms.join(", ")}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
     </Panel>
   )
 })

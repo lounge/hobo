@@ -139,6 +139,19 @@ export type Music = {
 
 export type Room = { name: string; lights: Light[]; music: Music | null }
 
+/** An event in the coming week, from the copy Hobo keeps (`Calendars.coming`). */
+export type CalendarEvent = {
+  title: string
+  /** Seconds since 1970, as the timers' are; one all day from midnight to midnight. */
+  start: number
+  end: number
+  all_day: boolean
+  /** The calendar it is in, by name. */
+  calendar: string
+  place: string
+  notes: string
+}
+
 export type State = {
   now: number
   started: number
@@ -156,6 +169,14 @@ export type State = {
   away: Away[]
   turns: Turn[]
   timers: Timer[]
+  /** The calendar's coming week as last read; null without [icloud]. */
+  calendar: {
+    events: CalendarEvent[]
+    /** When it was last read, in seconds since 1970; 0: not yet. */
+    read: number
+    /** What went wrong when it was last read, if anything: the events are older. */
+    failed: string
+  } | null
   home: {
     description: string
     notes: string[]

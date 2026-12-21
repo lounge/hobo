@@ -7,6 +7,7 @@ import { useHobo, type State } from "@/lib/state"
 import { cn } from "@/lib/utils"
 import { Login } from "@/login"
 import { Bindles } from "@/panels/bindles"
+import { Calendar } from "@/panels/calendar"
 import { Home, Playing, Tools } from "@/panels/home"
 import { Log } from "@/panels/log"
 import { Speed } from "@/panels/speed"
@@ -132,6 +133,9 @@ function Dashboard({ onRefused }: { onRefused: () => void }) {
               </Guard>
               <Guard name="The timers" data={state.timers}>
                 <Timers timers={state.timers} now={state.now} />
+              </Guard>
+              <Guard name="The calendar" data={state.calendar}>
+                <Calendar calendar={state.calendar} now={state.now} />
               </Guard>
               <Guard name="The music" data={state.home}>
                 <Playing rooms={state.home?.rooms} />

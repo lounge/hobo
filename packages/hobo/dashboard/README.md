@@ -25,7 +25,10 @@ NODE_EXTRA_CA_CERTS=../../../config/hobo-ca.pem npm run dev
 - `src/lib/state.ts`: the shape of what Hobo shows, and the `/events` stream it comes by
   (everything once, then each change). A field added to `Dashboard.state` in
   `dashboard.py` goes here too.
-- `src/panels/`: one file per part of the page, each in a `Guard`.
+- `src/panels/`: one file per part of the page, each in a `Guard`. A panel of what the
+  home is doing (Timers, Playing, Calendar) returns `null` while it has nothing to show,
+  and comes as it does; one about Hobo itself (Bindles, Home, Tools, Turns, Log) says
+  that it is empty.
 - `src/components/`: the page's own parts. `ring.tsx` is a bindle's ring of lights (as
   `firmware/main/lights.c`); `guard.tsx` keeps a part that fails from taking the page down.
 - `src/components/ui/`: shadcn's, added with `npx shadcn@latest add <name>`, never edited
