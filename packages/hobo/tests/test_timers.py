@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
@@ -10,7 +11,14 @@ import pytest
 from hobo.config import Config
 from hobo.fakes import fake_timers
 from hobo.pipeline import Engine
-from hobo.timer_words import EVERY_DAY, WEEKDAYS, WEEKENDS, clock_time, repeat_days
+from hobo.timer_words import (
+    EVERY_DAY,
+    WEEKDAYS,
+    WEEKENDS,
+    clock_time,
+    read_call,
+    repeat_days,
+)
 from hobo.timers import NOT_AGAIN, NOTHING_TO_DO, Timer, Timers, _days_said, doing
 from hobo.tools.base import ToolError, asker, utterance
 
@@ -1377,3 +1385,74 @@ async def test_timers_kept_wrong_are_set_aside_not_rung(tmp_path, caplog, kept):
     assert [p.name.startswith("timers.json.damaged-") for p in tmp_path.iterdir()] == [True]
     await timers.set_timer(minutes=10, name="pasta")  # and the next is kept as ever
     assert len(json.loads(path.read_text())) == 1
+
+
+# What was said, the model's call to `set_timer`, and what of the timer asked for that
+# decides (`read_call`): the words read into a form before anything is set.
+ASKED = [
+    # Naming it is not something to do.
+    ("set an alarm for 7 and call it wake up", {"at": "7", "command": "call it wake up"},
+     {"kind": "alarm", "name": "wake up", "command": "", "no_command": True}),
+    ("set an alarm for 6 and call it a wake up alarm", {"at": "6"},
+     {"kind": "alarm", "name": "wake up", "called": True}),
+    # To be reminded of, not done: given as the command, or as the name.
+    ("remind me at 6 to call mom", {"at": "6", "command": "call mom"},
+     {"kind": "reminder", "reminder": "call mom", "command": ""}),
+    ("remind me every Sunday at 8 to take out the trash",
+     {"at": "8", "name": "take out the trash", "repeat": "sunday"},
+     {"kind": "reminder", "reminder": "take out the trash", "name": "", "days": [6]}),
+    # What it is, by what the user called it: "alarm" is no name.
+    ("set an alarm for 8", {"at": "8", "name": "alarm"}, {"kind": "alarm", "name": ""}),
+    ("set a daily alarm for 7", {"at": "7", "name": "daily alarm", "repeat": "daily"},
+     {"kind": "alarm", "name": "", "days": EVERY_DAY}),
+    ("set an alarm for 12 midnight", {"at": "00:00", "name": "for 12 midnight"},
+     {"kind": "alarm", "name": ""}),
+    # A timer named, with something to do, still rings; a bare one is the command.
+    ("set a pasta timer for ten minutes, and turn off the kitchen lights then",
+     {"minutes": 10, "name": "pasta", "command": "turn off the kitchen lights"},
+     {"kind": "timer", "name": "pasta", "command": "turn off the kitchen lights",
+      "length": 600}),
+    ("set a timer for 10 minutes called pasta and turn off the lights then",
+     {"minutes": 10, "command": "turn off the lights"},
+     {"kind": "timer", "name": "pasta", "command": "turn off the lights"}),
+    ("set a timer to turn off the lights in 10 minutes",
+     {"minutes": 10, "command": "turn off the lights"}, {"kind": "command", "name": ""}),
+    # A command the user did not give, or one that is the timer itself, is dropped.
+    ("set a timer for 5 minutes", {"minutes": 5, "command": "turn on the lights"},
+     {"kind": "timer", "command": "", "no_command": True}),
+    ("wake me up at 7", {"at": "7", "command": "wake me up"},
+     {"kind": "alarm", "command": "", "no_command": True}),
+    # Coming back only where it was said to.
+    ("wake me up at 7 on weekdays", {"at": "7", "repeat": "weekdays"},
+     {"kind": "alarm", "days": WEEKDAYS}),
+    ("wake me up at 7", {"at": "7", "repeat": "daily"},
+     {"kind": "alarm", "days": [], "not_again": True}),
+    ("make it recurring", {"at": "8", "repeat": "daily"},
+     {"kind": "alarm", "days": EVERY_DAY, "asked_days": EVERY_DAY}),
+    ("remind me every week on Friday at 9 to water the plants",
+     {"at": "Friday 9:00", "reminder": "water the plants", "repeat": "weekly"},
+     {"kind": "reminder", "at": "9:00", "on": [4], "days": [4], "weekly": True}),
+    # A time of day passed on as how long.
+    ("set an alarm at 2110", {"hours": 21, "minutes": 10},
+     {"kind": "alarm", "at": "21:10", "length": 0}),
+    ("set an alarm for 8 tomorrow", {"at": "8", "hours": 8}, {"at": "8", "length": 0}),
+]
+
+
+@pytest.mark.parametrize("heard, call, expected", ASKED)
+def test_a_call_is_read_into_what_was_asked_for(heard, call, expected):
+    asked = read_call(heard, **call)
+    assert {key: getattr(asked, key) for key in expected} == expected
+
+
+@pytest.mark.parametrize("heard, call, refused", [
+    # The day without the time: kept, it was a timer of the eight "hours" the model gave.
+    ("set an alarm for Sunday", {"at": "Sunday"}, "Give `at` as the time"),
+    ("set a timer", {"minutes": 10, "at": "19:00"}, "either how long or a time of day"),
+    ("set a timer for ten minutes every day", {"minutes": 10, "repeat": "daily"},
+     "To come back it needs `at`"),
+    ("set a timer", {"minutes": "ten"}, "Not a number: 'ten'"),
+])
+def test_a_call_that_cannot_be_set_says_what_to_give(heard, call, refused):
+    with pytest.raises(ToolError, match=re.escape(refused)):
+        read_call(heard, **call)

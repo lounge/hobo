@@ -19,37 +19,22 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import set_aside, write_private
+from .day_words import day_names
 from .timer_words import (
-    AGAIN,
-    ALARM,
     ALARMS,
-    CALLED,
     CANCELLING,
-    CLOCK,
-    DAY_WORDS,
     EVERY,
     EVERY_DAY,
     HOUR,
-    ITSELF,
     NUMBERS,
-    TIMER,
     TIMERS,
     WEEKDAYS,
     WEEKENDS,
-    WEEKLY,
-    WHEN,
-    alarm_hours,
-    bare_clock,
-    clock_said,
     clock_time,
-    day_names,
-    made_up,
     on_days,
-    reminded_of,
-    repeat_days,
+    read_call,
     repeats_said,
     tidy,
-    when_only,
 )
 from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
 
@@ -227,14 +212,6 @@ def _left(seconds: float) -> str:
     return " ".join(f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in parts) or "no time"
 
 
-def _number(value) -> float:
-    """A model writes a number as 10, "10" or null, as it pleases."""
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        raise ToolError(f"Not a number: {value!r}") from None
-
-
 class Timers:
     """Shared by all bindles. Without a path nothing is written to disk."""
 
@@ -374,111 +351,14 @@ class Timers:
                         command: str | None = "", repeat: str | None = "") -> str:
         if doing.get():
             raise ToolError("This is to be done now and cannot be set for later.", final=True)
-        length = _number(hours) * 3600 + _number(minutes) * 60 + _number(seconds)
-        at = str(at or "").strip()
-        now = self.now()
-        heard = utterance.get()
-        # The day put where the time goes, "Sunday 8:00", or alone ("at": "tomorrow", with
-        # the hour as "hours": 8, which is then taken from what was said, below). A day of
-        # the week is kept; tomorrow, tonight and the like are read from what was said,
-        # as they always are.
-        on, words = day_names(at), re.findall(r"[^\s,]+", at)
-        at = " ".join(w for w in words if not day_names(w) and w.lower() not in WHEN)
-        dated = len(at.split()) < len(words)
-        # "Weekly" is on the day named, wherever it was put, or on the first one's day.
-        weekly = bool(WEEKLY.fullmatch(tidy(repeat)))
-        if weekly:
-            repeat = ""
-        # A time of day comes from the model as how long, as often as not: "at 2110" as 21
-        # hours and 10 minutes, "at seven every day" as 19 hours, and "for 8 tomorrow
-        # morning" as `at: tomorrow` and 8 hours. Only an hour the user said ("remind me
-        # on Sunday" came with an 8 of the model's), and said after "at" unless the call
-        # is for a time of day all the same.
-        if not at and (clock := clock_said(heard, length,
-                                           at_only=not (dated or AGAIN.search(heard)))):
-            at, length = clock, 0
-        if dated and not at:
-            # Or the day would be lost, and "hours": 8 be a timer of eight hours.
-            raise ToolError("Give `at` as the time, with the day of the week if it is one: "
-                            "'08:00', 'Sunday 08:00'.")
-        if at and length > 0 and (clock := CLOCK.fullmatch(bare_clock(at))) and (
-                length == (int(clock[1]) % 12 * 60 + int(clock[2] or 0)) * 60
-                or length == (int(clock[1]) * 60 + int(clock[2] or 0)) * 60):
-            # The same time twice, as the time and as how long: "at": "8", "hours": 8.
-            length = 0
-        if at and length > 0:
-            raise ToolError("Give either how long or a time of day, not both.")
-        days, not_again = repeat_days(repeat), ""
-        asked = days  # as the model passed them on, which may be the days of one set already
-        if not days and (weekly or on and AGAIN.search(heard)):
-            days = on or day_names(heard, whole=True)
-        if at and not days and not weekly and not tidy(repeat):
-            # "7 p.m. every day", in answer to "what time?", came without `repeat`, and the
-            # model then said it would come back.
-            days = repeats_said(heard)
-        if (days or weekly) and not AGAIN.search(heard):
-            days, weekly, not_again = [], False, NOT_AGAIN
-        if (days or weekly) and not at:
-            raise ToolError("To come back it needs `at`, the time of day, not how long: ask "
-                            "the user what time.")
-        command = tidy(command).rstrip(".")
-        # Naming it is not something to do: "set an alarm for 7 and call it wake up" came
-        # with "call it wake up" as the command, all of it said.
-        unnamed = re.sub(r"^\W*(and|then)\b|\b(and|then)\W*$", "",
-                         CALLED.sub(" ", command).strip(" ,."), flags=re.IGNORECASE).strip()
-        named_only = command and not unnamed
-        command = unnamed
-        # A model fills in what it was not asked: a command the user did not say is not
-        # theirs. Nor is waking, reminding or setting a timer something to do: that is
-        # the timer itself.
-        dropped = NOTHING_TO_DO if named_only else ""
-        if command and (made_up(command, heard) or ITSELF.search(command)):
-            # The model is told, or its reply promises what it put in the call ("I'll
-            # turn off the bedroom lights when it goes off"), and with that in the
-            # conversation it gave every later timer the same command and promise.
-            command, dropped = "", NOTHING_TO_DO
-        name, reminder = tidy(name), tidy(reminder).rstrip(".")
-        if command and (command.lower() == reminder.lower() or reminded_of(command, heard)):
-            # To be reminded of, not to be done: "remind me at 6 to call mom" came as a
-            # command, or as both.
-            reminder, command = reminder or command, ""
-        elif name and not reminder and not command and reminded_of(name, heard):
-            # Or as its name: "remind me every Sunday at 8 to take out the trash" came as a
-            # timer called "take out the trash", which rang and said nothing of it.
-            reminder, name = name, ""
-        # What the user calls it, as well as what the model made of it: "set an alarm for
-        # 8" came with the name "alarm", and was a timer called that. An alarm with
-        # something to do ("and turn on the bedroom lights") is still an alarm: it rings.
-        # Said with other times, it is the one at the hour said nearest the word.
-        hours, clock = alarm_hours(heard), CLOCK.match(at)
-        alarm = bool(ALARM.search(name)) or bool(ALARM.search(heard)) and (
-            int(clock[1]) % 12 in hours if hours is not None and clock
-            else not TIMER.search(heard))
-        # A timer named, and asked for as one, is still a timer with something to do: it
-        # rings. "A pasta timer for ten minutes, and turn off the kitchen lights then" was
-        # a command, done without a word, and nobody was told the pasta was ready. Not a
-        # bare "set a timer to turn off the lights": that is the lights going out.
-        named_timer = bool(command and (name or CALLED.search(heard)) and TIMER.search(heard))
-        kind = ("reminder" if reminder and not command
-                else "alarm" if alarm
-                else "timer" if named_timer
-                else "command" if command else "reminder" if reminder
-                else "timer" if name or not at else "alarm")
-        if called := CALLED.search(heard):
-            # The name the user gave, not the model's version of it, nor none: "call it a
-            # wake up alarm" came with no name, and the alarm was named after its command.
-            name = called[1]
-        if kind == "alarm":
-            # "daily alarm", "recurring alarm": what it is and when it comes back, again.
-            # And its days, unless the user named it so.
-            name = ALARMS.sub(" ", name)
-            name = " ".join(AGAIN.sub(" ", name if called else DAY_WORDS.sub(" ", name)).split())
-        elif kind == "timer":
-            name = " ".join(TIMERS.sub(" ", name).split())  # "Kitchen timer" is "Kitchen"
-        if at and not called and when_only(name):
-            name = ""  # its time is said with it already: "the for 12 midnight alarm"
+        now, heard = self.now(), utterance.get()
+        asked = read_call(heard, hours, minutes, seconds, at, name, reminder, command, repeat)
+        kind, at, length, days, weekly = (asked.kind, asked.at, asked.length, asked.days,
+                                          asked.weekly)
+        dropped = NOTHING_TO_DO if asked.no_command else ""
+        not_again = NOT_AGAIN if asked.not_again else ""
         if at:
-            due = clock_time(at, now, heard, days or on,
+            due = clock_time(at, now, heard, days or asked.on,
                              morning=bool(days or weekly) and kind == "alarm", clock=self.clock)
             if weekly and not days:
                 days = [due.weekday()]
@@ -490,8 +370,8 @@ class Timers:
         else:
             raise ToolError("Ask the user how long, or for what time." if length <= 0
                             else "A timer can be at most a week long.")
-        timer = Timer(due.timestamp(), asker.get(), name, reminder,
-                      0 if at else max(1, round(length)), command, days, kind)
+        timer = Timer(due.timestamp(), asker.get(), asked.name, asked.reminder,
+                      0 if at else max(1, round(length)), asked.command, days, kind)
         # One set for the time of day one of its kind is set for already takes its place:
         # "make it recurring" is the alarm just set, set again, and two alarms at one time
         # are one too many. Not one that comes back on other days: 7 on Mondays and 7 on
@@ -501,7 +381,7 @@ class Timers:
                     if at and not t.length and t.bindle == timer.bindle and t.kind == kind
                     and _clock(t) == _clock(timer)
                     and (kind == "alarm" or t.title() == timer.title())
-                    and (set(t.days) & set(days or asked) if t.days
+                    and (set(t.days) & set(days or asked.asked_days) if t.days
                          else bool(days) or _date(t) == _date(timer))]
         if replaced:
             # The same one set again keeps its name and what it does, unless given new
