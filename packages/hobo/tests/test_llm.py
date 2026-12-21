@@ -36,13 +36,60 @@ def _tool(index, name=None, arguments=None, id=None):
     return NS(index=index, id=id, function=NS(name=name, arguments=arguments))
 
 
+class Unpaired(Exception):
+    """A model server's refusal of a conversation in which a tool call is not followed by
+    its result, or a result follows no call of its: it refuses every later request too."""
+
+
+def _unpaired(messages):
+    """What a model server refuses in `messages`: each tool call is to be followed, before
+    anything else, by its one result, and each result is to answer a call just before it."""
+    wrong, waiting = [], set()
+    for i, message in enumerate(messages):
+        if message["role"] == "tool":
+            if message.get("tool_call_id") not in waiting:
+                wrong.append(f"the result in message {i} answers no call before it")
+            waiting.discard(message.get("tool_call_id"))
+            continue
+        if waiting:
+            wrong.append(f"{sorted(waiting)} have no result before message {i}")
+        ids = [c["id"] for c in message.get("tool_calls") or []]
+        if len(set(ids)) < len(ids):
+            wrong.append(f"message {i} makes two calls of one id")
+        waiting = set(ids)
+    if waiting:
+        wrong.append(f"{sorted(waiting)} have no result at the end")
+    return wrong
+
+
+# What the scripted model servers refused for a call without its result, in this test.
+REFUSED = []
+
+
+@pytest.fixture(autouse=True)
+def every_call_has_its_result():
+    """However a test drives the assistant, no request it sends leaves a call unpaired:
+    one refused that the test then swallowed (a turn cut off) is found here."""
+    REFUSED.clear()
+    yield
+    assert REFUSED == []
+
+
 class ScriptedClient:
-    """Replays one list of chunks per request and records the requests."""
+    """Replays one list of chunks per request and records the requests. A request with a
+    tool call left without its result it refuses, as a model server does (`Unpaired`). An
+    exception among the chunks is raised there, as the model server breaking off."""
 
     def __init__(self, *responses):
         self.responses = list(responses)
         self.requests = []
-        self.chat = NS(completions=NS(create=self._create))
+        self.chat = NS(completions=NS(create=self._refuse_unpaired))
+
+    async def _refuse_unpaired(self, **kwargs):
+        if wrong := _unpaired(kwargs["messages"]):
+            REFUSED.extend(wrong)
+            raise Unpaired("; ".join(wrong))
+        return await self._create(**kwargs)
 
     async def _create(self, **kwargs):
         self.requests.append(kwargs)
@@ -50,6 +97,8 @@ class ScriptedClient:
 
         async def stream():
             for c in chunks:
+                if isinstance(c, Exception):
+                    raise c
                 yield c
 
         return stream()
@@ -656,7 +705,7 @@ async def test_a_turn_that_is_cancelled_stops_its_tools_and_keeps_them_answered(
     assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow)], "", client=client)
     turn = asyncio.create_task(assistant.ask("do the slow things"))
     await asyncio.wait_for(acting.wait(), 2)
-    assert assistant.history[-1]["tool_calls"]  # the calls are in, their results are not
+    assert assistant.history[-1]["role"] == "user"  # the calls go in once they are done
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
     await asyncio.sleep(0)  # the one not waited on is stopped as well
@@ -1238,3 +1287,66 @@ async def test_each_call_made_without_the_model_has_an_id_of_its_own():
         await assistant._call(turn, 0.0, "get_time", {})
     ids = [m["tool_call_id"] for m in assistant.history if m["role"] == "tool"]
     assert len(ids) == len(set(ids)) == 2
+
+
+async def test_a_call_left_without_its_result_is_refused_by_the_stand_in_model_server():
+    # So that the check of every request in these tests (`every_call_has_its_result`)
+    # finds what it is there to find.
+    assistant, _ = _assistant(ScriptedClient([_chunk("Hello.")]))
+    assistant.history += [{"role": "user", "content": "lights off"},
+                          {"role": "assistant", "content": None, "tool_calls": [
+                              {"id": "a", "type": "function",
+                               "function": {"name": "set_lights", "arguments": "{}"}}]}]
+    with pytest.raises(Unpaired, match=r"\['a'\] have no result before message 3"):
+        await assistant.ask("hello")
+    assert REFUSED
+    REFUSED.clear()  # refused, as it was to be
+
+
+async def test_every_way_a_call_goes_into_the_conversation_keeps_it_with_its_result():
+    # A call left without its result makes the model server refuse every later request.
+    # One after the other in one conversation: the calls made here and not by the model
+    # (rude mode left, a plain look, a plain send), one that failed, one a model server that
+    # broke off had asked for, a turn cut off while its tools ran, and a warm-up while
+    # they did. The stand-in refuses any request that leaves a call unpaired.
+    acting = asyncio.Event()
+
+    async def slow():
+        acting.set()
+        await asyncio.sleep(3600)
+
+    async def broken():
+        raise ToolError("The music did NOT start.", final=True)
+
+    client = ScriptedClient(
+        [_chunk("Sent.")],  # what came of the send
+        [_chunk(tool_calls=[_tool(0, "play", "{}", "p")])],
+        [_chunk("It did not start.")],
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "office", "on": true}', "o"),
+                            _tool(1, "set_lights", '{"target": "kitch', "k")]),
+         ConnectionError("connection reset")],
+        [_chunk(tool_calls=[_tool(0, "slow", "{}", "s")])],
+        [_chunk("ok")],  # the warm-up
+        [_chunk("You are welcome.")],
+    )
+    assistant, actions = _assistant(client)
+    assistant.tools |= {"slow": Tool("slow", "", {}, slow), "play": Tool("play", "", {}, broken)}
+    assistant.rude = True
+    await assistant.ask("normal mode", on_text=lambda text: None)
+    await assistant.ask("what do you see", on_text=lambda text: None)
+    await assistant.ask("send that to my phone")
+    turn = await assistant.ask("play some jazz")
+    assert [(c.name, c.ok) for c in turn.calls] == [("play", False)]
+    with pytest.raises(ConnectionError):
+        await assistant.ask("turn on the office and the kitchen lights")
+    assert ("set_state", "Office", {"on": True}) in actions
+    cutting = asyncio.create_task(assistant.ask("do the slow thing"))
+    await asyncio.wait_for(acting.wait(), 2)
+    await assistant.warm_up()
+    cutting.cancel()
+    await asyncio.gather(cutting, return_exceptions=True)
+    await assistant.ask("thanks")
+    calls = [c["function"]["name"] for m in client.requests[-1]["messages"]
+             for c in m.get("tool_calls") or []]
+    assert calls == ["set_mode", "look", "send_to_phone", "play", "set_lights", "slow"]
+    assert not _unpaired(client.requests[-1]["messages"])

@@ -13,7 +13,7 @@ import random
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -136,14 +136,6 @@ BROKE_OFF = "Something went wrong."
 # turn off, and which was stopped with it.
 INTERRUPTED = ("Error: stopped part-way, as the user interrupted: it may have been done in "
                "part, or not at all.")
-
-
-def _calling(content: str, calls) -> dict:
-    """The model's message that calls tools, as the conversation keeps it."""
-    return {"role": "assistant", "content": content or None, "tool_calls": [
-        {"id": c["id"], "type": "function",
-         "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-        for c in calls]}
 
 
 def new_client(cfg: LLMConfig):
@@ -580,13 +572,8 @@ class Assistant:
         # An id of its own, as the model's are: a server that matches a result to its call
         # by id finds one, not each "look" there has been.
         self._calls += 1
-        made = f"call_{name}_{self._calls}"
-        self.history += [
-            {"role": "assistant", "content": None, "tool_calls": [
-                {"id": made, "type": "function",
-                 "function": {"name": name, "arguments": raw}}]},
-            {"role": "tool", "tool_call_id": made, "content": call.result},
-        ]
+        self._keep_calls("", [{"id": f"call_{name}_{self._calls}", "name": name,
+                               "arguments": raw, "result": call.result}])
         turn.add(call, start)
         log.log(_level(call), "tool %s(%s) -> %s (not asked of the model)", name,
                 call.arguments, call.result)
@@ -666,6 +653,26 @@ class Assistant:
         if turn.first_text_at is None:
             turn.first_text_at = time.perf_counter() - start
 
+    def _keep_calls(self, content: str, calls: Iterable[dict]) -> None:
+        """Put a message that makes tool calls into the conversation, with the result of
+        each after it: each of `calls` is its `id`, `name`, `arguments` and `result`. The
+        one way a call goes in, the model's or one made here (`_call`), so that none goes
+        in without its result: a call left without one makes the model server refuse
+        every later request. So a round of the model's goes in once its tools are done
+        (`_answer`), or stopped (`_keep_started`), and not before: put in while they ran,
+        its calls went to the model server without their results in the warm-up that the
+        wake word sends (`Session.on_wake`), when it was said over them."""
+        calls = list(calls)
+        calling = {"role": "assistant", "content": content or None, "tool_calls": [
+            {"id": c["id"], "type": "function",
+             "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+            for c in calls]}
+        # Both made before either goes in: a call given without its result fails here, and
+        # leaves nothing behind.
+        results = [{"role": "tool", "tool_call_id": c["id"], "content": c["result"]}
+                   for c in calls]
+        self.history += [calling, *results]
+
     def _keep_started(self, turn: Turn, begun: int, content: str, pending: dict[int, dict],
                       running: dict[int, asyncio.Task]) -> None:
         """Keep the tool calls of a round that was cut off, each with what came of it.
@@ -674,23 +681,22 @@ class Assistant:
         it did, and the conversation is to say so: the "no, the kitchen" that cut it
         off has to know what it corrects. Every call is kept with a result, or the
         model server would refuse every later request. One the model had not finished
-        writing was never started, and is left out."""
+        writing was never started, and is left out. A round cut off once its tools were
+        all done is in the conversation already (`_answer`)."""
         for task in running.values():
             task.cancel()  # nothing to one that has finished
         if not running:
             return
-        if len(self.history) == begun:  # cut off while the model was still writing
-            self.history.append(_calling(content, [pending[i] for i in running]))
-        answered = {m.get("tool_call_id") for m in self.history[begun + 1:]}
-        for index, task in running.items():
-            call = pending[index]
-            if call["id"] in answered:
-                continue
-            done = task.done() and not task.cancelled()
-            log.info("tool %s(%s) %s with the turn", call["name"], call["arguments"],
-                     "done" if done else "stopped")
-            self.history.append({"role": "tool", "tool_call_id": call["id"],
-                                 "content": task.result().result if done else INTERRUPTED})
+        if len(self.history) == begun:  # its tools were not all done
+            for index, task in running.items():
+                call = pending[index]
+                if "result" in call:
+                    continue  # waited for, and logged, by `_answer`
+                done = task.done() and not task.cancelled()
+                log.info("tool %s(%s) %s with the turn", call["name"], call["arguments"],
+                         "done" if done else "stopped")
+                call["result"] = task.result().result if done else INTERRUPTED
+            self._keep_calls(content, [pending[i] for i in running])
         turn.partial = ""  # kept with the calls, which it was said with
 
     def _cut_short(self, before: int, partial: str, closing: str = "Okay.") -> None:
@@ -756,7 +762,9 @@ class Assistant:
             # asked to say it again rudely (`_reword`).
             unheard = self.rude
             content = turn.partial = ""
-            pending: dict[int, dict] = {}  # tool calls being streamed, by index
+            # Tool calls being streamed, by index: each an `id`, `name` and `arguments`, and
+            # the `result` once its tool is done.
+            pending: dict[int, dict] = {}
             running: dict[int, asyncio.Task] = {}
             begun = len(self.history)  # where the round's messages go
 
@@ -838,17 +846,16 @@ class Assistant:
                     turn.reply = content.strip()
                     break
 
-                self.history.append(_calling(content, pending.values()))
                 for index, call in pending.items():
                     result = await running[index]
+                    call["result"] = result.result
                     turn.add(result, start)
                     if result.final:
                         allow_tools = False  # only an explanation may follow
                     log.log(_level(result), "tool %s(%s) -> %s", result.name,
                             result.arguments, result.result)
-                    self.history.append(
-                        {"role": "tool", "tool_call_id": call["id"], "content": result.result}
-                    )
+                # In the conversation once all are done, and not before (`_keep_calls`).
+                self._keep_calls(content, pending.values())
                 if turn.calls and turn.calls[-1].spoken:
                     await self._found(turn, start, turn.calls[-1], groan, hear)
                     break
