@@ -381,6 +381,7 @@ class Bindle:
 
     def __init__(self):
         self.said, self.sounds, self.failed = [], [], []
+        self.room = ""  # it has not said
 
     async def announce(self, text, wanted, sound="chime", failed=False):
         self.said.append((text, wanted()))
@@ -418,7 +419,7 @@ async def test_a_timer_rings_an_alarm_rings_until_stopped_and_a_reminder_chimes(
     kitchen = engine.sessions["kitchen"] = Bindle()
     for timer in (Timer(0, "kitchen", name="tea", length=300), Timer(0, "kitchen"),
                   Timer(0, "kitchen", reminder="call mom")):
-        assert await engine._ring(timer)
+        assert await engine.timers.ring(timer)
     assert kitchen.sounds == ["ring", "alarm", "chime"]
 
 
@@ -452,17 +453,17 @@ async def test_a_named_timer_with_something_to_do_still_rings():
     utterance.set("")
     pasta, lights = timers.timers
     assert (pasta.kind, pasta.sound, lights.kind) == ("timer", "ring", "command")
-    engine = _engine(Timers())
-    kitchen = engine.sessions["kitchen"] = Bindle()
     done = []
 
-    async def do(timer):
-        done.append(timer.command)
-        return ""
+    async def ask(text):
+        done.append(text)
+        return NS(reply="Done.", calls=[NS(name="set_lights", ok=True)])
 
-    engine._do = do
+    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
+                    new_assistant=lambda: NS(ask=ask, room=""), timers=Timers())
+    kitchen = engine.sessions["kitchen"] = Bindle()
     pasta.bindle = "kitchen"
-    assert await engine._ring(pasta)
+    assert await engine.timers.ring(pasta)
     assert (done, kitchen.sounds, kitchen.said[-1][0]) == (
         ["turn off the kitchen lights"], ["ring"], "Your pasta timer is done.")
 
@@ -499,10 +500,10 @@ def _doing(reply="Done.", calls=None, error=None):
 async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_bindle():
     engine, asked, announced, session = _doing()
     timer = Timer(0, "kitchen", command="turn off the bedroom lights")
-    assert await engine._ring(timer) is True  # no bindle is connected: done all the same
+    assert await engine.timers.ring(timer) is True  # no bindle is connected: done all the same
     assert asked == [("turn off the bedroom lights", "kitchen")]
     engine.sessions["kitchen"] = session
-    assert await engine._ring(timer) is True and announced == []
+    assert await engine.timers.ring(timer) is True and announced == []
 
 
 async def test_what_a_timer_was_set_to_do_is_done_for_the_room_it_was_said_in():
@@ -510,11 +511,11 @@ async def test_what_a_timer_was_set_to_do_is_done_for_the_room_it_was_said_in():
     engine, _, _, session = _doing()
     session.room = "Kitchen"
     engine.sessions["kitchen"] = session
-    assert await engine._ring(Timer(0, "kitchen", command="turn off the lights")) is True
+    assert await engine.timers.ring(Timer(0, "kitchen", command="turn off the lights")) is True
     assert engine.assistants[-1].room == "Kitchen"
     # A bindle that has gone cannot say where it was.
     del engine.sessions["kitchen"]
-    assert await engine._ring(Timer(0, "kitchen", command="turn off the lights")) is True
+    assert await engine.timers.ring(Timer(0, "kitchen", command="turn off the lights")) is True
     assert engine.assistants[-1].room == ""
 
 
@@ -527,7 +528,8 @@ async def test_what_a_timer_was_set_to_do_is_done_for_the_room_it_was_said_in():
 async def test_what_could_not_be_done_is_said_and_not_tried_again(how):
     engine, _, announced, session = _doing(**how)
     engine.sessions["kitchen"] = session
-    assert await engine._ring(Timer(0, "kitchen", command="turn off the bedroom lights")) is True
+    assert await engine.timers.ring(
+        Timer(0, "kitchen", command="turn off the bedroom lights")) is True
     assert announced == ["I could not turn off the bedroom lights, as you asked me to do now."]
     assert session.failed == [True]  # a board shows that something was not done
 
@@ -1080,9 +1082,9 @@ async def test_an_alarm_with_something_to_do_does_it_then_rings():
     timer = Timer(0, "kitchen", name="wake up", command="turn on the bedroom lights",
                   kind="alarm")
     # Not before a bindle is there to ring on, or it would be done twice.
-    assert await engine._ring(timer) is False and asked == []
+    assert await engine.timers.ring(timer) is False and asked == []
     engine.sessions["kitchen"] = session
-    assert await engine._ring(timer) is True
+    assert await engine.timers.ring(timer) is True
     assert asked == [("turn on the bedroom lights", "kitchen")]
     assert announced == ["This is your wake up alarm."] and session.failed == [False]
 
@@ -1090,7 +1092,7 @@ async def test_an_alarm_with_something_to_do_does_it_then_rings():
 async def test_what_an_alarm_could_not_do_is_said_after_it():
     engine, _, announced, session = _doing(calls=[])
     engine.sessions["kitchen"] = session
-    await engine._ring(Timer(0, "kitchen", command="turn on the lights", kind="alarm"))
+    await engine.timers.ring(Timer(0, "kitchen", command="turn on the lights", kind="alarm"))
     assert announced == [
         "This is your alarm. I could not turn on the lights, as you asked me to do now."]
     assert session.failed == [True]
@@ -1273,8 +1275,8 @@ async def test_an_alarm_rung_again_does_what_it_was_set_to_do_once():
 
     session.announce = away
     engine.sessions["kitchen"] = session
-    assert await engine._ring(timer) is False
-    assert await engine._ring(timer) is False
+    assert await engine.timers.ring(timer) is False
+    assert await engine.timers.ring(timer) is False
     assert asked == [("turn on the lights", "kitchen")]
     # What could not be done is said each time it rings, though it was tried once.
     failed = "This is your alarm. I could not turn on the lights, as you asked me to do now."

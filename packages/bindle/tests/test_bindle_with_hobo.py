@@ -423,7 +423,7 @@ async def test_hobo_looks_through_the_bindles_camera_to_answer():
 
     rig, assistant, ends = _rig(["what am I holding"])
     vision = rig.engine.vision = Vision(VisionConfig("eyes"), None, describe=describe)
-    vision.see = rig.engine._see
+    vision.reach(rig.engine.sessions)
     rig.bindle.camera = NS(snap=lambda: b"\xff\xd8 a picture")
 
     async def ask(text, on_text=None):  # as the model does, when it calls the tool

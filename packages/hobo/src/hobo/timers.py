@@ -11,12 +11,13 @@ import logging
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .config import set_aside, write_private
 from .day_words import day_names
@@ -38,6 +39,10 @@ from .timer_words import (
 )
 from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
 
+if TYPE_CHECKING:
+    from .llm import Assistant
+    from .pipeline import Session
+
 log = logging.getLogger(__name__)
 
 TIMERS_FILE = "timers.json"
@@ -57,7 +62,7 @@ MISSED_S = 3600
 RETRY_S = 60.0
 KINDS = ("timer", "alarm", "reminder", "command")
 
-# Set while the command of a timer that ran out is carried out (`Engine._do`). Nothing
+# Set while the command of a timer that ran out is carried out (`Timers._do`). Nothing
 # can be set for later then: "start a timer for three seconds", kept as the command of
 # a three second timer, set itself again every three seconds until Hobo was stopped,
 # and from `timers.json` after that.
@@ -221,9 +226,13 @@ class Timers:
         self.clock = clock  # 24 or 12 hours: how "at 7" is read (`clock_time`)
         self.timers: list[Timer] = []
         # Says that a timer has run out, on its bindle, or does what it was set to do.
-        # False: it could not be said yet, as no bindle is connected. Set by whoever
-        # has the bindles (`Engine`).
+        # False: it could not be said yet, as no bindle is connected. Set by `reach`, or
+        # by a stand-in.
         self.ring: Callable[[Timer], Awaitable[bool]] | None = None
+        # The bindles to ring on, and what makes an assistant to do a command, once
+        # `reach` has them.
+        self._sessions: Mapping[str, Session] = {}
+        self._new_assistant: Callable[[], Assistant] | None = None
         self._changed = asyncio.Event()
         # Those that could not be rung, and when (time.monotonic()): see `RETRY_S`.
         self._unrung: dict[Timer, float] = {}
@@ -271,6 +280,72 @@ class Timers:
         timer.done_for, timer.failed = timer.due, failed
         if self.has(timer):
             self._save()
+
+    def reach(self, sessions: Mapping[str, Session],
+              new_assistant: Callable[[], Assistant]) -> None:
+        """Ring on the bindles connected now, by their id, as whoever has them keeps them
+        (`Engine.sessions`), and carry out what a timer was set to do with an assistant
+        made by `new_assistant`."""
+        self._sessions, self._new_assistant = sessions, new_assistant
+        self.ring = self._ring_on_bindles
+
+    async def _ring_on_bindles(self, timer: Timer) -> bool:
+        """Say that a timer has run out: on the bindle it was set from, or if that one
+        is away on another, rather than not at all. False if none is connected."""
+        session = self._sessions.get(timer.bindle) or next(iter(self._sessions.values()), None)
+        if timer.kind == "command":
+            # Done whether a bindle is there or not, and without a word: the lights
+            # going out says it. Only what could not be done is said.
+            if (failed := await self._do_once(timer)) and session:
+                await session.announce(failed, lambda: True, failed=True)
+            return True
+        if session is None:
+            return False
+        # An alarm with something to do ("and turn on the bedroom lights") does it as it
+        # rings, and says after its words what could not be done. Not before a bindle is
+        # there to ring on: the lights would come on with nobody woken. Once only: one that
+        # could not be said is rung again, and does not do it again.
+        failed = await self._do_once(timer) if timer.command else ""
+        return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
+                                      lambda: self.has(timer),
+                                      sound=timer.sound, failed=bool(failed))
+
+    async def _do_once(self, timer: Timer) -> str:
+        """Carry out the command a timer was set with, if it has not been for this time it
+        is due. Returns what to tell the user of what could not be done, then or before."""
+        if timer.done_for != timer.due:
+            self.did(timer, await self._do(timer))
+        return timer.failed
+
+    async def _do(self, timer: Timer) -> str:
+        """Carry out the command a timer was set with, as if it were said now. Returns
+        what to tell the user if it could not be done, and "" if it was."""
+        asker.set(timer.bindle)
+        could_not = f"I could not {timer.command}, as you asked me to do now."
+        # A timer set from here would be the command putting itself off for ever, so
+        # `set_timer` refuses while this is on.
+        on = doing.set(True)
+        try:
+            # By an assistant of its own: it is no part of any bindle's conversation.
+            # "Turn off the lights in ten minutes" still means those of the room it was
+            # said in, which only the bindle knows: one that has gone leaves it unsaid.
+            assistant = self._new_assistant()
+            session = self._sessions.get(timer.bindle)
+            if session and session.room:
+                assistant.room = session.room
+            turn = await assistant.ask(timer.command)
+        except Exception:  # the model server is away, for one
+            log.exception("could not '%s', set for now", timer.command)
+            return could_not
+        finally:
+            doing.reset(on)
+        done = [call.name for call in turn.calls if call.ok]
+        # Nor does one that got set all the same count as the command done.
+        if done and len(done) == len(turn.calls) and "set_timer" not in done:
+            log.info("did '%s', set for now -> %s | %r", timer.command, done, turn.reply)
+            return ""
+        log.warning("could not '%s', set for now: %r", timer.command, turn.reply)
+        return could_not
 
     def _waits(self, timer: Timer) -> float:
         """Seconds until one that could not be rung is tried again; 0 if it may be now."""

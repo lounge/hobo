@@ -28,7 +28,6 @@ from .heard import (
     may_take_an_object,
 )
 from .llm import BROKE_OFF, Assistant, Thinking
-from .timers import doing
 from .tools.base import asker
 from .tts import Sentences
 from .turns import KEPT_TURNS
@@ -37,7 +36,7 @@ from .vision import LookError
 
 if TYPE_CHECKING:
     from .intercom import Intercom
-    from .timers import Timer, Timers
+    from .timers import Timers
     from .vision import Vision
 
 log = logging.getLogger(__name__)
@@ -88,10 +87,6 @@ HOLD_LOST_SECONDS = 2.0
 # own latency. What it was saying that long before what was heard is its own voice too.
 OWN_VOICE_LAG_SECONDS = 2.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
-# How long words for another room wait for its bindle to come back, should it go away
-# before they were said: one on Wi-Fi is back within seconds, under a newer connection.
-TELL_WITHIN_SECONDS = 60.0
-TELL_LOOK_EVERY_SECONDS = 0.5
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
 KEPT_RESULT = 2000
@@ -137,7 +132,8 @@ class TextToSpeech(Protocol):
 
 @dataclass
 class Engine:
-    """The loaded models and the home, shared by all bindles."""
+    """The loaded models and the home, shared by all bindles, and the bindles connected now
+    (`sessions`): the timers, the camera and the intercom reach them through those."""
 
     cfg: Config
     stt: SpeechToText
@@ -165,16 +161,15 @@ class Engine:
         self.turned_away: set[str] = set()
         self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
         # The timers, the camera and the intercom reach the bindles through this Engine,
-        # and are tools of the assistants it makes: made first, they are given its ways to
-        # the bindles here. Each still works alone, as a stand-in does in a test.
+        # and are tools of the assistants it makes: made first, they are given the bindles
+        # here, and the timers what makes an assistant to do a command with. Each still
+        # works alone, as a stand-in does in a test.
         if self.timers:
-            self.timers.ring = self._ring
+            self.timers.reach(self.sessions, self.new_assistant)
         if self.vision:
-            self.vision.see = self._see
-        self._telling: set[asyncio.Task] = set()  # what is to be said on another bindle
+            self.vision.reach(self.sessions)
         if self.intercom:
-            self.intercom.bindles = lambda: {n: s.room for n, s in self.sessions.items()}
-            self.intercom.tell = self._tell
+            self.intercom.reach(self.sessions)
 
     def assistant_for(self, bindle: str) -> Assistant:
         """The conversation with `bindle`, for as long as Hobo runs. Made anew for each
@@ -187,105 +182,6 @@ class Engine:
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to."""
         return all(s.status()["doing"] == "idle" for s in self.sessions.values())
-
-    async def _see(self, bindle: str) -> bytes:
-        """A picture through the camera of the bindle that is being talked to."""
-        session = self.sessions.get(bindle)
-        if session is None:
-            raise LookError("the bindle is not connected")
-        return await session.look()
-
-    def _tell(self, bindle: str, text: str) -> None:
-        """Have a bindle say what was asked of another (`Intercom`), when it can: if it
-        goes away first, when it comes back, unless that takes too long."""
-        async def tell() -> None:
-            give_up, tried = time.monotonic() + TELL_WITHIN_SECONDS, None
-            while True:
-                session = self.sessions.get(bindle)
-                if session is not None and session is not tried:
-                    if await session.announce(text):
-                        return
-                    if not session.closed:
-                        return  # it could not say it, and said so (`announce`)
-                    tried = session  # its next connection is to say it, not this one
-                if time.monotonic() >= give_up:
-                    log.warning("[%s] went away before %r was said", bindle, text)
-                    return
-                await asyncio.sleep(TELL_LOOK_EVERY_SECONDS)
-
-        task = asyncio.create_task(tell())
-        self._telling.add(task)  # kept, as the loop keeps only a weak reference
-        task.add_done_callback(self._told)
-
-    def _told(self, task: asyncio.Task) -> None:
-        """A message for another room is through: one that failed says so now, and not as
-        a line at exit about a task nobody looked at."""
-        self._telling.discard(task)
-        if not task.cancelled() and (e := task.exception()):
-            log.error("could not say a message from another room", exc_info=e)
-
-    async def _ring(self, timer: Timer) -> bool:
-        """Say that a timer has run out: on the bindle it was set from, or if that one
-        is away on another, rather than not at all. False if none is connected."""
-        session = self.sessions.get(timer.bindle) or next(iter(self.sessions.values()), None)
-        if timer.kind == "command":
-            # Done whether a bindle is there or not, and without a word: the lights
-            # going out says it. Only what could not be done is said.
-            if (failed := await self._do_once(timer)) and session:
-                await session.announce(failed, lambda: True, failed=True)
-            return True
-        if session is None:
-            return False
-        # An alarm with something to do ("and turn on the bedroom lights") does it as it
-        # rings, and says after its words what could not be done. Not before a bindle is
-        # there to ring on: the lights would come on with nobody woken. Once only: one that
-        # could not be said is rung again, and does not do it again.
-        failed = await self._do_once(timer) if timer.command else ""
-        timers = self.timers
-        return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
-                                      lambda: timers is not None and timers.has(timer),
-                                      sound=timer.sound, failed=bool(failed))
-
-    async def _do_once(self, timer: Timer) -> str:
-        """Carry out the command a timer was set with, if it has not been for this time it
-        is due. Returns what to tell the user of what could not be done, then or before."""
-        if timer.done_for != timer.due:
-            failed = await self._do(timer)
-            if self.timers:
-                self.timers.did(timer, failed)
-            else:
-                timer.done_for, timer.failed = timer.due, failed
-        return timer.failed
-
-    async def _do(self, timer: Timer) -> str:
-        """Carry out the command a timer was set with, as if it were said now. Returns
-        what to tell the user if it could not be done, and "" if it was."""
-        asker.set(timer.bindle)
-        could_not = f"I could not {timer.command}, as you asked me to do now."
-        # A timer set from here would be the command putting itself off for ever, so
-        # `set_timer` refuses while this is on.
-        on = doing.set(True)
-        try:
-            # By an assistant of its own: it is no part of any bindle's conversation.
-            # "Turn off the lights in ten minutes" still means those of the room it was
-            # said in, which only the bindle knows: one that has gone leaves it unsaid.
-            assistant = self.new_assistant()
-            session = self.sessions.get(timer.bindle)
-            if session and session.room:
-                assistant.room = session.room
-            turn = await assistant.ask(timer.command)
-        except Exception:  # the model server is away, for one
-            log.exception("could not '%s', set for now", timer.command)
-            return could_not
-        finally:
-            doing.reset(on)
-        done = [call.name for call in turn.calls if call.ok]
-        # Nor does one that got set all the same count as the command done.
-        if done and len(done) == len(turn.calls) and "set_timer" not in done:
-            log.info("did '%s', set for now -> %s | %r", timer.command, done, turn.reply)
-            return ""
-        log.warning("could not '%s', set for now: %r", timer.command, turn.reply)
-        return could_not
 
 
 class Phase(Enum):

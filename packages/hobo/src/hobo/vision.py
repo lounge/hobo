@@ -12,10 +12,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING
 
 from .config import VisionConfig
 from .tools.base import Tool, ToolError, asker, say, turn_number, utterance
+
+if TYPE_CHECKING:
+    from .pipeline import Session
 
 log = logging.getLogger(__name__)
 
@@ -45,14 +49,28 @@ class Vision:
                  describe: Callable[[bytes, str], Awaitable[str]] | None = None) -> None:
         self.cfg, self.client, self.extra_body = cfg, client, extra_body
         # Takes a picture through the bindle of that name; raises LookError. Set by
-        # whoever has the bindles (`Engine`).
+        # `reach`, or by a stand-in.
         self.see: Callable[[str], Awaitable[bytes]] | None = None
+        self._sessions: Mapping[str, Session] = {}  # the bindles, once `reach` has them
         self._describe = describe or self._ask_model  # a stand-in, in the pretend home
         # Each bindle's last picture, with the turn it was taken in; and the ones being
         # taken now, for "take a picture and send it to my phone", whose two tools start
         # side by side.
         self._taken: dict[str, tuple[int, bytes]] = {}
         self._taking: dict[str, asyncio.Event] = {}
+
+    def reach(self, sessions: Mapping[str, Session]) -> None:
+        """Look through the cameras of the bindles connected now, by their id, as whoever
+        has them keeps them (`Engine.sessions`)."""
+        self._sessions = sessions
+        self.see = self._see
+
+    async def _see(self, bindle: str) -> bytes:
+        """A picture through the camera of the bindle that is being talked to."""
+        session = self._sessions.get(bindle)
+        if session is None:
+            raise LookError("the bindle is not connected")
+        return await session.look()
 
     async def taken(self) -> tuple[bytes, int] | None:
         """The picture this bindle took last, and how many of its turns ago: 0 in this one,

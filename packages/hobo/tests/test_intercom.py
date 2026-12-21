@@ -104,23 +104,23 @@ def quick(monkeypatch):
     """A chime that is a word, and next to no wait for the speaker to fall quiet."""
     monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: b"ding ")
     monkeypatch.setattr("hobo.pipeline.SPEAKER_SPARE_SECONDS", 0.01)
-    monkeypatch.setattr("hobo.pipeline.TELL_WITHIN_SECONDS", 0.2)
-    monkeypatch.setattr("hobo.pipeline.TELL_LOOK_EVERY_SECONDS", 0.01)
+    monkeypatch.setattr("hobo.intercom.TELL_WITHIN_SECONDS", 0.2)
+    monkeypatch.setattr("hobo.intercom.TELL_LOOK_EVERY_SECONDS", 0.01)
 
 
-async def _all_said(engine):
-    while engine._telling:
-        await asyncio.gather(*engine._telling)
+async def _all_said(intercom):
+    while intercom._telling:
+        await asyncio.gather(*intercom._telling)
 
 
 async def test_what_is_asked_for_another_room_is_said_there_unasked_after_the_chime(quick):
-    engine, intercom, sent = _bindles("Living Room", "Kitchen")
+    _, intercom, sent = _bindles("Living Room", "Kitchen")
     token = here.set("Living Room")
     try:
         await intercom.announce("dinner is ready", "kitchen")
     finally:
         here.reset(token)
-    await _all_said(engine)
+    await _all_said(intercom)
     assert sent["Kitchen"] == [{"type": "speak_start", "rate": 24000},
                                b"ding From the Living Room: dinner is ready",
                                {"type": "speak_end", "listen": False}]
@@ -135,7 +135,7 @@ async def test_the_one_who_asked_is_not_kept_waiting_while_the_other_bindle_is_b
     await asyncio.sleep(0.03)
     assert sent["Kitchen"] == []
     await kitchen.on_audio(b"a")  # and stops: the wake word was all
-    await _all_said(engine)
+    await _all_said(intercom)
     assert b"ding dinner is ready" in sent["Kitchen"]
 
 
@@ -147,7 +147,7 @@ async def test_a_bindle_that_leaves_before_it_could_say_it_is_noted(quick, caplo
     await asyncio.sleep(0.01)
     with caplog.at_level(logging.WARNING):
         await kitchen.close()
-        await _all_said(engine)
+        await _all_said(intercom)
     assert "went away before 'dinner is ready' was said" in caplog.text
     assert sent["Kitchen"] == []
 
@@ -165,7 +165,7 @@ async def test_a_bindle_that_comes_back_says_what_it_went_away_before_saying(qui
         again.append(message)
 
     engine.sessions["kitchen-pi"] = Session(engine, send, name="kitchen-pi", room="Kitchen")
-    await _all_said(engine)
+    await _all_said(intercom)
     assert b"ding dinner is ready" in again and sent["Kitchen"] == []
 
 
