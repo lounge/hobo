@@ -258,6 +258,22 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
     model made of it. On a 12-hour one it is whichever of the two comes first; or with
     `morning`, the morning: for an alarm that comes back, which comes first today says
     nothing of the days after."""
+    hour, hours, minute = hours_meant(at, said, morning, clock)
+    day = now.date()
+    tomorrow = _near(_TOMORROW, said, hour) and not _near(_TODAY, said, hour)
+    if tomorrow and now.hour >= _SMALL_HOURS:
+        day += timedelta(days=1)
+    times = [datetime(day.year, day.month, day.day, h, minute) for h in hours]
+    return min(on_days(t, days or [], now) for t in times)
+
+
+def hours_meant(at: str, said: str = "", morning: bool = False,
+                clock: int = 24) -> tuple[int, list[int], int]:
+    """Which hours of the day `at` may be, as `clock_time` reads it, with the minute: one
+    hour, or two on a 12-hour clock where nothing said which ("7": 07 and 19). And the
+    hour as said, which is where `_near` looks for the words about it. Also for an event
+    in the calendar, which is on a day of its own and not the next time the clock shows
+    it."""
     found = CLOCK.fullmatch(bare_clock(at))
     hour, minute = (int(found[1]), int(found[2] or 0)) if found else (99, 0)
     if hour > 23 or minute > 59:
@@ -280,9 +296,4 @@ def clock_time(at: str, now: datetime, said: str = "", days: list[int] | None = 
         hours = [hour % 12 + (12 if half == "p" else 0)]
     else:
         hours = [hour, (hour + 12) % 24]
-    day = now.date()
-    tomorrow = _near(_TOMORROW, said, hour) and not _near(_TODAY, said, hour)
-    if tomorrow and now.hour >= _SMALL_HOURS:
-        day += timedelta(days=1)
-    times = [datetime(day.year, day.month, day.day, h, minute) for h in hours]
-    return min(on_days(t, days or [], now) for t in times)
+    return hour, hours, minute
