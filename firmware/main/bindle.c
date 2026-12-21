@@ -419,16 +419,18 @@ static bool on_message(const char *text) {
     } else if (!strcmp(kind, "speak_end") || !strcmp(kind, "idle")) {
         bool ended = !strcmp(kind, "speak_end");
         if (s_state == SPEAKING) {
+            if (!ended) {
+                // The turn is over, and the hold with it: a reply kept for someone who
+                // talked over it would otherwise never play out, nor end. Also one that
+                // had ended, held as it played out: the end waits for it.
+                play_on();
+            }
             // Also on idle: Hobo sends it when a reply breaks off half-way, and listening
             // again before that has played would hear itself.
             if (!s_ending.on) {  // or the reply has ended already and is playing out
                 if (ended) {
                     s_replied = true;
                     s_failed = is_set(m, "failed");
-                } else {
-                    // The turn is over, and the hold with it: a reply kept for someone who
-                    // talked over it would otherwise never play out, nor end.
-                    play_on();
                 }
                 end_reply(ended && is_set(m, "listen"), ended && is_set(m, "asked"), NULL);
             }
