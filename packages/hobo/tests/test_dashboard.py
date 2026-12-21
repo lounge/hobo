@@ -2,9 +2,11 @@
 stand-ins for the models."""
 
 import asyncio
+import itertools
 import json
 import logging
 import re
+import socket
 import ssl
 import time
 from pathlib import Path
@@ -16,7 +18,7 @@ from aiohttp import web
 from hobo import dashboard as dashboard_module
 from hobo import tls
 from hobo.config import Config, LLMConfig
-from hobo.dashboard import QUIET_S, Dashboard
+from hobo.dashboard import QUIET_S, STUCK_S, Dashboard
 from hobo.devices import Home, fake_home
 from hobo.llm import Assistant, ToolCall, Turn
 from hobo.logins import Logins
@@ -79,8 +81,8 @@ async def shown():
     """Starts a dashboard over an engine and returns it, with what to ask it by."""
     started = []
 
-    async def start(engine, **more):
-        dashboard = Dashboard(engine, HOME, 0, **more)  # any free port
+    async def start(engine, home=HOME, **more):
+        dashboard = Dashboard(engine, home, 0, **more)  # any free port
         await dashboard.start()
         started.append(dashboard)
         return dashboard, f"http://127.0.0.1:{dashboard.port}"
@@ -283,7 +285,11 @@ async def _message(stream):
         line = await asyncio.wait_for(stream.readline(), 2)
         assert line, "the stream ended"
         if line.startswith(b"data: "):
-            return json.loads(line[6:])
+            message = json.loads(line[6:])
+            # Written as `json.dumps` writes it, as when the stream wrote it whole: it is put
+            # together from the JSON of each part, made once for all pages.
+            assert line[6:].decode().rstrip("\n") == json.dumps(message)
+            return message
 
 
 async def test_a_page_is_sent_everything_once_and_then_what_changes(shown, monkeypatch):
@@ -339,6 +345,146 @@ async def test_a_page_that_leaves_is_no_longer_sent_to(shown, monkeypatch):
             break
         await asyncio.sleep(0.01)
     assert not dashboard._streams
+
+
+async def _until(done, seconds=2.0):
+    started = time.monotonic()
+    while not done() and time.monotonic() - started < seconds:
+        await asyncio.sleep(0.01)
+    assert done()
+
+
+class Calendar:
+    """Stands in for the calendar's copy of the coming week, which is asked each time what
+    is shown is made: it counts them. Fails while `broken`."""
+
+    def __init__(self):
+        self.asked, self.broken = 0, False
+
+    def shown(self):
+        self.asked += 1
+        if self.broken:
+            raise RuntimeError("the calendar broke")
+        return {"events": [], "read": 0.0, "failed": ""}
+
+
+async def test_what_is_shown_is_made_once_a_tick_for_all_pages_and_never_without_one(
+        shown, monkeypatch):
+    # Made by each page's stream for itself, it was made as many times over as there were
+    # pages, on the loop the voice runs on.
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.02)
+    calendar = Calendar()
+    dashboard, url = await shown(_engine(FakeAssistant("")), Home(calendar=calendar))
+    await asyncio.sleep(0.1)
+    assert calendar.asked == 0  # no page, nothing made
+    async with aiohttp.ClientSession() as http:
+        pages = [await http.get(url + "/events") for _ in range(3)]
+        for page in pages:
+            await _message(page.content)
+        asked, started = calendar.asked, time.monotonic()
+        await asyncio.sleep(0.3)
+        # A tick is never shorter than EVENTS_EVERY_S: at most one more than fit, not three
+        # times as many.
+        ticks = (time.monotonic() - started) / 0.02
+        assert 0 < calendar.asked - asked <= ticks + 1
+        for page in pages:
+            page.close()
+        await _until(lambda: not dashboard._streams and dashboard._producer.done())
+    asked = calendar.asked
+    await asyncio.sleep(0.1)
+    assert calendar.asked == asked
+
+
+async def test_a_page_opened_later_is_sent_everything_and_the_others_what_changed(
+        shown, monkeypatch):
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    engine = _engine(FakeAssistant(""))
+    dashboard, url = await shown(engine)
+    async with aiohttp.ClientSession() as http, http.get(url + "/events") as first:
+        whole = await _message(first.content)
+        logging.getLogger("hobo.somewhere").warning("the bridge is away")
+        assert (await _message(first.content)).keys() == {"log", "now"}
+        async with http.get(url + "/events") as later:
+            # All of it, the log from its start, though it is made for the first page too.
+            again = await _message(later.content)
+            assert again.keys() == whole.keys()
+            assert again["log"] == dashboard.state()["log"]
+            assert again["log"][-1]["said"] == "the bridge is away"
+
+            async def send(message):
+                pass
+
+            engine.sessions["hall"] = Session(engine, send, "hall")
+            for page in (first, later):
+                news = await _message(page.content)
+                assert news.keys() == {"bindles", "now"} and news["bindles"][0]["name"] == "hall"
+
+
+async def test_what_cannot_be_made_ends_every_stream_and_is_logged_once(shown, monkeypatch,
+                                                                         caplog):
+    # As when a page's stream failed to make it for itself: the page opens it again.
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    calendar = Calendar()
+    _, url = await shown(_engine(FakeAssistant("")), Home(calendar=calendar))
+    async with aiohttp.ClientSession() as http, \
+            http.get(url + "/events") as one, http.get(url + "/events") as other:
+        for page in (one, other):
+            await _message(page.content)
+        calendar.broken = True
+        for page in (one, other):
+            await asyncio.wait_for(page.content.read(), 2)
+            assert page.content.at_eof()  # ended
+        assert caplog.text.count("dashboard: what it shows could not be made") == 1
+        calendar.broken = False
+        async with http.get(url + "/events") as opened_again:
+            assert "calendar" in await _message(opened_again.content)
+
+
+async def test_a_page_that_takes_in_nothing_holds_up_no_other_and_is_let_go_of(
+        shown, monkeypatch, caplog):
+    # A phone gone from the Wi-Fi without a word: it is written to, and reads nothing.
+    monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)
+    monkeypatch.setattr("hobo.dashboard.STUCK_S", 1.5)
+    home = Home()
+    dashboard, url = await shown(_engine(FakeAssistant("")), home)
+
+    async def change():  # a large part, changed at every tick
+        for n in itertools.count():
+            home.description = f"{n} " + "x" * 400_000
+            await asyncio.sleep(0.01)
+
+    loop = asyncio.get_running_loop()
+    stuck = socket.socket()
+    stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    stuck.setblocking(False)
+    changing = asyncio.create_task(change())
+    try:
+        caplog.set_level(logging.INFO)
+        await loop.sock_connect(stuck, ("127.0.0.1", dashboard.port))
+        await loop.sock_sendall(stuck, b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        port = stuck.getsockname()[1]
+
+        def waiting():  # what is written to it and not yet sent; None once it is let go of
+            for handler in dashboard._runner.server.connections:
+                if handler.transport and handler.transport.get_extra_info("peername")[1] == port:
+                    return handler.transport.get_write_buffer_size()
+            return None
+
+        await _until(lambda: (waiting() or 0) > 0)
+        async with aiohttp.ClientSession(read_bufsize=2**20) as http, \
+                http.get(url + "/events") as reading:
+            seen, most = set(), 0
+            while len(seen) < 10:  # changed again and again while the other took in nothing
+                seen.add((await _message(reading.content)).get("home", {}).get("description"))
+                most = max(most, waiting() or 0)
+            # A message or two, not all it fell behind by: it is sent one at a time.
+            assert most < 1_000_000
+            await _until(lambda: waiting() is None and len(dashboard._streams) == 1, 5)
+            assert "took in nothing for 1.5 s and is let go of" in caplog.text
+            assert "home" in await _message(reading.content)
+    finally:
+        changing.cancel()
+        stuck.close()
 
 
 async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):
@@ -423,6 +569,9 @@ def test_the_page_takes_hobo_for_lost_only_well_after_it_should_have_written():
     state = Path(__file__).parents[1] / "dashboard" / "src" / "lib" / "state.ts"
     silent = re.search(r"const SILENT_MS = ([\d_]+)", state.read_text(encoding="utf-8"))
     assert silent and int(silent[1].replace("_", "")) >= 2 * QUIET_S * 1000
+    # Nor does Hobo let go of a page slow to take a message in before the page would have
+    # given up on it: one on a poor line would be sent everything again and again.
+    assert STUCK_S * 1000 > int(silent[1].replace("_", ""))
 
 
 def test_what_is_shown_goes_in_as_text():

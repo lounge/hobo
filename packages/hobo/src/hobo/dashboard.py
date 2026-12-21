@@ -44,10 +44,17 @@ KEPT_LINES = 200  # of the log
 # How old what the speakers are playing may be before they are asked again. The lights
 # cost nothing to show: their systems tell of every change. A speaker has to be asked.
 MUSIC_EVERY_S = 5
-# How often an open page's stream (`/events`) is looked over for something new to
-# send, and how long it may be quiet: a line then tells the page Hobo is still there.
+# How often what is shown is made anew while a page's stream (`/events`) is open, for
+# each to be sent what changed, and how long a stream may be quiet: a line then tells the
+# page Hobo is still there.
 EVENTS_EVERY_S = 0.25
 QUIET_S = 10
+# How long a page may take to take in one message before it is let go of: longer than
+# it waits on a silent stream before it opens another (`SILENT_MS` in state.ts, 25 s), or
+# a page on a poor line would be sent everything again and again. A phone gone from the
+# Wi-Fi without a word would otherwise keep its connection, and what was written to it,
+# until TCP gives up on it, which can take many minutes.
+STUCK_S = 30
 # How often the bindles with a token of their own are read again: from secrets.toml, which
 # is not worth reading at every look a page's stream takes.
 KNOWN_EVERY_S = 5
@@ -166,6 +173,16 @@ class Dashboard:
         self._music_at = 0.0
         self._asking: asyncio.Task | None = None
         self._streams: set[asyncio.Task] = set()  # the pages being sent to
+        # What `_produce` makes for them all: each part as JSON with the tick it last
+        # changed at, and the log's lines as JSON by their numbers. Empty while it is not
+        # running, and until it has made them once.
+        self._producer: asyncio.Task | None = None
+        # Never counted from 0 again: a stream that outlives one run of `_produce` (it was
+        # being written to as that ended) is to be sent all of the next.
+        self._tick = 0
+        self._shown: dict[str, tuple[int, str]] = {}
+        self._lines: deque[tuple[int, str]] = deque(maxlen=KEPT_LINES)
+        self._ticked = asyncio.Event()  # set once the next tick is made
 
     async def start(self) -> None:
         app = web.Application(middlewares=[self._guard], client_max_size=MOST_SENT)
@@ -197,6 +214,8 @@ class Dashboard:
         logging.getLogger().removeHandler(self.recent)
         if self._asking:
             self._asking.cancel()
+        if self._producer:
+            self._producer.cancel()
         # A stream never ends by itself, and the server would wait for it.
         for stream in list(self._streams):
             stream.cancel()
@@ -261,8 +280,8 @@ class Dashboard:
                 for n in self._known if n not in e.sessions]
 
     def _parts(self) -> dict:
-        """All that is shown but the log and the time, each under its name: what a
-        stream sends one by one as they change."""
+        """All that is shown but the log and the time, each under its name: what the
+        streams send one by one as they change."""
         e = self.engine
         self._ask_speakers()
         timers = e.timers.timers if e.timers else []
@@ -287,7 +306,7 @@ class Dashboard:
                         "says": "" if t.kind == "command" else t.announcement()}
                        for t in sorted(timers, key=lambda t: t.due)],
             # The coming week as last read, not asked for here: this is made every quarter
-            # of a second for each page. None without [icloud].
+            # of a second while a page is open. None without [icloud].
             "calendar": self.home.calendar.shown() if self.home.calendar else None,
             "home": {"description": self.home.description, "notes": self.home.notes,
                      "tools": [t.name for t in self.home.tools], "rooms": self.rooms()},
@@ -301,39 +320,101 @@ class Dashboard:
             raise web.HTTPNotFound(text="No such bindle is connected.")
         return web.json_response(session.assistant.transcript())
 
+    async def _produce(self) -> None:
+        """Makes what is shown once a tick for all the pages' streams, and only while
+        there is one (`_streams`), which each send from. Made by each stream for itself,
+        it was made as many times over as there were pages, on the loop the voice runs on:
+        some 0.2 to 0.6 ms a tick each with the pretend home and 50 turns, most of it the
+        turns made into JSON."""
+        try:
+            while self._streams:
+                self._make()
+                ticked, self._ticked = self._ticked, asyncio.Event()
+                ticked.set()
+                await asyncio.sleep(EVENTS_EVERY_S)
+        except Exception:
+            # Every stream ends, as one did when it failed to make it for itself; the pages
+            # open theirs again, which starts this anew. Said once, not for each page.
+            log.exception("dashboard: what it shows could not be made")
+        finally:
+            # Not kept with no page to send it to: by the next one it would be old.
+            self._shown.clear()
+            self._lines.clear()
+            # Any stream still waiting wakes to find this ended (`_events`).
+            self._ticked.set()
+            self._ticked = asyncio.Event()
+
+    def _make(self) -> None:
+        """One tick of `_produce`: each part made into JSON, and marked with this tick if
+        it is not what it was; and the lines the log has gained."""
+        self._tick += 1
+        for name, part in self._parts().items():
+            text = json.dumps(part)
+            if (was := self._shown.get(name)) is None or was[1] != text:
+                self._shown[name] = (self._tick, text)
+        # Copied whole first, in one step: the speakers' threads log too, and a deque
+        # added to while it is gone through stops that with an error.
+        last = self._lines[-1][0] if self._lines else 0
+        self._lines.extend((entry["n"], json.dumps(entry)) for entry in list(self.recent.lines)
+                           if entry["n"] > last)
+
+    def _news(self, seen: int, line: int) -> tuple[list[str], int, int]:
+        """What is new to a page sent the parts as they were at tick `seen` (all of them
+        if 0) and the log up to line `line`: the message's fields as JSON, as `json.dumps`
+        writes them, and the tick and line it is then up to."""
+        fields = [f"{json.dumps(name)}: {text}" for name, (changed, text) in self._shown.items()
+                  if changed > seen]
+        # The log the first time even if it has no lines: all is sent.
+        if not seen or (self._lines and self._lines[-1][0] > line):
+            lines = [text for n, text in self._lines if n > line]
+            fields.append(f'"log": [{", ".join(lines)}]')
+            line = self._lines[-1][0] if self._lines else line
+        return fields, self._tick, line
+
     async def _events(self, request: web.Request) -> web.StreamResponse:
         """What `/state` holds, as server-sent events for as long as the page stays:
         first all of it, then each part when it is no longer what was sent, and the
         lines the log has gained. Every message carries the time, for the page to count
         timers down by Hobo's clock. A page that asked every second was sent the whole
-        log every second."""
+        log every second.
+
+        Sent from what `_produce` makes for all pages. A page slower than the ticks (a
+        phone on a poor line) is sent, once it has taken in the message before, what
+        changed since: not each tick it missed, and nothing is kept for it but how far it
+        is. It has a stream of its own, and holds up no other; one that takes in nothing
+        for `STUCK_S` is let go of. A part that changed and changed back meanwhile may be
+        sent again as it was."""
         response = web.StreamResponse(headers={**HEADERS, "Content-Type": "text/event-stream"})
         await response.prepare(request)
         me = asyncio.current_task()
         self._streams.add(me)
-        sent: dict[str, str] = {}  # each part as it was last sent
-        line, said_at, first = 0, 0.0, True  # `line`: the number of the last one sent
+        if self._producer is None or self._producer.done():
+            self._producer = asyncio.get_running_loop().create_task(self._produce())
+        seen, line, said_at = 0, 0, 0.0  # the tick it was sent up to, and the line of the log
         try:
             # Until the page is gone, which is otherwise only found out by writing
             # to it: a quiet home would keep a closed page's stream for a while.
             while request.transport is not None and not request.transport.is_closing():
-                news: dict = {}
-                for name, part in self._parts().items():
-                    now = json.dumps(part)
-                    if sent.get(name) != now:
-                        sent[name], news[name] = now, part
-                # Copied whole first, in one step: the speakers' threads log too, and a deque
-                # added to while it is gone through stops that with an error.
-                lines = [entry for entry in list(self.recent.lines) if entry["n"] > line]
-                if lines or first:  # the first time even if there are none: all is sent
-                    news["log"] = lines
-                    line = lines[-1]["n"] if lines else line
-                first = False
-                if news or time.monotonic() - said_at > QUIET_S:
-                    news["now"] = time.time()
-                    await response.write(f"data: {json.dumps(news)}\n\n".encode())
-                    said_at = time.monotonic()
-                await asyncio.sleep(EVENTS_EVERY_S)
+                # Taken before writing: if ticks are made meanwhile, it is set, and the page
+                # is sent the last of them at once.
+                ticked = self._ticked
+                if self._shown:  # made since `_produce` started
+                    fields, seen, line = self._news(seen, line)
+                    if fields or time.monotonic() - said_at > QUIET_S:
+                        fields.append(f'"now": {json.dumps(time.time())}')
+                        message = "{" + ", ".join(fields) + "}"
+                        async with asyncio.timeout(STUCK_S):
+                            await response.write(f"data: {message}\n\n".encode())
+                        said_at = time.monotonic()
+                await ticked.wait()
+                if self._producer.done():
+                    break  # it failed, and said so
+        except TimeoutError:
+            # With what was written to it, which it would otherwise keep until TCP gave up.
+            log.info("dashboard: a page at %s took in nothing for %g s and is let go of",
+                     request.remote, STUCK_S)
+            if request.transport is not None:
+                request.transport.abort()
         except (ConnectionError, asyncio.CancelledError):
             pass  # the page was closed, or Hobo is stopping
         finally:
