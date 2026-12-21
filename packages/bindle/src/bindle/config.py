@@ -65,14 +65,20 @@ def _read(path: Path) -> dict:
 def load_config() -> BindleConfig:
     d = Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
     settings, secrets = _read(d / "config.toml"), _read(d / "secrets.toml")
+    for section in ("bindle", "server"):
+        if "token" in settings.get(section, {}):
+            # Taken from there, it went into git with the rest of the file. Hobo refuses
+            # its own there too.
+            raise SystemExit(f"[{section}] token in {d / 'config.toml'} is a secret, and "
+                             f"config.toml is in git: move it to [{section}] in "
+                             f"{d / 'secrets.toml'}, and make a new one if it was ever "
+                             "committed.")
     values = {**settings.get("bindle", {}), **secrets.get("bindle", {})}
     # Without a token given it, the bindle uses one of Hobo's when both read the same
     # files: its own, if Hobo has given its id one (`hobo-bindle-token`), which Hobo then
-    # takes and no other, or else Hobo's, taken as Hobo takes it: secrets.toml over
-    # config.toml.
+    # takes and no other, or else Hobo's.
     own = secrets.get("bindles", {}).get(values.get("id") or machine_name())
-    server = {**settings.get("server", {}), **secrets.get("server", {})}
-    if token := own or server.get("token"):
+    if token := own or secrets.get("server", {}).get("token"):
         values.setdefault("token", token)
     if (d / CA_FILE).exists():
         values.setdefault("ca", str(d / CA_FILE))

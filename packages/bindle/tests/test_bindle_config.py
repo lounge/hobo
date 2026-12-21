@@ -1,5 +1,6 @@
 """The bindle's settings, read from config.toml and secrets.toml."""
 
+import pytest
 from bindle.config import BindleConfig, load_config
 from hobo.config import load_config as load_hobo_config
 
@@ -12,14 +13,22 @@ def _files(tmp_path, monkeypatch, config="", secrets=None):
 
 
 def test_the_token_is_taken_as_hobo_takes_it(tmp_path, monkeypatch):
-    _files(tmp_path, monkeypatch, config='[server]\ntoken = "old"\n',
+    _files(tmp_path, monkeypatch, config='[server]\nport = 9000\n',
            secrets='[server]\ntoken = "new"\n')
     assert load_config().token == load_hobo_config().server.token == "new"
 
 
+@pytest.mark.parametrize("section", ["bindle", "server"])
+def test_a_token_in_the_file_in_git_is_refused(tmp_path, monkeypatch, section):
+    # As Hobo refuses its own there: config.toml is in git.
+    _files(tmp_path, monkeypatch, config=f'[{section}]\ntoken = "x"\n')
+    with pytest.raises(SystemExit, match=rf"\[{section}\] token in .*config.toml is a secret"):
+        load_config()
+
+
 def test_a_token_of_its_own_comes_first(tmp_path, monkeypatch):
-    _files(tmp_path, monkeypatch, config='[bindle]\ntoken = "its own"\n',
-           secrets='[server]\ntoken = "Hobo\'s"\n')
+    _files(tmp_path, monkeypatch,
+           secrets='[bindle]\ntoken = "its own"\n[server]\ntoken = "Hobo\'s"\n')
     assert load_config().token == "its own"
 
 
