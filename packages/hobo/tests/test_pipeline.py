@@ -907,6 +907,78 @@ async def test_what_the_wake_word_cut_off_is_said_again_after_the_command(unaske
     assert _kinds(sent).count("speak_start") == 3
 
 
+async def test_what_the_wake_word_cut_off_before_it_was_played_is_said_again_in_full(unasked):
+    # Cut off while it was still being made, it had not been heard at all: "hey hobo,
+    # stop" then ended a timer nobody had heard, and one said again lost its ring.
+    session, sent, _ = _session("Stop.", "unused", ["end"])
+    session.engine.cfg.timers.ring_times = 10
+    making, made = threading.Event(), threading.Event()
+
+    def synthesize(text):
+        if not making.is_set():
+            making.set()
+            made.wait(2)
+        return text.encode()
+
+    session.engine.tts.synthesize = synthesize
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await asyncio.to_thread(making.wait, 2)
+    await session.on_wake(turn=1)  # the bindle was idle: nothing of it had come
+    made.set()
+    await session.on_audio(b"a")
+    await session._turn
+    assert await asyncio.wait_for(saying, 2)
+    # The "stop" was a command like any other, said to a bindle that was quiet.
+    audio = [m for m in sent if isinstance(m, bytes)]
+    assert audio[-1] == b"ring " * 10 + b"Time is up." and len(audio) == 2
+    assert _kinds(sent)[-3:] == ["speak_start", "audio", "speak_end"]
+
+
+async def test_what_is_said_unasked_waits_for_the_bindle_to_listen_on(unasked):
+    # Spoken to in the moment before its `wake` came, the bindle was listening, and took
+    # none of it in.
+    session, sent, _ = _session("turn off the lights", "Which room?", ["end"])
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await session._turn
+    assert sent[-1]["type"] == "speak_end" and sent[-1]["listen"]
+    saying = asyncio.create_task(session.announce("Time is up."))
+    await asyncio.sleep(0.1)
+    assert _kinds(sent).count("speak_start") == 1  # the reply's alone
+    session.engine.new_endpointer = lambda: NS(audio=b"", feed=lambda pcm: "timeout")
+    await session.on_wake(follow_up=True, turn=2)
+    await session.on_audio(b"b")  # nothing was said
+    assert await asyncio.wait_for(saying, 2)
+    assert _kinds(sent)[-4:] == ["idle", "speak_start", "audio", "speak_end"]
+
+
+async def test_what_is_said_unasked_as_the_bindle_listens_on_is_not_taken_for_heard(
+        unasked, monkeypatch):
+    # Its `wake` came late, and what was said unasked had begun: the bindle, listening,
+    # took none of it in. A "No." to the reply's question was then taken for the timer
+    # heard and stopped, and the question was left open.
+    monkeypatch.setattr("hobo.pipeline.LISTEN_ON_SECONDS", 0.01)
+    session, sent, assistant = _session("turn off the lights", "Shall I turn them off?",
+                                        ["end", "end"])
+    session.engine.cfg.timers.ring_times = 10
+    session.engine.tts.synthesize = lambda text: bytes(48000) if text == "Time is up." else (
+        text.encode())
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await session._turn
+    saying = asyncio.create_task(session.announce("Time is up.", sound="ring"))
+    await _until(lambda: _kinds(sent)[-1:] == ["speak_end"] and "turn" not in sent[-1])
+    session.engine.stt.transcribe = lambda pcm: "No."
+    session.engine.tts.synthesize = lambda text: text.encode()
+    await session.on_wake(follow_up=True, turn=2)
+    await session.on_audio(b"b")
+    await session._turn
+    assert assistant.turned_down == ["No."]  # the answer to the question
+    assert await asyncio.wait_for(saying, 2)
+    # Said again, ring and all.
+    assert [m for m in sent if isinstance(m, bytes)][-1] == b"ring " * 10 + b"Time is up."
+
+
 @pytest.mark.parametrize("ring, times, before", [
     (True, 10, b"ring " * 10),
     (True, 2, b"ring " * 2),

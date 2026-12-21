@@ -74,7 +74,9 @@ asked in another room to be said in this one ("tell the kitchen dinner is ready"
 no command, and with `listen` unset (`failed` is set when it says what the timer was to
 do and could not). It does so only once no command is being heard or answered
 and the bindle has had time to play the last reply out, so a bindle waiting for the
-wake word plays it at once, and can be interrupted over it as over a reply. A bindle
+wake word plays it at once, and can be interrupted over it as over a reply. After a
+`speak_end` or `stop` with `listen` set, Hobo waits as well for the `wake` with
+`follow_up` that comes once the reply is played out, a few seconds at most. A bindle
 that is hearing a command when it arrives ignores it, as it does the rest of an
 earlier reply: the wake word was said just as it was sent. Hobo sees that from the
 `wake` and says it again when that command is over. The `pause`, `resume` and `stop`

@@ -52,9 +52,15 @@ OVERHEAR_EVERY_MS = 300
 # costs little.
 HELD_END_SILENCE_MS = 800
 # Nothing is said unasked until the bindle's speaker has been quiet this long, as far as
-# Hobo can tell. Longer than the bindle waits after a reply before it listens on, so
-# that its `wake` for that is here first and the listening is not spoken into.
+# Hobo can tell.
 SPEAKER_SPARE_SECONDS = 1.0
+# Nor while the bindle is to listen on (`speak_end` or `stop` with `listen`) and its
+# `wake` for that has not come, for up to this long after: a board whose speaker ran
+# behind Hobo's reckoning sent it later than the spare second above, and was spoken to
+# as it listened. It took nothing of that in, and a "no" to the reply's question then
+# counted as the timer heard and stopped. Long enough for a `wake` that is coming, and no
+# longer: one lost (a board that dropped the `speak_end`) holds back what is due.
+LISTEN_ON_SECONDS = 5.0
 # What is said unasked is sent at most this far ahead of the bindle's speaker. An alarm
 # rings for minutes, which sent at once is megabytes for the bindle to hold.
 AHEAD_SECONDS = 3.0
@@ -316,7 +322,12 @@ class Session:
         self._free = asyncio.Event()  # set when a command or its answer is over
         self._unasked = asyncio.Lock()  # one thing at a time
         self._stopped: asyncio.Task | None = None  # the turn a "stop" last cut off
-        self._woke_over: asyncio.Task | None = None  # the turn the last wake word cut off
+        # What was said unasked that the last wake word cut off, if the bindle was playing
+        # it: not one still being made, nor one it ignored as it listened.
+        self._woke_over: asyncio.Task | None = None
+        self._unasked_turn: asyncio.Task | None = None  # what is being said unasked
+        self._unasked_begun: asyncio.Task | None = None  # ...once its speak_start is sent
+        self._listens_on = False  # told to listen on, and its `wake` for that not yet here
         # With `pause_on_speech`: the bindle has been told to hold the reply, because
         # someone is talking over it, and had this many seconds of it left to play.
         self._held, self._left = False, 0.0
@@ -400,13 +411,21 @@ class Session:
         self._interrupting = interrupted or (follow_up and self._after_stop)
         self._after_stop = False
         self._woke_over = None
+        self._listens_on = False
         if self._turn and not self._turn.done():
             # The wake word was said over the previous command, or the bindle has
             # given up on it. Stop answering that one. No `idle` is sent for it: the
             # bindle is already listening to the new command.
-            self._interrupting = True
-            self._woke_over = self._turn
-            self._turn.cancel()
+            cut = self._turn
+            if cut is not self._unasked_turn:
+                self._interrupting = True
+            elif interrupted and not follow_up and cut is self._unasked_begun:
+                # Said over what was said unasked, which the bindle was playing. Not over
+                # one still being made, which it had not begun to play; nor as it
+                # listened on, when it took none of it in. Taken for heard then, a "stop",
+                # or a "no" to the reply's question, ended a timer nobody had heard.
+                self._interrupting, self._woke_over = True, cut
+            cut.cancel()
         if follow_up and carry:
             # Said over the reply, which was held for it, so all of it was heard then.
             # Not listened for again: the person has finished saying it.
@@ -557,6 +576,7 @@ class Session:
         self._drop_hold()
         self._quiet_at = time.monotonic()  # the bindle drops what it had left to play
         self._free.set()
+        self._listens_on = listen
         await self._tell(Msg.STOP, no, listen=listen)
 
     async def _hold(self) -> None:
@@ -637,7 +657,7 @@ class Session:
         self._let_go()
         await self._tell(Msg.IDLE, no)
 
-    def _listens_on(self) -> bool:
+    def _may_listen_on(self) -> bool:
         """Whether the next command may follow without the wake word (`keep_listening`).
         Only so many in a row, or a TV or the music just started could keep it
         answering for ever."""
@@ -729,15 +749,17 @@ class Session:
         alarm's if that is 0) or "alarm" (the ring, until it is stopped). `failed`: it says
         that something to be done was not, as a reply does after a call that failed.
 
-        It waits until no command is being heard or answered and the bindle's speaker is
-        quiet, so it can take a while; `wanted` is asked then whether it still is to be
-        said. It can be cut off as a reply can. After "stop" it has been heard, and
-        after the wake word and "stop" too. After the wake word and a command it may not
+        It waits until no command is being heard or answered, the bindle's speaker is
+        quiet and it is not about to listen on, so it can take a while; `wanted` is asked
+        then whether it still is to be said. It can be cut off as a reply can. After
+        "stop" it has been heard, and after the wake word and "stop" too, if the bindle
+        was playing it (`interrupted`). After the wake word and a command it may not
         have been, when that was said as it began, so it is said again once the command
         is over: better twice than a timer that nobody heard. Then after the chime: the
         ring was heard, or the wake word would not have been said over it, and ringing
-        all over again for a command is too much. False if the bindle goes away before
-        it has been said."""
+        all over again for a command is too much. One the bindle had not begun to play, or
+        did not play as it listened on, is said again as it was, ring and all, whatever
+        was said meanwhile. False if the bindle goes away before it has been said."""
         cut: asyncio.Task | None = None  # what the wake word cut off
         async with self._unasked:
             while True:
@@ -749,7 +771,7 @@ class Session:
                 if not wanted():
                     return True
                 before = sound if cut is None else "chime"
-                self._turn = saying = asyncio.create_task(
+                self._turn = self._unasked_turn = saying = asyncio.create_task(
                     self._say_unasked(text, before, failed))
                 saying.add_done_callback(lambda _: self._free.set())
                 try:
@@ -766,7 +788,8 @@ class Session:
                     return True
                 if self._stopped is saying:
                     return True
-                cut = saying
+                # Cut off by the wake word: as the bindle played it, or before it did.
+                cut = saying if self._woke_over is saying else cut
 
     async def _until_free(self) -> None:
         while not self._closed:
@@ -776,7 +799,8 @@ class Session:
             if busy or self._held:
                 wait = None
             else:
-                wait = self._quiet_at + SPEAKER_SPARE_SECONDS - time.monotonic()
+                spare = LISTEN_ON_SECONDS if self._listens_on else SPEAKER_SPARE_SECONDS
+                wait = self._quiet_at + spare - time.monotonic()
                 if wait <= 0:
                     return
             self._free.clear()
@@ -798,6 +822,7 @@ class Session:
         log.info("[%s] unasked: %r", self.name, text)
         self._failed = False
         await self._tell(Msg.SPEAK_START, None, rate=rate)
+        self._unasked_begun = asyncio.current_task()
         await self._send(pcm, rate, AHEAD_SECONDS)
         self._failed = failed
         await self._tell(Msg.SPEAK_END, None, listen=False, **_those_set(failed=failed))
@@ -963,7 +988,8 @@ class Session:
             # A board shows which it listens for, and that something was not done, as the
             # dashboard does: by any call that failed.
             self._failed = any(not c.ok for c in turn.calls)
-            await self._tell(Msg.SPEAK_END, no, listen=self._asked or self._listens_on(),
+            self._listens_on = self._asked or self._may_listen_on()
+            await self._tell(Msg.SPEAK_END, no, listen=self._listens_on,
                              **_those_set(asked=self._asked, failed=self._failed))
 
         def f(ms: float | None) -> str:
