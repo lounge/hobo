@@ -31,19 +31,10 @@ The other docs:
    uv run hobo-telegram-setup   # write to Hobo from the phone, and send to it
    ```
 
-   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Out of range,
-   as a Mac carried out of the house is, its lights are said to be out of reach, and are
-   connected to again within a minute of being back. Hue and Sonos
-   may come later: a bridge away as Hobo starts, or lost while it runs, is connected to
-   again every 30 s (found by mDNS where its address changed, with `[hue] bridge_id`),
-   its lights said to be out of reach meanwhile; Sonos speakers are looked for every 5
-   minutes, and at once for a room asked for that has none.
+   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Hue and Sonos
+   may come later: see [When something goes away](#when-something-goes-away).
 4. In two terminals: `uv run hobo` (`--dry-run` for a pretend home), then `uv run bindle`.
 5. Say "hey hobo, turn on the kitchen lights". The speech models download on the first run.
-
-A bindle whose microphone stops (unplugged, the device gone) says so once, and opens it
-again until it is back. Echo cancelling that fails is said once and done without: then
-only the wake word cuts a reply off.
 
 ## What to say
 
@@ -76,14 +67,16 @@ only the wake word cuts a reply off.
 ## Settings
 
 `config/config.toml` has every setting, each commented. Keys and tokens go in
-`config/secrets.toml` (not in git): one in `config.toml` stops Hobo, and a bindle, saying
-to move it, and Hobo warns of a `secrets.toml` others on the machine may read. A setting
-misspelt or of the wrong type (`port = "8765"`) stops Hobo, or the bindle, naming the file
-and what was meant; so does a bindle's token under `[bindles]` that is none (`kitchen =
-123`). The setup commands
-(`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-telegram-setup`, `hobo-bindle-token`,
-`hobo-board-setup`) write
-`secrets.toml` anew: its values are kept, its comments and blank lines are not.
+`config/secrets.toml` (not in git).
+
+- A key or token in `config.toml` stops Hobo, and a bindle, saying to move it. Hobo warns
+  of a `secrets.toml` others on the machine may read.
+- A setting misspelt or of the wrong type (`port = "8765"`) stops Hobo, or the bindle,
+  naming the file and what was meant; so does a bindle's token under `[bindles]` that is
+  none (`kitchen = 123`).
+- The setup commands (`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-telegram-setup`,
+  `hobo-bindle-token`, `hobo-board-setup`) write `secrets.toml` anew: its values are kept,
+  its comments and blank lines are not.
 
 ### The model
 
@@ -101,9 +94,6 @@ The prompt is about 2600 tokens, and LM Studio defaults to a 4096 context. Hobo 
 models in LM Studio itself, with 16384 (`[llm] context`), and again if LM Studio restarts.
 Another server must load the model with that much itself, and `[llm] context` match it;
 Hobo warns at startup if it is short.
-
-With the model server down, Hobo says "Something went wrong." in its own voice (a board's
-lights amber), where it said nothing.
 
 For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen3-8b` talks,
 `qwen3.5-9b` looks), kept as it was on 19 December 2026.
@@ -138,14 +128,15 @@ The calendar is iCloud's, over CalDAV.
    which one it adds to. They are kept under `[icloud]` in `secrets.toml`. Run it again to
    change any of them: Enter keeps each answer.
 
-Hobo keeps the coming week, read every five minutes and just after an event is added:
-questions about it are answered at once, later days in about a second. Hobo works out the
-day, not the model: "Friday", "the 3rd", "next week"; "the 30th" is the next there is (30
-March, said on 31 January), "29 February" the next leap year's. While iCloud cannot be
-reached it is tried after 30 s, then less often, every five minutes at most, and read
-again once it answers. Of a day it says times and titles;
-where and the notes only for an event asked about by name, as anyone in the room hears
-it. Moving or removing an event is done on the phone, for now.
+- Hobo keeps the coming week, read every five minutes and just after an event is added:
+  questions about it are answered at once, later days in about a second.
+- Hobo works out the day, not the model: "Friday", "the 3rd", "next week"; "the 30th" is
+  the next there is (30 March, said on 31 January), "29 February" the next leap year's.
+- Of a day it says times and titles; where and the notes only for an event asked about by
+  name, as anyone in the room hears it.
+- While iCloud cannot be reached it is tried after 30 s, then less often, every five
+  minutes at most, and read again once it answers.
+- Moving or removing an event is done on the phone, for now.
 
 ### Telegram
 
@@ -162,18 +153,18 @@ for what has come, over HTTPS.
    `secrets.toml`, and the bot sends you a message to show it works. Run it again to
    change them: Enter keeps each answer.
 
-The bot answers you alone, by your Telegram id, which nobody else can send as. Anyone
-else who finds it gets no answer, and is named once in the log. A chat is a conversation
-of its own, not a bindle's, and is in no room: "turn off the lights" is asked "which
-room?". "What do you see?" looks through the one bindle with a camera, or asks which room
-when there are more, and the picture comes with what was seen. A timer set from it rings
-on whichever bindle is there. A picture sent to it is looked at by the vision model, with
-its caption as the question ("what is this?", "translate it"); sent alone, it is asked what
-it is. The last picture sent is kept in memory for an hour, never on disk: "what was in
-the photo I sent?", said to any bindle, looks at it. A voice message or a sticker it cannot
-read yet. A message that came while Hobo was
-away for more than a minute is not done, and it says so: "turn on the lights", sent hours
-ago, is not meant now.
+- The bot answers you alone, by your Telegram id, which nobody else can send as. Anyone
+  else who finds it gets no answer, and is named once in the log.
+- A chat is a conversation of its own, not a bindle's, and is in no room: "turn off the
+  lights" is asked "which room?". A timer set from it rings on whichever bindle is there.
+- "What do you see?" looks through the one bindle with a camera, or asks which room when
+  there are more, and the picture comes with what was seen.
+- A picture sent to it is looked at by the vision model, with its caption as the question
+  ("what is this?", "translate it"); sent alone, it is asked what it is. The last picture
+  sent is kept in memory for an hour, never on disk: "what was in the photo I sent?", said
+  to any bindle, looks at it. A voice message or a sticker it cannot read yet.
+- A message that came while Hobo was away for more than a minute is not done, and it says
+  so: "turn on the lights", sent hours ago, is not meant now.
 
 Bot chats are not end-to-end encrypted, as iMessage is: Telegram keeps what passes
 through them, the camera's pictures sent to the phone too.
@@ -301,9 +292,8 @@ and refuses an address of Hobo's that its certificate cannot be for: see
 
 The fingerprint among the certificate's details should be the one `uv run
 hobo-certificate` prints on Hobo's machine (its log says it too), not one shown on a page,
-which a machine passing for Hobo could show as well. The
-certificate holds the machine's addresses when Hobo started: if they change, restart Hobo,
-or use the `.local` name.
+which a machine passing for Hobo could show as well. The certificate holds the machine's
+addresses when Hobo started: if they change, restart Hobo, or use the `.local` name.
 
 The authority's own key is thrown away once it has signed `hobo-signer.pem`, which vouches
 only for home names (`localhost`, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`) and
@@ -333,6 +323,22 @@ uv run tools/train_micro_wake_word.py all \
 
 A board takes a new `hey_hobo.tflite` with its firmware (`hobo-board-setup --firmware`).
 Not for commercial use: part of the training data is CC BY-NC-SA.
+
+### When something goes away
+
+- **Plejd** out of range, as on a Mac carried out of the house: its lights are said to be
+  out of reach, and are connected to again within a minute of being back.
+- **Hue**: a bridge away as Hobo starts, or lost while it runs, is connected to again
+  every 30 s (found by mDNS where its address changed, with `[hue] bridge_id`), its lights
+  said to be out of reach meanwhile.
+- **Sonos** speakers are looked for every 5 minutes, and at once for a room asked for that
+  has none.
+- **The model server** down: Hobo says "Something went wrong." in its own voice (a board's
+  lights amber).
+- **A bindle's microphone** that stops (unplugged, the device gone): the bindle says so
+  once, and opens it again until it is back.
+- **Echo cancelling** that fails is said once and done without: then only the wake word
+  cuts a reply off.
 
 ## Without a microphone
 
