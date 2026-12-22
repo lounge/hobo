@@ -746,8 +746,47 @@ async def test_a_board_takes_the_turns_of_the_protocol(firmware, tmp_path, autho
                 at = await on_board.line_after(-1, STATE.search)
                 for case in CASES:
                     at = await _take(case, on_board, ws, said, at)
+                await _what_hobo_does_not_send(on_board, ws)
             finally:
                 hearing.cancel()
+    # None of it overflowed a stack, or restarted the board, which went on to the end.
+    assert "stack overflow" not in on_board.log and "Guru Meditation" not in on_board.log
+    assert on_board.log.count("ESP-ROM:") == 1, on_board.log
+    stacks = _stacks(MEMORY.findall(on_board.log)[-1][2])
+    assert min(stacks[task] for task in TASKS) >= 512, stacks
+
+
+async def _what_hobo_does_not_send(on_board, ws):
+    """What no Hobo sends today, which a WebSocket may carry all the same: the board takes
+    it as the Python bindle does, or turns it down and goes on."""
+    # Nested as deep as cJSON reads (../CMakeLists.txt), and deeper: as deep as a message the
+    # board takes can be, which once overflowed the stack it is read on.
+    await ws.send('{"type": "transcript", "text": "deep", "more": [[[[[[[0]]]]]]]}')
+    await on_board.until("bindle: heard: deep")
+    await ws.send('{"type": "transcript", "text": "deeper", "more": [[[[[[[[0]]]]]]]]}')
+    await on_board.until('not a protocol message: {"type": "transcript", "text": "deeper"')
+    deepest = 4096 // 2  # LINK_MOST (link.h)
+    await ws.send("[" * deepest + "]" * deepest)
+    await on_board.until("not a protocol message: [[[[")
+    # A key in another case is not the protocol's, as to the Python bindle, which reads
+    # Python's dicts.
+    await ws.send('{"type": "transcript", "Text": "loud", "TEXT": "louder"}')
+    await on_board.until("bindle: heard: (nothing)")
+    await ws.send('{"Type": "transcript"}')
+    await on_board.until('not a protocol message: {"Type"')
+    # In pieces, RFC 6455's fragments, as websockets sends what it is given in pieces: a
+    # message whole once its last has come, and a reply's audio split between two samples,
+    # unasked, as a timer is said.
+    await ws.send(['{"type": "transcript", ', '"text": "in pieces"}'])
+    await on_board.until("bindle: heard: in pieces")
+    if "the speaker played" not in on_board.since("bindle: listening"):
+        await on_board.until("the speaker played")  # the chime it listened with, before
+    await ws.send(encode(Msg.SPEAK_START))
+    half = int(RATE * 0.5) * 2  # bytes
+    await ws.send([bytes(half + 1), bytes(half - 1), bytes(half)])
+    await ws.send(encode(Msg.SPEAK_END))
+    await on_board.until(f"the speaker played 1.50 s at {RATE} Hz")
+    await on_board.until("memory free")  # idle again, as it was before any of it
 
 
 async def _hear(ws, said):

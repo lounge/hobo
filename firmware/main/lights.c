@@ -166,7 +166,11 @@ void lights_start(int percent) {
             s_strip = NULL;
         }
     }
-    xTaskCreate(run, "lights", TASK_STACK, NULL, TASK_PRIORITY, &s_task);
+    // As for lights that cannot be lit, the bindle goes on without.
+    if (xTaskCreate(run, "lights", TASK_STACK, NULL, TASK_PRIORITY, &s_task) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for their task: what they would show is only logged");
+        s_task = NULL;
+    }
 }
 
 void lights_show(lights_t what) {

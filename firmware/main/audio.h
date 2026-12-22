@@ -11,7 +11,7 @@
 #include "sound.h"
 
 // Get the speaker going, and the sound. At startup: it stops the board if there is no
-// memory for the speaker's queue.
+// memory for the speaker's queue, or for its task and the microphone's.
 void audio_start(void);
 // Start hearing, telling `listener` of each frame with a task notification. Once Hobo is
 // there: nothing heard before could be sent, and a recording played in place of the

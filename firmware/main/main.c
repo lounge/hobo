@@ -9,9 +9,24 @@
 #include "lights.h"
 #include "network.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
 #include "settings.h"
 
-static const char *TAG = "bindle";
+// This task's stack, which the bindle's turns run on (bindle_run), sized by hand: more than
+// twice the most it was seen to use, 2.2 KB. That was the wake word, a turn's messages (cJSON
+// nests no deeper than bindle.c allows) and their log, under QEMU; and starting the board's
+// ring of lights and its Wi-Fi, as only a board does, built for QEMU without its Ethernet to
+// see, up to esp_wifi_start, which QEMU cannot run (ESP-IDF's examples run it in a main task
+// of 3.5 KB, its default). The board's microphone and speaker will start here too, in
+// sound_start: see again then. tests/test_firmware.py fails on a stack that came within half
+// a kilobyte of overflowing, which restarts the board.
+#define MAIN_STACK 5120
+#if CONFIG_ESP_MAIN_TASK_STACK_SIZE < MAIN_STACK
+#error "The main task's stack is smaller than the bindle needs: firmware/sdkconfig sets it \
+below what sdkconfig.defaults says, and ESP-IDF keeps what it says. Delete it and build again."
+#endif
+
+static const char *TAG = "main";
 
 void app_main(void) {
     ESP_LOGI(TAG, "Hobo's bindle, firmware %s", esp_app_get_description()->version);
@@ -38,5 +53,5 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     network_start(&settings);
-    bindle_run(&settings);  // in this task: its stack is CONFIG_ESP_MAIN_TASK_STACK_SIZE
+    bindle_run(&settings);  // in this task, whose stack is sized for it above
 }

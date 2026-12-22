@@ -26,22 +26,46 @@ sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and b
 // has stopped for good.
 #define INBOX_BYTES (64 * 1024)
 // How long the sender waits for the lock the client sends under, and for the network to take
-// each piece of a send: as long as the client's own task waits for that lock to answer Hobo's
-// pings, which ends the link when it cannot. A send held up for longer fails, and the link is
-// lost. The WebSocket's task waits as long for room in the inbox, which is never long in
-// coming, as the bindle takes what comes at once: none in this long means it has stopped for
-// good (link_stop).
-#define WAIT pdMS_TO_TICKS(CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS)
+// each of the two pieces of a send, its frame's header and then what it says: a send held up
+// for longer fails, and the link is lost. Each piece fits once the network takes any, as a
+// frame is under half of lwIP's buffer for what is sent (CONFIG_LWIP_TCP_SND_BUF_DEFAULT), so
+// the sender holds the lock for twice this at most. The WebSocket's task waits as long for
+// room in the inbox, which is never long in coming, as the bindle takes what comes at once:
+// none in this long means it has stopped for good (link_stop).
+#define WAIT_MS 2000
+#define WAIT pdMS_TO_TICKS(WAIT_MS)
+// The client's own task waits for that lock to ping, and to answer Hobo's pings. When it cannot
+// have it in time to answer, it ends the link, and closes the connection under the sender's
+// send, which the network was holding up and which goes on using it: so it waits for longer
+// than the sender can hold the lock (sdkconfig.defaults).
+#if CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS <= 2 * WAIT_MS
+#error "The WebSocket client gives up on its lock sooner than the sender can hold it: \
+firmware/sdkconfig was made before sdkconfig.defaults set CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS, \
+and ESP-IDF keeps what it says. Delete it and build again."
+#endif
+// How long the client's own task waits for the network at each step: to connect, TLS and all
+// (0.7 s under QEMU), for each piece of its ping or of its answer to Hobo's to go out, holding
+// the sender's lock, and for the rest of a frame from Hobo. It reads nothing meanwhile: at the
+// client's default, 10 s, a ping into a connection that had stalled kept what Hobo sent from
+// the bindle for that long, and twice that for an answer. Now as long as the sender may hold
+// the lock in a send.
+#define NETWORK_WAIT_MS (2 * WAIT_MS)
 // The hello, with its id, token and room escaped: at most six bytes for each of theirs.
 #define HELLO_MOST (6 * (sizeof(((settings_t *)0)->id) + sizeof(((settings_t *)0)->token) \
                          + sizeof(((settings_t *)0)->room) + 64) + 128)
-// How long Hobo may leave a ping unanswered before the link is taken for lost: about as
-// long as the Python bindle waits (websockets' 20 s between pings and 20 s for the answer).
-// The client's own default, 120 s, left a board deaf for two minutes after Hobo went away
-// without closing.
-#define PONG_WAIT_S 30
+// How often the board pings Hobo, and how long Hobo may leave a ping unanswered before the
+// link is taken for lost: as the Python bindle does (websockets' 20 s and 20 s), and as often
+// as Hobo pings the board. Each ping, and each answer to Hobo's, is a moment the client's task
+// waits for the sender's lock and the network, reading nothing: at the client's default, a
+// ping every 10 s, there were twice as many. Its default wait for an answer, 120 s, left a
+// board deaf for two minutes after Hobo went away without closing.
+#define PING_EVERY_S 20
+#define PONG_WAIT_S 20
 #define FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))  // the most the bindle says at a time
 #define FRAME_MS (MIC_FRAME_SAMPLES * 1000 / MIC_RATE)
+// As WAIT counts on: a frame, with what TLS adds to it, fits once lwIP takes any of it.
+_Static_assert(FRAME_BYTES + 64 <= CONFIG_LWIP_TCP_SND_BUF_DEFAULT / 2,
+               "a frame no longer fits in lwIP's buffer once it takes any: see WAIT in link.c");
 // What the bindle has said and the sender has not yet sent, in the order it said it, in a
 // ring buffer in PSRAM. It is empty but while the network holds a send up, as Wi-Fi does now
 // and then. In order, a message waits behind the audio said before it: half a second of the
@@ -52,8 +76,9 @@ sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and b
 // What audio leaves to the messages, which are not dropped for it: a `played` every half
 // second while a reply plays, and the odd `wake` or `image`, each under 100 bytes. This holds
 // 80 of them, 40 s of `played`: a link held up for that long has been lost, as a send fails
-// after WAIT for the lock and WAIT for the network to take each piece, and the client's task
-// ends the link when it cannot answer Hobo's pings, every 20 s, for the sender's sends.
+// after WAIT for the lock and WAIT for the network to take each piece, the client's own ping
+// or answer gives up after NETWORK_WAIT_MS for each of its pieces, and Hobo gives up on a
+// board that leaves its ping unanswered for 20 s.
 #define KEPT_FOR_MESSAGES (8 * 1024)
 // An item as the ring buffer keeps it: rounded up to 4 bytes, after a header of 8.
 #define ITEM_BYTES(length) ((((sizeof(outgoing_t) + (length)) + 3) & ~(size_t)3) + 8)
@@ -88,6 +113,14 @@ static StaticRingbuffer_t s_outbox_buffer;
 static char *s_hello;  // written once, in PSRAM: the same for every connection
 static uint8_t s_putting[1 + LINK_MOST];
 static uint8_t s_taking[1 + LINK_MOST];
+// What Hobo sends comes in frames, each handed on by the client in pieces as the network
+// brought it, with the frame's length and where in it the piece begins. A message is one
+// frame, as Hobo sends them, or several (RFC 6455's fragments, which a WebSocket may make of
+// any): the first says whether it is text or audio, the rest are continuations, and the last
+// is marked `fin`. The client ends the link on frames out of that order. Pings may come
+// between them, which the client answers itself.
+static bool s_audio;        // the message coming is audio, not text
+static size_t s_frame_at;   // where in it the frame coming begins
 static char s_text[LINK_MOST + 1];  // a message as it comes, in pieces if it is long
 // Audio comes in pieces as the network brought it, and a sample can be split between two
 // pieces of one message; never between two messages, each of which holds whole samples. The
@@ -134,11 +167,8 @@ static void hand_on(link_kind_t kind, const void *data, size_t length) {
     put_in(length);
 }
 
-// A piece of a binary message, from `offset` in it: handed on as whole samples.
-static void hand_on_audio(const uint8_t *data, size_t length, int offset) {
-    if (offset == 0) {
-        s_has_half = false;
-    }
+// The next piece of a binary message: handed on as whole samples.
+static void hand_on_audio(const uint8_t *data, size_t length) {
     size_t total = s_has_half + length;
     size_t whole = total & ~(size_t)1;  // at most LINK_MOST: a piece is no longer than that
     if (whole) {
@@ -236,6 +266,44 @@ static void lost(void) {
     s_refused = 0;
 }
 
+// A piece of a frame from Hobo: audio handed on as it comes, and a message once it is whole.
+static void on_data(const esp_websocket_event_data_t *data) {
+    bool begins = data->op_code == WS_TRANSPORT_OPCODES_TEXT
+                  || data->op_code == WS_TRANSPORT_OPCODES_BINARY;
+    if (!begins && data->op_code != WS_TRANSPORT_OPCODES_CONT) {
+        return;  // a ping, a pong or Hobo closing, which the client sees to
+    }
+    if (begins && data->payload_offset == 0) {
+        s_audio = data->op_code == WS_TRANSPORT_OPCODES_BINARY;
+        s_frame_at = 0;
+        s_has_half = false;
+    }
+    bool frame_ends = data->payload_offset + data->data_len == data->payload_len;
+    if (s_audio) {
+        if (data->data_len > 0) {
+            hand_on_audio((const uint8_t *)data->data_ptr, data->data_len);
+        }
+        return;
+    }
+    size_t at = s_frame_at + data->payload_offset;
+    size_t end = at + data->data_len;
+    if (end <= LINK_MOST) {
+        memcpy(s_text + at, data->data_ptr, data->data_len);
+    }
+    if (!frame_ends) {
+        return;
+    }
+    s_frame_at = end;
+    if (!data->fin) {
+        return;  // more of it comes in the next frame
+    }
+    if (end > LINK_MOST) {
+        ESP_LOGW(TAG, "a message too long to read, %u bytes", (unsigned)end);
+    } else {
+        hand_on(LINK_MESSAGE, s_text, end);
+    }
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) {
     (void)arg;
     (void)base;
@@ -258,19 +326,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *event) 
         check_certificate(data);
         break;
     case WEBSOCKET_EVENT_DATA:
-        if (data->op_code == WS_TRANSPORT_OPCODES_TEXT) {
-            if (data->payload_len > LINK_MOST) {
-                ESP_LOGW(TAG, "a message too long to read, %d bytes", data->payload_len);
-                break;
-            }
-            memcpy(s_text + data->payload_offset, data->data_ptr, data->data_len);
-            if (data->payload_offset + data->data_len == data->payload_len) {
-                hand_on(LINK_MESSAGE, s_text, data->payload_len);
-            }
-        } else if (data->op_code == WS_TRANSPORT_OPCODES_BINARY && data->data_len > 0) {
-            hand_on_audio((const uint8_t *)data->data_ptr, data->data_len,
-                          data->payload_offset);
-        }
+        on_data(data);
         break;
     default:
         break;
@@ -310,7 +366,8 @@ bool link_start(const settings_t *s, TaskHandle_t listener) {
         // Also once Hobo has closed the connection, as it does when it stops or starts again,
         // or the client stops for good, and the board with it until it is started again.
         .enable_close_reconnect = true,
-        .network_timeout_ms = 10000,
+        .network_timeout_ms = NETWORK_WAIT_MS,
+        .ping_interval_sec = PING_EVERY_S,
         .pingpong_timeout_sec = PONG_WAIT_S,
     };
     s_client = esp_websocket_client_init(&config);

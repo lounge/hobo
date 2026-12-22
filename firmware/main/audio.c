@@ -38,6 +38,7 @@ typedef struct {
 } piece_t;
 
 static TaskHandle_t s_listener;
+static TaskHandle_t s_hearer;  // the microphone's task
 static QueueHandle_t s_frames;
 static StaticQueue_t s_frames_queue;
 static uint8_t s_frames_storage[FRAMES_KEPT * MIC_FRAME_SAMPLES * sizeof(int16_t)];
@@ -137,6 +138,7 @@ static void play(void *arg) {
 static void hear(void *arg) {
     (void)arg;
     bool behind = false;
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // until audio_listen, once Hobo is there
     for (;;) {
         sound_listen(s_frame);
         // The bindle has fallen behind: the frame is dropped, as the microphone cannot wait.
@@ -159,12 +161,18 @@ void audio_start(void) {
     s_frames = xQueueCreateStatic(FRAMES_KEPT, sizeof(s_frame), s_frames_storage,
                                   &s_frames_queue);
     sound_start();
-    xTaskCreate(play, "speaker", TASK_STACK, NULL, TASK_PRIORITY, &s_player);
+    // Both tasks now, the microphone's to wait for audio_listen: what they take is had at
+    // startup, as the rest is.
+    if (xTaskCreate(play, "speaker", TASK_STACK, NULL, TASK_PRIORITY, &s_player) != pdPASS
+        || xTaskCreate(hear, "microphone", TASK_STACK, NULL, TASK_PRIORITY, &s_hearer) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the speaker's task and the microphone's");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
 }
 
 void audio_listen(TaskHandle_t listener) {
     s_listener = listener;
-    xTaskCreate(hear, "microphone", TASK_STACK, NULL, TASK_PRIORITY, NULL);
+    xTaskNotifyGive(s_hearer);
 }
 
 bool audio_heard(int16_t frame[MIC_FRAME_SAMPLES]) {

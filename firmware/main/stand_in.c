@@ -95,7 +95,10 @@ void sound_start(void) {
 #if CONFIG_ESP_CONSOLE_UART
     // What is typed goes to the console's UART, which the log goes out of too.
     ESP_ERROR_CHECK(uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 256, 0, 0, NULL, 0));
-    xTaskCreate(console, "console", 3072, NULL, 2, NULL);
+    if (xTaskCreate(console, "console", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the console's task, which the microphone hears");
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
 #endif
 }
 

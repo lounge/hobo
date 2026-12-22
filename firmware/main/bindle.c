@@ -94,6 +94,15 @@ static int16_t s_frame[MIC_FRAME_SAMPLES];
 // Hobo's, and cJSON fails on it as on any that is not JSON. cJSON's hooks are the whole
 // firmware's: it is used in this task alone (link.c writes the hello at link_start, here).
 #define JSON_POOL (4 * LINK_MOST)
+// cJSON recurses on this task's stack for each array or object nested in another, which the
+// pool does not bound: a hundred `[`, which take little of it, overflowed the stack. cJSON is
+// built to fail on a message nested deeper than this (../CMakeLists.txt), and the stack is
+// sized for it (main.c). Hobo's messages are not nested at all.
+#define JSON_DEPTH 8
+#if CJSON_NESTING_LIMIT > JSON_DEPTH
+#error "cJSON reads messages nested deeper than the bindle's stack is sized for: see \
+CMakeLists.txt"
+#endif
 static uint8_t *s_pool;
 static size_t s_pool_used;
 
@@ -353,13 +362,19 @@ static void on_frame(const int16_t *frame) {
     }
 }
 
+// A field of a message, by its name in that case alone, as the Python bindle reads them:
+// cJSON_GetObjectItem takes "Type" for "type".
+static const cJSON *item(const cJSON *m, const char *name) {
+    return cJSON_GetObjectItemCaseSensitive(m, name);
+}
+
 static const char *field(const cJSON *m, const char *name) {
-    const cJSON *f = cJSON_GetObjectItem(m, name);
+    const cJSON *f = item(m, name);
     return cJSON_IsString(f) ? f->valuestring : "";
 }
 
 static bool is_set(const cJSON *m, const char *name) {
-    return cJSON_IsTrue(cJSON_GetObjectItem(m, name));
+    return cJSON_IsTrue(item(m, name));
 }
 
 // Returns false if Hobo has turned the bindle away.
@@ -367,7 +382,7 @@ static bool on_message(const char *text) {
     s_pool_used = 0;
     cJSON *m = cJSON_Parse(text);
     const char *kind = field(m, "type");
-    const cJSON *turn = cJSON_GetObjectItem(m, "turn");
+    const cJSON *turn = item(m, "turn");
     bool taken = true;
     if (!kind[0]) {
         ESP_LOGW(TAG, "not a protocol message: %.80s", text);
@@ -403,7 +418,7 @@ static bool on_message(const char *text) {
         } else {
             // As the Python bindle: a reply at a rate that cannot be played is not, and the
             // turn goes on.
-            const cJSON *rate = cJSON_GetObjectItem(m, "rate");
+            const cJSON *rate = item(m, "rate");
             s_rate = !rate ? VOICE_RATE
                      : cJSON_IsNumber(rate) && rate->valuedouble == rate->valueint
                                && audio_can_play(rate->valueint)

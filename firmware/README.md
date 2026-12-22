@@ -10,8 +10,9 @@ to "Hey hobo" with the Mac bindle's `hey_hobo.tflite`, built in with its manifes
 (`main/wake_word.cc`): a retrained model goes onto a board with the firmware. It hears
 "stop" and the wake word over a reply, answers Hobo's questions without the wake word,
 holds a reply while someone talks over it, and plays what Hobo says unasked, such as a
-timer. A wrong token, or a certificate its settings do not vouch for, stops it with a word
-on what to do.
+timer. A wrong token stops it with a word on what to do. A certificate its settings do not
+vouch for has it say what to do too, its lights red, and try again every 5 s, until Hobo
+has one they vouch for or the board is set up again.
 
 The board's microphone and speaker are not read yet: `main/stand_in.c` stands in (see
 `roadmap.md`). On a board it says a recorded "Hey Hobo, what time is it?" once Hobo is
@@ -135,9 +136,11 @@ its way up stalling mid-reply (it keeps taking what Hobo sends, drops only its o
 and comes back), each with its lights. One more board takes the protocol's shared cases
 (`packages/protocol/src/protocol/cases.py`) from a scripted Hobo, as the Python bindle
 does in `test_bindle_cases.py`: its states, lights and messages, step for step, among them
-the `played` reports of how far its speaker has come. It also checks `main/features.c`,
-built for this machine (`tests/features_on_host.c`), against the Mac bindle's features
-value for value.
+the `played` reports of how far its speaker has come; then what no Hobo sends today, taken
+as the Python bindle takes it: a message and audio in fragments, keys in another case, and
+messages nested deeper than cJSON reads (`CMakeLists.txt`), with no stack overflowing. It
+also checks `main/features.c`, built for this machine (`tests/features_on_host.c`), against
+the Mac bindle's features value for value.
 
 `uv run pytest` runs it where ESP-IDF and its QEMU are installed, and skips it elsewhere.
 It builds the firmware first: minutes the first time, a second or two after. A change to
