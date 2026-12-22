@@ -526,6 +526,16 @@ async def test_it_keeps_the_last_of_the_log_while_it_is_up(shown):
     assert dashboard.recent not in logging.getLogger().handlers
 
 
+async def test_a_long_line_of_the_log_is_kept_cut(shown):
+    # A line may hold what someone not let in sent, as long as a picture: 200 kept 800 MB.
+    engine = _engine(FakeAssistant(""))
+    dashboard, _ = await shown(engine)
+    logging.getLogger("hobo.somewhere").warning("[%s] said", "x" * 4_000_000)
+    said = dashboard.state()["log"][-1]["said"]
+    most = dashboard_module.MOST_SAID
+    assert said == "[" + "x" * (most - 1) + "..."
+
+
 async def test_a_bindles_conversation_is_shown_when_asked_for(shown):
     engine = _engine(FakeAssistant("Okay."))
     _, url = await shown(engine)

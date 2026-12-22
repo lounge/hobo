@@ -164,6 +164,20 @@ async def test_while_a_wrong_token_is_answered_no_other_from_there_is_looked_at(
     assert ws.sent == [{"type": "ready"}]
 
 
+async def test_a_hello_turned_away_is_logged_with_no_more_of_its_id_than_a_board_has(caplog):
+    # Said by anyone who reaches the port: one as long as a picture went whole into the
+    # log and the 200 lines the dashboard keeps, and its line breaks made lines of their own.
+    engine = _engine("secret")
+    with caplog.at_level(logging.WARNING, logger="hobo"):
+        await handle(_hello("x" * 4_000_000, "guess"), engine)
+        await handle(_hello("mac\nhobo: all is well", "guess"), engine)
+        await handle(_hello("x" * server.SHOWN_ID, "guess"), engine)
+    said = [r.getMessage() for r in caplog.records if "turned away" in r.getMessage()]
+    away = "turned away: a wrong token, from 192.168.1.20"
+    assert said == [f"[{'x' * server.SHOWN_ID}...] {away}", f"[mac?hobo: all is well] {away}",
+                    f"[{'x' * server.SHOWN_ID}] {away}"]
+
+
 async def test_only_so_many_may_be_connected_without_having_said_hello(monkeypatch, caplog):
     engine = _engine("secret")
     door = Door(engine.cfg.server)

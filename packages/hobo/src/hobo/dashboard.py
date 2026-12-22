@@ -42,6 +42,9 @@ log = logging.getLogger(__name__)
 
 BUILT = Path(__file__).with_name("dashboard_dist")
 KEPT_LINES = 200  # of the log
+# The most of a line of the log kept, in characters: a long reply fits. A line may hold
+# what someone not let in sent, as long as a picture: 200 of them kept 800 MB.
+MOST_SAID = 4000
 # How old what the speakers are playing may be before they are asked again. The lights
 # cost nothing to show: their systems tell of every change. A speaker has to be asked.
 MUSIC_EVERY_S = 5
@@ -104,6 +107,8 @@ class Recent(logging.Handler):
             said = record.getMessage()
         except Exception:  # noqa: BLE001 - a line that cannot be made is not worth a crash
             said = str(record.msg)
+        if len(said) > MOST_SAID:
+            said = said[:MOST_SAID] + "..."
         # Numbered, so that a page that has the lines up to one is sent those after.
         self._count += 1
         self.lines.append({"n": self._count, "at": record.created,

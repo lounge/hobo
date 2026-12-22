@@ -40,6 +40,10 @@ MOST_UNKNOWN = 16
 MOST_UNKNOWN_EACH = 2
 # How often a door that is full says so in the log, at most.
 FULL_SAID_EVERY_S = 60.0
+# The most of a hello's `id` the log shows before the bindle is let in, as long as a
+# board's can be (`board.MOST`): anyone who reaches the port may say one as long as a
+# picture, which went whole into the log and the 200 lines the dashboard keeps.
+SHOWN_ID = 63
 # Before a job that runs for as long as Hobo does is started again, once it has failed.
 RESTART_S = 10.0
 
@@ -116,6 +120,13 @@ class Door:
         return not token or _same(given, token)
 
 
+def _as_said(bindle: str) -> str:
+    """A hello's `id`, as the log shows it before the bindle is let in: no longer than
+    `SHOWN_ID`, and with no line breaks of its own, which made lines the log never had."""
+    shown = "".join(c if c.isprintable() else "?" for c in bindle[:SHOWN_ID])
+    return shown + "..." if len(bindle) > SHOWN_ID else shown
+
+
 def _address(ws) -> str:
     """The address a connection comes from, as far as the socket says."""
     remote = getattr(ws, "remote_address", None)
@@ -138,7 +149,7 @@ async def _greeted(ws, door: Door, address: str) -> dict | None:
     if kind is Msg.HELLO and door.lets_in(bindle, str(hello.get("token", "")), address):
         return hello
     if kind is Msg.HELLO:
-        log.warning("[%s] turned away: a wrong token, from %s", bindle,
+        log.warning("[%s] turned away: a wrong token, from %s", _as_said(bindle),
                     address or "an unknown address")
         door.trying.add(address)
         try:
