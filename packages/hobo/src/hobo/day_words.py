@@ -11,6 +11,7 @@ day that begins when they wake. "Today", "tonight" and "yesterday" stay the cale
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 
 from .tools.base import DAYS, ToolError
@@ -55,6 +56,29 @@ def _month(word: str) -> int | None:
                  if len(word) >= 3 and name.startswith(word)), None)
 
 
+def _next_dated(month: int, day: int, today: date) -> date | None:
+    """The first `day` of `month` from `today` on: this year's, or a later year's. The 29th
+    of February is in the next leap year: a year on from one, it is no date at all, and
+    moving it so raised. None for a day the month never has (31 April)."""
+    for year in range(today.year, today.year + 9):  # leap years are at most 8 apart
+        with suppress(ValueError):
+            if (when := date(year, month, day)) >= today:
+                return when
+    return None
+
+
+def _next_numbered(day: int, today: date) -> date:
+    """The first day numbered `day` (1 to 31) from `today` on: this month's, or the first
+    later month's that has one. "The 30th" said on 31 January is 30 March: February has none,
+    and it was refused."""
+    year, month = today.year, today.month
+    while True:  # within three months: no two months in a row are both short of a day
+        with suppress(ValueError):
+            if (when := date(year, month, day)) >= today:
+                return when
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+
 def in_days(text: str, now: datetime) -> tuple[date, int | None] | None:
     """The day `text` names, said at `now`, and how many it spans if more than one ("this
     week"), or None if it names no day. A date with its month over a weekday beside it:
@@ -79,14 +103,14 @@ def in_days(text: str, now: datetime) -> tuple[date, int | None] | None:
     days = [n for n in numbers if 1 <= n <= 31]
     month = next((m for w in words if not w.isdigit() and (m := _month(w))), None)
     year = next((n for n in numbers if n > 1900), None)
-    try:
-        if month and days:
-            when = date(year or today.year, month, days[0])
-            if year is None and when < today:
-                when = date(today.year + 1, month, days[0])
-            return when, None
-    except ValueError:
-        return None
+    if month and days:
+        if year is None:  # this year's, or next year's if it has gone by
+            when = _next_dated(month, days[0], today)
+            return (when, None) if when else None
+        try:
+            return date(year, month, days[0]), None
+        except ValueError:
+            return None
     weekday = day_names(" ".join(w for w in words if not w.startswith("week")))
     monday = today - timedelta(days=today.weekday())
     # "Last Friday" is the one gone by: it was answered with the coming one.
@@ -116,15 +140,9 @@ def in_days(text: str, now: datetime) -> tuple[date, int | None] | None:
         return today, 7 - today.weekday()  # what is left of this one, Sunday too
     if not days:
         return None
-    # "The 3rd": this month's, or next month's if it has gone by.
-    try:
-        when = date(today.year, today.month, days[0])
-        if when < today:
-            later = today.replace(day=1) + timedelta(days=32)
-            when = date(later.year, later.month, days[0])
-        return when, None
-    except ValueError:
-        return None
+    # "The 3rd": this month's, or next month's if it has gone by (or the one after, for a
+    # 30th that February has not).
+    return _next_numbered(days[0], today), None
 
 
 def heard(said: str, now: datetime) -> date | None:
@@ -153,8 +171,7 @@ def day_said(day: str, now: datetime, said: str = "") -> tuple[date, int | None]
         when = named
     elif when < today - timedelta(days=1) and not re.search(r"\b(19|20)\d\d\b", said) and (
             not re.search(r"\blast\b", f"{day} {said}", re.IGNORECASE)):  # "last Friday"
-        while when < today:
-            when = when.replace(year=when.year + 1)
+        when = _next_dated(when.month, when.day, today) or when
     return when, span
 
 

@@ -90,9 +90,31 @@ def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin(day, said, expect
     assert day_said("tomorrow", datetime(2026, 12, 21, 5, 0))[0] == date(2026, 12, 22)
 
 
-def test_a_day_that_is_none_is_said():
-    with pytest.raises(ToolError, match="'banana' is not a day"):
-        day_said("banana", NOW)
+@pytest.mark.parametrize("day, said, now, expected", [
+    # The next day of that number that there is: these were refused as no day.
+    ("the 30th", "", datetime(2027, 1, 31, 9), date(2027, 3, 30)),  # February has none
+    ("the 29th", "", datetime(2027, 1, 30, 9), date(2027, 3, 29)),  # nor a 29th, in 2027
+    ("the 29th", "", datetime(2028, 1, 30, 9), date(2028, 2, 29)),  # in a leap year it has
+    ("the 31st", "", datetime(2026, 11, 5, 9), date(2026, 12, 31)),  # November has none
+    ("the 30th", "", datetime(2027, 1, 5, 9), date(2027, 1, 30)),
+    ("tomorrow", "what's on the 30th", datetime(2027, 1, 31, 9), date(2027, 3, 30)),
+    # The 29th of February, gone by or not in this year, is the next one there is. A year
+    # on from a leap day is no date: the model's 2024-02-29 raised.
+    ("2024-02-29", "", datetime(2027, 3, 1, 9), date(2028, 2, 29)),
+    ("29 February", "", datetime(2027, 1, 10, 9), date(2028, 2, 29)),
+    ("29 February", "", datetime(2028, 3, 1, 9), date(2032, 2, 29)),
+    ("2028-02-29", "", datetime(2028, 2, 1, 9), date(2028, 2, 29)),
+])
+def test_a_day_that_some_months_or_years_have_not_is_the_next_there_is(day, said, now,
+                                                                       expected):
+    assert day_said(day, now, said)[0] == expected
+
+
+# A date that is none, with its year or in any year, is no day either.
+@pytest.mark.parametrize("day", ["banana", "31 April", "29 February 2027", "2027-02-29"])
+def test_a_day_that_is_none_is_said(day):
+    with pytest.raises(ToolError, match=f"'{day}' is not a day"):
+        day_said(day, NOW)
 
 
 ICS = """BEGIN:VCALENDAR
