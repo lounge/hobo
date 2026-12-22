@@ -221,7 +221,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
   picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something
   to do said with an alarm by "and" alone, which is for now (`done_now`), genres
-  (`_genre`), which room the music is in (`Sonos._speaker`), which room's camera to look
+  (`genre_asked`), which room the music is in (`Sonos._speaker`), which room's camera to look
   through (`room_to_look_in`), a picture sent from the phone, pointed at
   (`asks_about_sent`), the rooms music moves from (`sonos_move_music`: the one the user
   named, or all), and a command said again, whose
@@ -320,7 +320,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - The firmware is C on ESP-IDF, in ESP-IDF's style: 4 spaces, braces on the same line
   and always, lines up to 100 characters as in Python. C++ only where a library is
   (`wake_word.cc`), behind a C header. A module's public functions take
-  its file's name (`link_run`, `settings_load`), its file-level variables `s_`, and each
+  its file's name (`link_start`, `settings_load`), its file-level variables `s_`, and each
   file logs with `ESP_LOGx` and a `TAG` of its own, never `printf`.
 - `ESP_ERROR_CHECK` stops and restarts the board: only at startup, for what it cannot run
   without. What fails later (Wi-Fi, Hobo, a message) is logged and tried again. What a
