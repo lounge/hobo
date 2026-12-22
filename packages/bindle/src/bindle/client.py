@@ -341,9 +341,14 @@ class Bindle:
                 raise
             except Exception as e:  # any failure means: try again, unless turned away
                 if self._turned_away:
+                    # Each bindle has a token of its own, and Hobo takes that one alone
+                    # from it; Hobo's own lets in a bindle with none.
                     why = (f"Hobo at {self.cfg.hobo_url} turned the bindle away "
-                           f"({self._turned_away}): `token` under [bindle] must be Hobo's "
-                           "[server] token")
+                           f"({self._turned_away}): `token` under [bindle] must be the one "
+                           f"Hobo keeps for this bindle's id, \"{self.cfg.id}\", under "
+                           "[bindles] in its secrets.toml, which `uv run hobo-bindle-token "
+                           f"{self.cfg.id}` prints on Hobo's machine; or Hobo's [server] "
+                           "token, if it keeps none for that id")
                     log.error("%s", why)
                     self.trouble = why
                     self.turn_done.set()  # a recording's turn is not coming either

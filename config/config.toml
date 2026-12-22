@@ -85,8 +85,9 @@ hobo_url = "ws://127.0.0.1:8765"  # wss://, and the same port, while [server] ho
                                   # beyond 127.0.0.1: "wss://hobo.local:8765"
 # ca: the certificate Hobo's is checked by over wss://, a copy of Hobo's
 # config/hobo-ca.pem. Without, config/hobo-ca.pem itself, if there is one.
-# token: Hobo's [server] token. A bindle that reads the same files as Hobo finds it
-# there; one on another machine has it under [bindle] in its own secrets.toml.
+# token: this bindle's own, which `uv run hobo-bindle-token <id>` prints on Hobo's
+# machine, or else Hobo's [server] token. A bindle that reads the same files as Hobo
+# finds it there; one on another machine has it under [bindle] in its own secrets.toml.
 # input_device = "MacBook Pro Microphone"   # the microphone and the speaker, each by
 # output_device = "MacBook Pro Speakers"    # name or number; without, the system's own
 wake_word = "hey_hobo.tflite"  # or "hey_hobo", the openWakeWord model of the same, or the

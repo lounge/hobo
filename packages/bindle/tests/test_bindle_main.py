@@ -113,8 +113,10 @@ async def test_a_bindle_turned_away_says_so_at_once_and_does_not_try_again():
     rig = Rig([WAKE], [turned_away, greet])
     rig.start()
     assert await one_turn(rig.bindle, timeout=5) == (
-        "Hobo at ws://127.0.0.1:8765 turned the bindle away (not authorized): "
-        "`token` under [bindle] must be Hobo's [server] token")
+        "Hobo at ws://127.0.0.1:8765 turned the bindle away (not authorized): `token` under "
+        "[bindle] must be the one Hobo keeps for this bindle's id, \"mac\", under [bindles] "
+        "in its secrets.toml, which `uv run hobo-bindle-token mac` prints on Hobo's "
+        "machine; or Hobo's [server] token, if it keeps none for that id")
     with pytest.raises(TurnedAway):
         await rig.task
     assert rig.attempts == 1  # a wrong token stays wrong: it is not tried every two seconds
