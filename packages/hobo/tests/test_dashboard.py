@@ -395,6 +395,28 @@ async def test_what_is_shown_is_made_once_a_tick_for_all_pages_and_never_without
     assert calendar.asked == asked
 
 
+def test_a_turn_added_is_shown_also_once_there_are_as_many_as_are_kept():
+    # The turns are made into JSON again only once another has been added: by the latest
+    # turn and how many there are, as the oldest falls off when one is added to 50.
+    engine = _engine(FakeAssistant(""))
+    dashboard = Dashboard(engine, HOME, 0)
+
+    def shown():
+        dashboard._make()
+        return [turn["heard"] for turn in json.loads(dashboard._shown["turns"][1])]
+
+    assert shown() == []
+    for n in range(engine.turns.maxlen):
+        engine.turns.append({"heard": f"command {n}"})
+    full = shown()
+    assert full[0] == "command 49" and len(full) == 50
+    assert shown() == full  # nothing added: as it was
+    engine.turns.append({"heard": "command 50"})
+    assert shown() == [f"command {n}" for n in range(50, 0, -1)]
+    engine.turns.append({"heard": "command 50"})  # said again, a turn of its own
+    assert shown()[:2] == ["command 50", "command 50"]
+
+
 async def test_a_page_opened_later_is_sent_everything_and_the_others_what_changed(
         shown, monkeypatch):
     monkeypatch.setattr("hobo.dashboard.EVENTS_EVERY_S", 0.01)

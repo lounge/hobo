@@ -183,6 +183,8 @@ class Dashboard:
         self._shown: dict[str, tuple[int, str]] = {}
         self._lines: deque[tuple[int, str]] = deque(maxlen=KEPT_LINES)
         self._ticked = asyncio.Event()  # set once the next tick is made
+        # The turns as last made into JSON, and by which latest turn (`_turns_text`).
+        self._turns_as: tuple[dict | None, int, str] | None = None
 
     async def start(self) -> None:
         app = web.Application(middlewares=[self._guard], client_max_size=MOST_SENT)
@@ -349,7 +351,7 @@ class Dashboard:
         it is not what it was; and the lines the log has gained."""
         self._tick += 1
         for name, part in self._parts().items():
-            text = json.dumps(part)
+            text = self._turns_text(part) if name == "turns" else json.dumps(part)
             if (was := self._shown.get(name)) is None or was[1] != text:
                 self._shown[name] = (self._tick, text)
         # Copied whole first, in one step: the speakers' threads log too, and a deque
@@ -357,6 +359,19 @@ class Dashboard:
         last = self._lines[-1][0] if self._lines else 0
         self._lines.extend((entry["n"], json.dumps(entry)) for entry in list(self.recent.lines)
                            if entry["n"] > last)
+
+    def _turns_text(self, turns: list[dict]) -> str:
+        """The turns, the latest first, as JSON: made again only once another turn has
+        been added. Made at every tick, they were two thirds of its cost (0.09 of 0.13 ms,
+        with the pretend home and 50 turns), and change only as a turn ends. A turn is not
+        changed once it is kept, and turns are only added, the oldest falling off once
+        there are enough: so with the same latest turn, held here, and as many, they are
+        as they were."""
+        latest = turns[0] if turns else None
+        if self._turns_as is None or self._turns_as[0] is not latest \
+                or self._turns_as[1] != len(turns):
+            self._turns_as = (latest, len(turns), json.dumps(turns))
+        return self._turns_as[2]
 
     def _news(self, seen: int, line: int) -> tuple[list[str], int, int]:
         """What is new to a page sent the parts as they were at tick `seen` (all of them
