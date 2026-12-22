@@ -126,13 +126,35 @@ def made_up(command: str, said: str) -> bool:
     return bool(heard) and 2 * len(wanted & heard) < len(wanted)
 
 
+# Where another request begins after "remind me ...": "remind me at 6 to call mom, and
+# turn off the lights at 7". Not the stop of "6 p.m." (`_DOTTED`), nor of "6.30".
+_NEXT = re.compile(r"\b(?:and|plus)\b|,\s*(?:then|also)\b|[.!?;](?=\s|$)", re.IGNORECASE)
+_DOTTED = re.compile(r"\b([ap])\.\s?m\b\.?", re.IGNORECASE)
+
+
 def reminded_of(command: str, said: str) -> bool:
-    """Whether `command` is what the user asked to be reminded of: every word of it said
-    after "remind". The model passes "remind me at 6 to call mom" on as a command, which
-    an assistant would then try to do at six."""
-    after = re.search(r"\bremind\b(.*)", said, re.IGNORECASE | re.DOTALL)
-    words = set(re.findall(r"[a-z']+", command.lower()))
-    return bool(after and words) and words <= set(re.findall(r"[a-z']+", after[1].lower()))
+    """Whether `command` (or a name) is what the user asked to be reminded of: every word
+    of it said after a "remind", and begun before another request does. The model passes
+    "remind me at 6 to call mom" on as a command, which an assistant would then try to do
+    at six. But "remind me at 6 to call mom and turn off the lights at 7" has a command of
+    its own, which was taken for a second reminder, as the pasta of "... and set a pasta
+    timer" was. "Remind me to buy milk and eggs" is all one reminder: it begins before the
+    "and"."""
+    said = _DOTTED.sub(r"\1m", said)
+    words = re.findall(r"[a-z']+", command.lower())
+    if not words:
+        return False
+    for remind in re.finditer(r"\bremind\b", said, re.IGNORECASE):
+        after = said[remind.end():]
+        if not set(words) <= set(re.findall(r"[a-z']+", after.lower())):
+            continue
+        # Where it was said: its words in a row as the model passed them on, or its first.
+        found = (re.search(r"\b" + r"\W+".join(map(re.escape, words)) + r"\b", after,
+                           re.IGNORECASE)
+                 or re.search(rf"\b{re.escape(words[0])}\b", after, re.IGNORECASE))
+        if found and not _NEXT.search(after, 0, found.start()):
+            return True
+    return False
 
 
 def clock_said(said: str, length: float, at_only: bool) -> str:
@@ -410,10 +432,13 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
     # a command, done without a word, and nobody was told the pasta was ready. Not a
     # bare "set a timer to turn off the lights": that is the lights going out.
     named_timer = bool(command and (name or CALLED.search(heard)) and TIMER.search(heard))
+    # A reminder with a command of its own is still a reminder, said as it does it, as an
+    # alarm is: "turn off the lights at 6 and remind me then to call mom", in one call,
+    # was a command done without a word, and the reminder never said.
     kind = ("reminder" if reminder and not command
             else "alarm" if alarm
             else "timer" if named_timer
-            else "command" if command else "reminder" if reminder
+            else "reminder" if reminder else "command" if command
             else "timer" if name or not at else "alarm")
     if called := CALLED.search(heard):
         # The name the user gave, not the model's version of it, nor none: "call it a

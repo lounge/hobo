@@ -1164,6 +1164,22 @@ async def test_an_alarm_with_something_to_do_does_it_then_rings():
     assert announced == ["This is your wake up alarm."] and session.failed == [False]
 
 
+async def test_a_reminder_with_something_to_do_does_it_and_is_said():
+    engine, asked, announced, session = _doing()
+    engine.timers.now = lambda: NOON
+    engine.sessions["kitchen"] = session
+    asker.set("kitchen")
+    utterance.set("turn off the lights at 6 pm and remind me then to call mom")
+    assert await engine.timers.set_timer(at="18:00", reminder="call mom",
+                                         command="turn off the lights") == (
+        "OK: reminder: call mom set for 18:00 today, and will turn off the lights then")
+    utterance.set("")
+    [timer] = engine.timers.timers
+    assert await engine.timers.ring(timer) is True
+    assert asked == [("turn off the lights", "kitchen")] and announced == ["Reminder: call mom."]
+    assert timer.sound == "chime"
+
+
 async def test_what_an_alarm_could_not_do_is_said_after_it():
     engine, _, announced, session = _doing(calls=[])
     engine.sessions["kitchen"] = session
@@ -1478,6 +1494,35 @@ ASKED = [
     ("remind me every Sunday at 8 to take out the trash",
      {"at": "8", "name": "take out the trash", "repeat": "sunday"},
      {"kind": "reminder", "reminder": "take out the trash", "name": "", "days": [6]}),
+    ("remind me at 6 p.m. to call mom", {"at": "6 pm", "command": "call mom"},
+     {"kind": "reminder", "reminder": "call mom", "command": ""}),
+    ("Remind me, at 6, that I need to call mom.", {"at": "6", "command": "call mom"},
+     {"kind": "reminder", "reminder": "call mom", "command": ""}),
+    ("remind me to buy milk and eggs at 6", {"at": "6", "command": "buy milk and eggs"},
+     {"kind": "reminder", "reminder": "buy milk and eggs", "command": ""}),
+    ("remind me at 6 to call mom and remind me at 7 to feed the cat",
+     {"at": "7", "command": "feed the cat"}, {"kind": "reminder", "reminder": "feed the cat"}),
+    # But another request said after one is not more of what to be reminded of. All were
+    # the reminder's: the lights, the alarm (no alarm was set), and the pasta timer.
+    ("remind me at 6 to call mom and turn off the lights at 7",
+     {"at": "7", "command": "turn off the lights"},
+     {"kind": "command", "reminder": "", "command": "turn off the lights"}),
+    ("remind me to turn on the oven at 6, then turn off the lights at 7",
+     {"at": "7", "command": "turn off the lights"},
+     {"kind": "command", "reminder": "", "command": "turn off the lights"}),
+    ("remind me at 6 to call mom and set an alarm for 7 to turn on the bedroom lights",
+     {"at": "7", "command": "turn on the bedroom lights"},
+     {"kind": "alarm", "reminder": "", "command": "turn on the bedroom lights"}),
+    ("remind me at 6 to call mom and set a pasta timer for 10 minutes",
+     {"minutes": 10, "name": "pasta"}, {"kind": "timer", "reminder": "", "name": "pasta"}),
+    # A reminder with a command of its own, in one call, keeps both and is said: the
+    # command was dropped, or the reminder was a command done without a word.
+    ("remind me at 6 to call mom and turn off the lights then",
+     {"at": "6", "reminder": "call mom", "command": "turn off the lights"},
+     {"kind": "reminder", "reminder": "call mom", "command": "turn off the lights"}),
+    ("turn off the lights at 6 and remind me then to call mom",
+     {"at": "6", "reminder": "call mom", "command": "turn off the lights"},
+     {"kind": "reminder", "reminder": "call mom", "command": "turn off the lights"}),
     # What it is, by what the user called it: "alarm" is no name.
     ("set an alarm for 8", {"at": "8", "name": "alarm"}, {"kind": "alarm", "name": ""}),
     ("set a daily alarm for 7", {"at": "7", "name": "daily alarm", "repeat": "daily"},
