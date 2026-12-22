@@ -6,7 +6,8 @@ only its answer, as text, to the one that talks.
 
 It looks through the camera of the bindle that is asked, or of the room named in what
 was said ("what do you see in the bedroom"), from any bindle (`_camera`). Asked from no
-bindle, as the Telegram chat is, the one camera there is, or the room's that is named.
+bindle, as the Telegram chat is, the one camera there is, or the room's that is named; or,
+with a picture sent from there (`shown`), at that.
 
 The last picture each asker had taken is kept in memory, never on disk, for "send it to
 my phone" (`taken`): in the command it was taken in, or the one after."""
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING
 
 from .config import VisionConfig
 from .heard import room_to_look_in
-from .tools.base import Tool, ToolError, asker, say, turn_number, utterance
+from .tools.base import Tool, ToolError, asker, say, shown, turn_number, utterance
 
 if TYPE_CHECKING:
     from .pipeline import Session
@@ -162,10 +163,11 @@ class Vision:
         if self.see is None:
             raise ToolError("There is no camera to look through here.", final=True)
         who = asker.get()
-        bindle = self._camera(who)
+        sent = shown.get()
+        bindle = "the picture sent" if sent else self._camera(who)
         taking = self._taking[who] = asyncio.Event()
         try:
-            picture = await self.see(bindle)
+            picture = sent or await self.see(bindle)
         except LookError as e:
             raise ToolError(f"Could not look: {e}.", final=True) from None
         else:

@@ -976,6 +976,19 @@ async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
     assert reply == {"role": "assistant", "content": SEEN}
 
 
+@pytest.mark.parametrize("said", ["What is this?", "what's wrong with it", "translate it"])
+async def test_a_picture_sent_with_a_question_is_looked_at_without_the_model(said):
+    from hobo.tools.base import shown
+
+    assistant, actions = _assistant(ScriptedClient())  # the model has nothing to answer with
+    reset = shown.set(b"\xff\xd8 a picture")
+    try:
+        turn = await assistant.ask(said, on_text=lambda text: None)
+    finally:
+        shown.reset(reset)
+    assert turn.reply == SEEN and actions == [("info", "look", {})]
+
+
 async def test_asked_again_it_looks_again():
     assistant, actions = _assistant(ScriptedClient())
     for _ in range(2):  # the model gave its first answer a second time, of an old picture

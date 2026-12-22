@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from .llm import BROKE_OFF
-from .tools.base import asker
+from .tools.base import asker, shown
 
 if TYPE_CHECKING:
     from .llm import Assistant
@@ -46,7 +46,15 @@ MOST_CAPTION = 1024  # under a picture
 # "turn on the lights", sent three hours ago, is not meant now.
 STALE_S = 60
 STALE = "I was away when this came, so I did not do it. Say it again if you still want it."
-TEXT_ONLY = "I can only read text for now."
+TEXT_ONLY = "I can only read text and pictures for now."
+NO_SIGHT = "I cannot look at pictures: Hobo has no [vision] model set."
+NO_PICTURE = "I could not get the picture from Telegram. Send it again?"
+# What a picture sent without a word is asked.
+ABOUT_IT = "What is this?"
+# The size of a picture sent that is looked at, the longest side at most: the largest
+# Telegram keeps that is no larger, its standard one. Its originals are a phone's, several
+# times as many pixels for the model to read; a bindle's camera sends 768.
+MOST_SIDE = 1280
 HELLO = "Hobo here. Write to me as you would say it."
 TYPING_EVERY_S = 4  # Telegram shows "typing" for 5 s
 # After a failed poll; doubled each time it fails again, up to `MOST_RETRY_S`.
@@ -148,6 +156,22 @@ class Bot:
         return await self._call("getUpdates", wait + SEND_S, offset=offset, timeout=wait,
                                 allowed_updates=["message"])
 
+    async def file(self, file_id: str) -> bytes:
+        """The file of that id, sent to the bot (a picture): up to 20 MB, as the Bot API
+        gives them. Raises BotRefused, BotAway or TimeoutError."""
+        found = await self._call("getFile", file_id=file_id)
+        path = found.get("file_path") if isinstance(found, dict) else None
+        if not path:
+            raise BotAway("Telegram gave no path to the file")
+        try:
+            async with self._open().get(f"{self.api}/file/bot{self.token}/{path}",
+                                        timeout=aiohttp.ClientTimeout(total=SEND_S)) as response:
+                if response.status != 200:
+                    raise BotRefused(response.status, "the file could not be fetched")
+                return await response.read()
+        except aiohttp.ClientError as e:
+            raise self._away(e) from None
+
     async def typing(self, chat: int) -> None:
         await self._call("sendChatAction", chat_id=chat, action="typing")
 
@@ -178,16 +202,27 @@ class Bot:
             await self._session.close()
 
 
+def _size(photo: list[dict]) -> dict:
+    """Of the sizes Telegram keeps of a picture, the one to look at: the largest no larger
+    than `MOST_SIDE`, or the smallest, if all are."""
+    def side(size: dict) -> int:
+        return max(int(size.get("width", 0)), int(size.get("height", 0)))
+
+    fits = [size for size in photo if side(size) <= MOST_SIDE]
+    return max(fits, key=side) if fits else min(photo, key=side)
+
+
 class Chat:
     """The user's texts to the bot, each a command to Hobo, answered in the chat: in a
     conversation of its own, kept for as long as Hobo runs (`assistant_for(BINDLE)`).
 
     One at a time, in the order sent; the next is not asked for until one is answered.
-    Only text comes in, for now: a picture, a voice message or a sticker is answered that
+    Text comes in, and pictures, with what is asked of them as their caption ("what is
+    this?"), which `look` looks at (`shown`); a voice message or a sticker is answered that
     it cannot be read. There is no room it is in, so "turn off the lights" is asked "which
     room?", and `look` takes the one camera there is, or the room's that is named. What it
-    saw is sent with the picture (`pictures`, `Vision.taken`), unless `send_to_phone` sent
-    it already."""
+    saw through a camera is sent with the picture (`pictures`, `Vision.taken`), unless
+    `send_to_phone` sent it already. `pictures` is None where Hobo cannot see."""
 
     def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
                  now: Callable[[], float] = time.time,
@@ -264,11 +299,15 @@ class Chat:
                             "[telegram] user: not answered", sender, chat.get("type"))
             return
         to = chat["id"]
-        text = message.get("text")
-        if not isinstance(text, str) or not text.strip():
+        photo = message.get("photo")
+        text = message.get("caption" if photo else "text")
+        text = text.strip() if isinstance(text, str) else ""
+        if photo and not self.pictures:
+            await self._send(NO_SIGHT, to=to)
+            return
+        if not photo and not text:
             await self._send(TEXT_ONLY, to=to)
             return
-        text = text.strip()
         if text.split("@")[0].split()[:1] == ["/start"]:  # pressing Start sends it
             await self._send(HELLO, to=to)
             return
@@ -277,20 +316,32 @@ class Chat:
             log.info("[%s] %r came while Hobo was away: not done", BINDLE, text)
             await self._send(STALE, to=to)
             return
-        await self._send(*await self._answer(text, to), to=to)
+        picture = b""
+        if photo:
+            try:
+                picture = await self.bot.file(_size(photo)["file_id"])
+            except (BotAway, BotRefused, TimeoutError, KeyError, TypeError) as e:
+                log.warning("[%s] could not get the picture sent: %s", BINDLE, e or "no answer")
+                await self._send(NO_PICTURE, to=to)
+                return
+        await self._send(*await self._answer(text or ABOUT_IT, to, picture), to=to)
 
-    async def _answer(self, text: str, to: int) -> tuple[str, bytes]:
-        """The reply to `text`, with "typing" shown meanwhile; and the picture it looked
-        at, or b"" for none."""
+    async def _answer(self, text: str, to: int, sent: bytes = b"") -> tuple[str, bytes]:
+        """The reply to `text`, and to the picture `sent` with it, if any, with "typing"
+        shown meanwhile; and the picture it looked at through a camera, or b"" for none."""
         self._answering = True
         typing = asyncio.create_task(self._typing(to))
+        showing = shown.set(sent)  # for `look`, in the tools' tasks, which copy it
         try:
-            turn = await self.assistant_for(BINDLE).ask(text)
-            picture = await self._picture(turn)
+            # Taken as said: what a tool that speaks found (`look`) is the reply as it is,
+            # not put into the model's words in another request.
+            turn = await self.assistant_for(BINDLE).ask(text, on_text=lambda piece: None)
+            picture = b"" if sent else await self._picture(turn)  # not theirs back to them
         except Exception:  # the model server is away, for one
             log.exception("[%s] could not answer %r", BINDLE, text)
             return BROKE_OFF, b""
         finally:
+            shown.reset(showing)
             typing.cancel()
             self._answering = False
         log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())

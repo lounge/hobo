@@ -9,8 +9,11 @@ from aiohttp.test_utils import TestServer
 from hobo import telegram
 from hobo.llm import BROKE_OFF, ToolCall, Turn
 from hobo.telegram import (
+    ABOUT_IT,
     HELLO,
     MOST_TEXT,
+    NO_PICTURE,
+    NO_SIGHT,
     STALE,
     TEXT_ONLY,
     Bot,
@@ -18,8 +21,9 @@ from hobo.telegram import (
     BotRefused,
     Chat,
     _pieces,
+    _size,
 )
-from hobo.tools.base import asker
+from hobo.tools.base import asker, shown
 
 TOKEN = "123456:ABC-hobos-own-bot"
 ME = 4242  # the user's Telegram id
@@ -37,6 +41,15 @@ class Telegram:
         self.answers: list[web.Response] = []
         self.calls: list[tuple[str, dict]] = []
         self.drained = asyncio.Event()
+        self.files = {"big": JPEG}  # what was sent to the bot, by its file id
+
+    async def file(self, request: web.Request) -> web.Response:
+        if request.match_info["token"] != TOKEN:
+            return web.Response(status=401)
+        name = request.match_info["path"].removeprefix("photos/")
+        if name not in self.files:
+            return web.Response(status=404)
+        return web.Response(body=self.files[name], content_type="image/jpeg")
 
     async def handle(self, request: web.Request) -> web.Response:
         if request.match_info["token"] != TOKEN:
@@ -49,6 +62,13 @@ class Telegram:
         else:
             fields = await request.json()
         self.calls.append((method, fields))
+        if method == "getFile":
+            if fields["file_id"] not in self.files:
+                return web.json_response({"ok": False, "error_code": 400,
+                                          "description": "Bad Request: invalid file_id"},
+                                         status=400)
+            return web.json_response({"ok": True, "result": {
+                "file_id": fields["file_id"], "file_path": f"photos/{fields['file_id']}"}})
         if method != "getUpdates":
             return web.json_response({"ok": True, "result": True})
         if self.answers:
@@ -72,6 +92,7 @@ async def api():
     stand_in = Telegram()
     app = web.Application()
     app.router.add_post("/bot{token}/{method}", stand_in.handle)
+    app.router.add_get("/file/bot{token}/{path:.+}", stand_in.file)
     server = TestServer(app)
     await server.start_server()
     try:
@@ -94,12 +115,14 @@ class Assistant:
         self.askers: list[str] = []
         self.chat: Chat | None = None
         self.busy: list[bool] = []
+        self.shown: list[bytes] = []
 
     async def ask(self, text: str, on_text=None) -> Turn:
         self.asked.append(text)
         self.askers.append(asker.get())
         if self.chat:
             self.busy.append(self.chat.busy())
+        self.shown.append(shown.get())
         await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
         if self.fails:
             raise RuntimeError("the model server is away")
@@ -160,6 +183,8 @@ async def test_someone_else_gets_no_answer(api, caplog):
     (message(1, date=NOW - 3600), STALE),  # came while Hobo was away
     (message(1, text=None, sticker={"file_id": "x"}), TEXT_ONLY),
     (message(1, text=None, voice={"file_id": "x"}), TEXT_ONLY),
+    (message(1, text=None, photo=[{"file_id": "big", "width": 800, "height": 600}]),
+     NO_SIGHT),  # and no [vision] model to look with
     (message(1, text="/start"), HELLO),  # pressing Start
 ])
 async def test_what_is_not_a_command_now_is_answered_so(api, update, answer):
@@ -277,3 +302,42 @@ async def test_what_was_seen_comes_with_its_picture(api, calls, ago, photo):
     else:
         assert (method, sent["text"]) == ("sendMessage", "A red mug on a desk.")
 
+
+# As Telegram keeps a picture sent from a phone: in sizes, the largest its original.
+PHOTO = [{"file_id": "tiny", "width": 90, "height": 68},
+         {"file_id": "small", "width": 320, "height": 240},
+         {"file_id": "big", "width": 1280, "height": 960},
+         {"file_id": "original", "width": 2560, "height": 1920}]
+
+
+@pytest.mark.parametrize("caption, asked", [
+    ("what is this?", "what is this?"),
+    (None, ABOUT_IT),  # sent without a word
+])
+async def test_a_picture_sent_is_looked_at_and_answered_in_words(api, caption, asked):
+    # "I can only read text for now."
+    assistant = Assistant("A Toyota's steering wheel, on a grey day.", calls=_looked("look"))
+    more = {"caption": caption} if caption else {}
+    stand_in = await chatted(api, assistant, message(1, text=None, photo=PHOTO, **more),
+                             pictures=_taken(0))
+    assert assistant.asked == [asked] and assistant.shown == [JPEG]
+    assert ("getFile", {"file_id": "big"}) in stand_in.calls  # no larger than it needs
+    # In words alone: their own picture is not sent back to them.
+    assert [(m, f["text"]) for m, f in stand_in.sent()] == [
+        ("sendMessage", "A Toyota's steering wheel, on a grey day.")]
+    assert shown.get() == b""  # for that turn alone
+
+
+async def test_a_picture_that_cannot_be_had_is_said_so(api):
+    stand_in, _ = api
+    stand_in.files = {}
+    assistant = Assistant()
+    stand_in = await chatted(api, assistant, message(1, text=None, photo=PHOTO),
+                             pictures=_taken(0))
+    assert assistant.asked == [] and [f["text"] for _, f in stand_in.sent()] == [NO_PICTURE]
+
+
+def test_the_size_looked_at_is_the_largest_that_is_not_too_large():
+    assert _size(PHOTO)["file_id"] == "big"
+    assert _size(PHOTO[:2])["file_id"] == "small"
+    assert _size(PHOTO[3:])["file_id"] == "original"  # the only one there is

@@ -50,6 +50,9 @@ called: ContextVar[list[str] | None] = ContextVar("called", default=None)
 # This bindle's turns, counted, for a tool to tell what it did in the turn before from what
 # it did earlier: the page sent with "send that to my phone" is the one just read.
 turn_number: ContextVar[int] = ContextVar("turn_number", default=0)
+# A picture the user sent with what they said (from the Telegram chat): what `look` looks
+# at, in place of a camera's, and what a plain question with it is taken to be about.
+shown: ContextVar[bytes] = ContextVar("shown", default=b"")
 # Set while a tool that `speaks` runs as the one thing asked for: give it the result
 # piece by piece as it is made, and it is spoken then, before the tool has returned.
 say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)

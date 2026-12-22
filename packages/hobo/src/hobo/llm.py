@@ -20,7 +20,17 @@ from datetime import datetime
 from .config import ConversationConfig, LLMConfig
 from .heard import asks_one_thing, asks_to_look, asks_to_send, awaits_answer, bare, leaves_rude
 from .memory import Memory
-from .tools.base import Tool, ToolError, answered, called, here, say, turn_number, utterance
+from .tools.base import (
+    Tool,
+    ToolError,
+    answered,
+    called,
+    here,
+    say,
+    shown,
+    turn_number,
+    utterance,
+)
 
 log = logging.getLogger(__name__)
 
@@ -494,7 +504,8 @@ class Assistant:
                 if alone:
                     return await self._back_to_normal(turn, start, on_text)
                 self.rude = False
-            elif alone and "look" in self.tools and asks_to_look(text):
+            # A picture sent with a question ("what is this?"), or alone, is what it is about.
+            elif alone and "look" in self.tools and (shown.get() or asks_to_look(text)):
                 return await self._look(turn, start, on_text)
             elif alone and "send_to_phone" in self.tools and asks_to_send(text):
                 return await self._send(turn, start, on_text)

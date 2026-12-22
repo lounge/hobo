@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config, VisionConfig
 from hobo.pipeline import Engine, Session
-from hobo.tools.base import ToolError, asker, say, turn_number, utterance
+from hobo.tools.base import ToolError, asker, say, shown, turn_number, utterance
 from hobo.vision import LookError, Vision, picture_type
 
 JPEG = b"\xff\xd8\xff\xe0 a picture"
@@ -306,4 +306,18 @@ async def test_where_no_camera_is_meant_it_says_where_there_are(bindles, who, sa
     with pytest.raises(ToolError) as refused:
         await _looked(vision, who, said)
     assert str(refused.value) == says and refused.value.final and seen == []
+
+
+async def test_a_picture_sent_is_looked_at_and_no_camera():
+    vision, seen = _home(bedroom=("Bedroom", True))
+    reset = shown.set(PNG)
+    try:
+        await _looked(vision, "telegram", "what is this?")
+    finally:
+        shown.reset(reset)
+    assert seen == []  # no camera was asked for one
+    [request] = vision.client.asked
+    text, image = request["messages"][1]["content"]
+    assert text["text"] == "what is this?"
+    assert image["image_url"]["url"].startswith("data:image/png;base64,")
 
