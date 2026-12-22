@@ -445,11 +445,18 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             reading = (asyncio.create_task(supervised("reading the calendar", home.calendar.run))
                        if home.calendar else None)
             keeping = [asyncio.create_task(supervised(what, job)) for what, job in home.jobs]
+            chatting = None
+            if home.telegram:  # not the pretend home, which sends nothing anywhere
+                from .telegram import Chat
+
+                chat = Chat(home.telegram, cfg.telegram.user, engine.assistant_for)
+                engine.elsewhere.append(chat.busy)
+                chatting = asyncio.create_task(supervised("reading Telegram", chat.run))
             try:
                 await asyncio.Future()
             finally:
                 models.cancel()
-                for task in (ticking, reading, *keeping):
+                for task in (ticking, reading, chatting, *keeping):
                     if task:
                         task.cancel()
     finally:

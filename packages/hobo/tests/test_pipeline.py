@@ -1551,6 +1551,18 @@ async def test_a_hold_the_bindle_is_not_keeping_is_let_go_of_with_nothing_waitin
     assert session.speaker.quiet_at < math.inf
 
 
+async def test_hobo_is_not_idle_while_the_telegram_chat_is_answered():
+    # Or `Keeper` could reload the model under a command from the phone.
+    session, _, _ = _session("unused", "unused", [])
+    session.engine.sessions["kitchen"] = session
+    session.assistant.status = dict  # for the dashboard, which is not here
+    answering = [False]
+    session.engine.elsewhere.append(lambda: answering[0])
+    assert session.engine.idle()
+    answering[0] = True
+    assert not session.engine.idle()
+
+
 async def test_something_said_unasked_that_is_held_and_not_kept_held_ends(
         unasked, monkeypatch):
     # Held at a "no" said as it ended: the bindle had played it out, let the `pause` pass,

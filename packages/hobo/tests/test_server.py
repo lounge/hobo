@@ -411,7 +411,8 @@ async def test_hobo_listens_while_the_model_is_still_loading(monkeypatch):
             kept.append("stopped")
 
     async def build(cfg, dry_run):
-        return engine, NS(close=close, calendar=None, jobs=[("keeping the lights", keep)])
+        return engine, NS(close=close, calendar=None, telegram=None,
+                          jobs=[("keeping the lights", keep)])
 
     engine.new_assistant = lambda: NS(warm_up=warm_up)
     monkeypatch.setattr(server, "build_engine", build)
@@ -553,3 +554,34 @@ async def test_a_job_that_fails_is_started_again_and_said(monkeypatch, caplog):
     await asyncio.wait_for(server.supervised("ringing the timers", ring), 1)
     assert runs == [0, 1, 2]
     assert caplog.text.count("ringing the timers failed; starting it again") == 2
+
+
+async def test_hobo_reads_its_telegram_bot_while_it_serves(monkeypatch):
+    engine, polled, closed = _engine(), asyncio.Event(), []
+
+    class Bot:  # one with nothing ever coming
+        async def updates(self, offset, wait=0):
+            polled.set()
+            await asyncio.Event().wait()
+
+    async def close():
+        closed.append(True)
+
+    async def build(cfg, dry_run):
+        return engine, NS(close=close, calendar=None, telegram=Bot(), jobs=[])
+
+    engine.new_assistant = lambda: NS(warm_up=lambda **_: asyncio.Event().wait())
+    monkeypatch.setattr(server, "build_engine", build)
+    with socket.socket() as s:  # a free port
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    cfg = Config()
+    cfg.server.port = port
+    serving = asyncio.create_task(server.serve(cfg, dry_run=False))
+    try:
+        await asyncio.wait_for(polled.wait(), 2)
+        assert len(engine.elsewhere) == 1 and engine.idle()  # what it answers counts there
+    finally:
+        serving.cancel()
+        await asyncio.gather(serving, return_exceptions=True)
+    assert closed == [True]

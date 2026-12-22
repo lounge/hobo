@@ -1,5 +1,15 @@
-"""Hobo's own Telegram bot, which "send that to my phone" sends through (`tools/phone.py`),
-to one person alone, `[telegram] user`.
+"""Hobo's own Telegram bot: the user's texts answered as commands, and "send that to my
+phone" (`tools/phone.py`).
+
+Through the Bot API's long polling (`getUpdates`): Hobo asks Telegram, over HTTPS, what
+has come, and Telegram answers once something has, or after `POLL_S`. So nothing comes in
+to Hobo's machine: no port opened, no webhook, no certificate the world trusts.
+
+It answers one person alone, `[telegram] user`, by the id Telegram gives the sender of
+each message, which no one else can send as. Anyone else finds the bot by its name and
+can write to it: they get no answer, so that the bot does not show whose it is, and each
+is logged once. Nor is a group answered. Someone who has the bot's token can read what
+the user sends it and write to them, but not give Hobo a command as them.
 
 Bot chats are not end-to-end encrypted: Telegram keeps what passes through them, the
 camera's pictures too. The token is in every address the API is called at, so it is taken
@@ -8,15 +18,40 @@ out of what is said of a failure (`Bot._call`), which goes to the log.
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
+from .llm import BROKE_OFF
+from .tools.base import asker
+
+if TYPE_CHECKING:
+    from .llm import Assistant
+
+log = logging.getLogger(__name__)
+
 API = "https://api.telegram.org"
+# The bindle the chat is to the rest of Hobo (`asker`): its conversation is kept by this
+# name (`Engine.assistant_for`), and a timer set from it rings on whichever bindle is there.
+BINDLE = "telegram"
 POLL_S = 50  # how long Telegram holds a getUpdates open with nothing to give
 SEND_S = 30  # the longest a send, or any other call, is waited for
 MOST_TEXT = 4096  # characters in one message, as Telegram takes it
 MOST_CAPTION = 1024  # under a picture
+# A message older than this, which came while Hobo was away or its Mac asleep, is not done:
+# "turn on the lights", sent three hours ago, is not meant now.
+STALE_S = 60
+STALE = "I was away when this came, so I did not do it. Say it again if you still want it."
+TEXT_ONLY = "I can only read text for now."
+HELLO = "Hobo here. Write to me as you would say it."
+TYPING_EVERY_S = 4  # Telegram shows "typing" for 5 s
+# After a failed poll; doubled each time it fails again, up to `MOST_RETRY_S`.
+RETRY_S = 5
+MOST_RETRY_S = 300
 
 
 class BotAway(Exception):
@@ -113,6 +148,9 @@ class Bot:
         return await self._call("getUpdates", wait + SEND_S, offset=offset, timeout=wait,
                                 allowed_updates=["message"])
 
+    async def typing(self, chat: int) -> None:
+        await self._call("sendChatAction", chat_id=chat, action="typing")
+
     async def send(self, text: str, to: int | str, picture: bytes = b"") -> None:
         """Send `text` to the chat `to`, and the picture before it, if there is one, with
         the text as its caption when that fits. A text too long for one message goes as
@@ -138,3 +176,130 @@ class Bot:
     async def close(self) -> None:
         if self._session is not None:
             await self._session.close()
+
+
+class Chat:
+    """The user's texts to the bot, each a command to Hobo, answered in the chat: in a
+    conversation of its own, kept for as long as Hobo runs (`assistant_for(BINDLE)`).
+
+    One at a time, in the order sent; the next is not asked for until one is answered.
+    Only text, for now: a picture, a voice message or a sticker is answered that it
+    cannot be read. There is no room it is in, so "turn off the lights" is asked "which
+    room?", and `look` finds no camera."""
+
+    def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
+                 now: Callable[[], float] = time.time) -> None:
+        self.bot, self.user, self.assistant_for, self.now = bot, user, assistant_for, now
+        self._offset = 0  # the first update not yet taken
+        self._answering = False
+        self._others: set[object] = set()  # those who wrote to the bot, said in the log
+        self._away = False  # Telegram could not be reached the last time, as said
+
+    def busy(self) -> bool:
+        """A command from the chat is being answered: the models are in use."""
+        return self._answering
+
+    async def run(self) -> None:
+        """Take what the user sends and answer it, for as long as Hobo runs; or until
+        Telegram refuses the bot's token, which only a new one puts right."""
+        asker.set(BINDLE)  # this task's own, for the tools of every command it answers
+        failures = 0
+        while True:
+            try:
+                updates = await self.bot.updates(self._offset)
+            except BotRefused as e:
+                if e.status in (401, 404):  # 404 for what is no token at all
+                    log.error("Telegram refuses Hobo's bot token (%s): run `uv run "
+                              "hobo-telegram-setup` again, and start Hobo again", e)
+                    return
+                failures += 1
+                if e.status == 409:
+                    said = ("something else reads this bot's messages: another Hobo, or a "
+                            "webhook set for the bot (`deleteWebhook` takes it away)")
+                else:
+                    said = f"Telegram refused to say what has come ({e})"
+                wait = e.retry_after or self._wait(failures)
+                self._lost(said, wait)
+                await asyncio.sleep(wait)
+                continue
+            except (BotAway, TimeoutError) as e:
+                failures += 1
+                wait = self._wait(failures)
+                self._lost(f"Telegram cannot be reached ({e or 'no answer'})", wait)
+                await asyncio.sleep(wait)
+                continue
+            if self._away:
+                self._away = False
+                log.info("Telegram is reached again")
+            failures = 0
+            for update in updates if isinstance(updates, list) else []:
+                # Let go of before it is answered: one that breaks Hobo is not taken again,
+                # and again.
+                self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
+                if message := update.get("message"):
+                    await self._take(message)
+
+    @staticmethod
+    def _wait(failures: int) -> float:
+        return min(MOST_RETRY_S, RETRY_S * 2 ** min(failures - 1, 16))
+
+    def _lost(self, said: str, wait: float) -> None:
+        """Say once, of a run of failures, that what has come cannot be read."""
+        if not self._away:
+            self._away = True
+            log.warning("%s; trying again, first in %.0f s", said, wait)
+
+    async def _take(self, message: dict) -> None:
+        sender = (message.get("from") or {}).get("id")
+        chat = message.get("chat") or {}
+        if sender != self.user or chat.get("type") != "private":
+            if (sender, chat.get("id")) not in self._others:
+                self._others.add((sender, chat.get("id")))
+                log.warning("a message to Hobo's bot from Telegram user %s in a %s chat, not "
+                            "[telegram] user: not answered", sender, chat.get("type"))
+            return
+        to = chat["id"]
+        text = message.get("text")
+        if not isinstance(text, str) or not text.strip():
+            await self._send(TEXT_ONLY, to)
+            return
+        text = text.strip()
+        if text.split("@")[0].split()[:1] == ["/start"]:  # pressing Start sends it
+            await self._send(HELLO, to)
+            return
+        sent = message.get("date")
+        if not isinstance(sent, int | float) or self.now() - sent > STALE_S:
+            log.info("[%s] %r came while Hobo was away: not done", BINDLE, text)
+            await self._send(STALE, to)
+            return
+        await self._send(await self._answer(text, to), to)
+
+    async def _answer(self, text: str, to: int) -> str:
+        """The reply to `text`, with "typing" shown meanwhile."""
+        self._answering = True
+        typing = asyncio.create_task(self._typing(to))
+        try:
+            turn = await self.assistant_for(BINDLE).ask(text)
+        except Exception:  # the model server is away, for one
+            log.exception("[%s] could not answer %r", BINDLE, text)
+            return BROKE_OFF
+        finally:
+            typing.cancel()
+            self._answering = False
+        log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())
+        # Nothing said, and something done: the lights going out says it in the home.
+        return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF)
+
+    async def _typing(self, to: int) -> None:
+        while True:
+            try:
+                await self.bot.typing(to)
+            except (BotAway, BotRefused, TimeoutError):
+                pass  # the reply is what matters
+            await asyncio.sleep(TYPING_EVERY_S)
+
+    async def _send(self, text: str, to: int) -> None:
+        try:
+            await self.bot.send(text, to)
+        except (BotAway, BotRefused, TimeoutError) as e:
+            log.warning("[%s] could not send the reply: %s", BINDLE, why(e))

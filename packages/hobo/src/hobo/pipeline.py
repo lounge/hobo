@@ -170,6 +170,9 @@ class Engine:
     # Whether the model thinks before it answers, as the assistants find: the one they
     # are given (`new_assistant`).
     thinking: Thinking = field(default_factory=Thinking)
+    # What else asks the models, beside the bindles, each true while it does: the
+    # Telegram chat (`telegram.Chat.busy`).
+    elsewhere: list[Callable[[], bool]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply
@@ -200,8 +203,10 @@ class Engine:
         return self._assistants[bindle]
 
     def idle(self) -> bool:
-        """No bindle is being listened to, answered or spoken to."""
-        return all(s.status()["doing"] == "idle" for s in self.sessions.values())
+        """No bindle is being listened to, answered or spoken to, nor anything else
+        answered (`elsewhere`)."""
+        return (all(s.status()["doing"] == "idle" for s in self.sessions.values())
+                and not any(busy() for busy in self.elsewhere))
 
 
 class Phase(Enum):

@@ -1,0 +1,250 @@
+"""Hobo's Telegram bot: the user's texts answered, against a stand-in for the Bot API."""
+
+import asyncio
+import logging
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from hobo import telegram
+from hobo.llm import BROKE_OFF, Turn
+from hobo.telegram import (
+    HELLO,
+    MOST_TEXT,
+    STALE,
+    TEXT_ONLY,
+    Bot,
+    BotAway,
+    BotRefused,
+    Chat,
+    _pieces,
+)
+from hobo.tools.base import asker
+
+TOKEN = "123456:ABC-hobos-own-bot"
+ME = 4242  # the user's Telegram id
+NOW = 1_800_000_000
+JPEG = b"\xff\xd8\xff\xe0 a picture"
+
+
+class Telegram:
+    """Stands in for the Bot API: hands out `coming`, one list of updates for each
+    getUpdates, after any `answers` given first (refusals, or what is no answer at all);
+    and notes every call. `drained` is set once there is nothing more to hand out."""
+
+    def __init__(self) -> None:
+        self.coming: list[list[dict]] = []
+        self.answers: list[web.Response] = []
+        self.calls: list[tuple[str, dict]] = []
+        self.drained = asyncio.Event()
+
+    async def handle(self, request: web.Request) -> web.Response:
+        if request.match_info["token"] != TOKEN:
+            return web.json_response({"ok": False, "error_code": 401,
+                                      "description": "Unauthorized"}, status=401)
+        method = request.match_info["method"]
+        if request.content_type == "multipart/form-data":
+            form = await request.post()
+            fields = {k: (v.file.read() if hasattr(v, "file") else v) for k, v in form.items()}
+        else:
+            fields = await request.json()
+        self.calls.append((method, fields))
+        if method != "getUpdates":
+            return web.json_response({"ok": True, "result": True})
+        if self.answers:
+            return self.answers.pop(0)
+        if self.coming:
+            return web.json_response({"ok": True, "result": self.coming.pop(0)})
+        self.drained.set()
+        await asyncio.sleep(0.01)  # as a long poll with nothing to give, but short
+        return web.json_response({"ok": True, "result": []})
+
+    def sent(self) -> list[tuple[str, dict]]:
+        return [(m, f) for m, f in self.calls if m in ("sendMessage", "sendPhoto")]
+
+    def offsets(self) -> list[int]:
+        return [f["offset"] for m, f in self.calls if m == "getUpdates"]
+
+
+@pytest.fixture
+async def api():
+    """The stand-in, and the address it is at."""
+    stand_in = Telegram()
+    app = web.Application()
+    app.router.add_post("/bot{token}/{method}", stand_in.handle)
+    server = TestServer(app)
+    await server.start_server()
+    try:
+        yield stand_in, str(server.make_url("")).rstrip("/")
+    finally:
+        await server.close()
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(telegram, "RETRY_S", 0.01)
+
+
+class Assistant:
+    """Stands in for a conversation: notes what it is asked, and by whom, and replies."""
+
+    def __init__(self, reply: str = "", fails: bool = False) -> None:
+        self.reply, self.fails = reply, fails
+        self.asked: list[str] = []
+        self.askers: list[str] = []
+        self.chat: Chat | None = None
+        self.busy: list[bool] = []
+
+    async def ask(self, text: str, on_text=None) -> Turn:
+        self.asked.append(text)
+        self.askers.append(asker.get())
+        if self.chat:
+            self.busy.append(self.chat.busy())
+        await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
+        if self.fails:
+            raise RuntimeError("the model server is away")
+        return Turn(reply=self.reply or f"You said: {text}")
+
+
+def message(update_id: int, text: str | None = "turn on the kitchen lights", sender: int = ME,
+            chat: str = "private", date: int = NOW, **more) -> dict:
+    said = {"text": text} if text is not None else {}
+    return {"update_id": update_id, "message": {
+        "message_id": update_id, "date": date, **said, **more,
+        "from": {"id": sender, "is_bot": False, "first_name": "Someone"},
+        "chat": {"id": sender if chat == "private" else -100, "type": chat}}}
+
+
+async def chatted(api, assistant: Assistant, *updates: dict) -> Telegram:
+    """Run the chat until the stand-in has handed out each of `updates`, in turn."""
+    stand_in, address = api
+    stand_in.coming += [[u] for u in updates]
+    bot = Bot(TOKEN, address)
+    chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5)
+    assistant.chat = chat
+    running = asyncio.create_task(chat.run())
+    try:
+        await asyncio.wait_for(stand_in.drained.wait(), 5)
+    finally:
+        running.cancel()
+        await bot.close()
+    assert not chat.busy()
+    return stand_in
+
+
+async def test_the_users_text_is_answered_in_their_chat(api):
+    assistant = Assistant()
+    stand_in = await chatted(api, assistant, message(41), message(42, "  and the hall  "))
+    assert assistant.asked == ["turn on the kitchen lights", "and the hall"]
+    # As a bindle of its own, for the tools; busy, for `Engine.idle`, while it is asked.
+    assert assistant.askers == ["telegram"] * 2 and assistant.busy == [True, True]
+    assert [(m, f["chat_id"], f["text"]) for m, f in stand_in.sent()] == [
+        ("sendMessage", ME, "You said: turn on the kitchen lights"),
+        ("sendMessage", ME, "You said: and the hall")]
+    assert stand_in.offsets()[:3] == [0, 42, 43]  # each let go of once taken
+    assert ("sendChatAction", {"chat_id": ME, "action": "typing"}) in stand_in.calls
+
+
+async def test_someone_else_gets_no_answer(api, caplog):
+    assistant = Assistant()
+    with caplog.at_level(logging.WARNING, logger="hobo.telegram"):
+        stand_in = await chatted(api, assistant, message(1, sender=999),
+                                 message(2, "again", sender=999), message(3, chat="group"))
+    assert assistant.asked == [] and stand_in.sent() == []
+    told = [r.getMessage() for r in caplog.records if "not answered" in r.getMessage()]
+    assert len(told) == 2  # each once: the stranger, and the user in a group
+    assert "999" in told[0]
+
+
+@pytest.mark.parametrize("update, answer", [
+    (message(1, date=NOW - 3600), STALE),  # came while Hobo was away
+    (message(1, text=None, sticker={"file_id": "x"}), TEXT_ONLY),
+    (message(1, text=None, voice={"file_id": "x"}), TEXT_ONLY),
+    (message(1, text="/start"), HELLO),  # pressing Start
+])
+async def test_what_is_not_a_command_now_is_answered_so(api, update, answer):
+    assistant = Assistant()
+    stand_in = await chatted(api, assistant, update)
+    assert assistant.asked == []
+    assert [f["text"] for _, f in stand_in.sent()] == [answer]
+
+
+async def test_a_turn_that_breaks_off_says_so(api, caplog):
+    stand_in = await chatted(api, Assistant(fails=True), message(1))
+    assert [f["text"] for _, f in stand_in.sent()] == [BROKE_OFF]
+    assert "could not answer" in caplog.text
+
+
+async def test_what_cannot_be_read_is_tried_again_and_said_once(api, caplog):
+    stand_in, _ = api
+    stand_in.answers += [
+        web.Response(status=502, text="Bad Gateway"),  # no answer of the API's
+        web.json_response({"ok": False, "error_code": 429, "description": "Too Many Requests",
+                           "parameters": {"retry_after": 0.01}}, status=429),
+    ]
+    assistant = Assistant()
+    with caplog.at_level(logging.INFO, logger="hobo.telegram"):
+        await chatted(api, assistant, message(1))
+    assert assistant.asked == ["turn on the kitchen lights"]
+    said = [r.getMessage() for r in caplog.records]
+    assert sum("trying again" in s for s in said) == 1
+    assert any("reached again" in s for s in said)
+
+
+async def test_a_refused_token_stops_reading(api, caplog):
+    _, address = api
+    bot = Bot("654321:not-hobos", address)
+    try:
+        await asyncio.wait_for(Chat(bot, ME, lambda name: Assistant()).run(), 5)
+    finally:
+        await bot.close()
+    assert "hobo-telegram-setup" in caplog.text
+
+
+async def test_a_picture_goes_with_its_caption_or_before_a_long_text(api):
+    stand_in, address = api
+    bot = Bot(TOKEN, address)
+    try:
+        await bot.send("A red mug.", ME, JPEG)
+        await bot.send("x " * 600, ME, JPEG)  # too long to go under it
+    finally:
+        await bot.close()
+    [(m1, first), (m2, second), (m3, after)] = stand_in.sent()
+    assert (m1, first["chat_id"], first["caption"], first["photo"]) == (
+        "sendPhoto", str(ME), "A red mug.", JPEG)
+    assert (m2, "caption" in second, m3) == ("sendPhoto", False, "sendMessage")
+    assert after["text"] == ("x " * 600).strip()
+
+
+def test_a_long_text_goes_in_pieces_cut_between_words():
+    text = "word " * 2000
+    pieces = _pieces(text)
+    assert len(pieces) == 3 and all(len(p) <= MOST_TEXT for p in pieces)
+    assert " ".join(pieces) == text.strip()
+    assert _pieces("a" * (MOST_TEXT + 1)) == ["a" * MOST_TEXT, "a"]  # no space to cut at
+    assert _pieces("") == []
+
+
+async def test_the_token_is_not_in_what_is_said_of_a_failure():
+    bot = Bot(TOKEN, "http://[not an address")
+    try:
+        with pytest.raises(BotAway) as away:
+            await bot.me()
+    finally:
+        await bot.close()
+    assert TOKEN not in str(away.value) and "<token>" in str(away.value)
+
+
+async def test_a_refusal_carries_what_telegram_said(api):
+    stand_in, address = api
+    stand_in.answers.append(web.json_response(
+        {"ok": False, "error_code": 409, "description": "Conflict: terminated by other "
+                                                         "getUpdates request"}, status=409))
+    bot = Bot(TOKEN, address)
+    try:
+        with pytest.raises(BotRefused) as refused:
+            await bot.updates(0, wait=0)
+    finally:
+        await bot.close()
+    assert refused.value.status == 409 and "Conflict" in refused.value.said
+
