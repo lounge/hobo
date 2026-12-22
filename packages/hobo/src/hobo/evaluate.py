@@ -17,6 +17,7 @@ from .llm import Assistant, Thinking, new_client
 from .memory import Memory
 from .server import home_assistant
 from .timer_words import EVERY_DAY
+from .timers import Timer, Timers
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
@@ -60,6 +61,27 @@ class Reply:
 
     def __repr__(self) -> str:
         return f"a reply that {self.what}"
+
+
+class Left:
+    """The one timer left set once the case is done, with these fields, and not the calls
+    that left it: the timers' calls are then held to no list. "Make it recurring" came as
+    a daily alarm set over the first, or as one set after the first was cancelled, both
+    what was meant, and the calls expected held the case to one of them: it was lost 10
+    in 10."""
+
+    def __init__(self, **fields) -> None:
+        self.fields = fields
+
+    def check(self, timers: list[Timer]) -> bool:
+        return len(timers) == 1 and all(
+            getattr(timers[0], name) == value for name, value in self.fields.items())
+
+    def __repr__(self) -> str:
+        return f"one timer left, with {self.fields}"
+
+
+TIMER_TOOLS = {tool.name for tool in Timers().tools()}
 
 
 class On:
@@ -208,8 +230,7 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("remind me every Sunday at 8 to take out the trash",
      [asks("set_timer", {"kind": "reminder", "days": [6]})]),
     (("set an alarm for 8 am", "make it recurring"),
-     [asks("set_timer", {"kind": "alarm"}),
-      asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
+     [Left(kind="alarm", at="08:00", days=EVERY_DAY)]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
     # And kept as something to do: a command the model made up is dropped.
@@ -328,12 +349,21 @@ def _matches(expected: tuple, actual: tuple, now: datetime) -> bool:
     return True
 
 
-def done_as_expected(expected: list, actions: list, now: datetime | None = None) -> bool:
+def done_as_expected(expected: list, actions: list, now: datetime | None = None,
+                     left: list[Timer] = ()) -> bool:
     """Whether `actions` are what was expected, each met by an action of its own: two
     expected alike ("the kitchen", and any room) are not both met by one, with another
     action that meets neither let through beside it. A day (`On`) is the one it is at
-    `now`, or this moment: just after the case was asked, as its tools settled it."""
+    `now`, or this moment: just after the case was asked, as its tools settled it. A
+    `Left` is met by the timers `left` set at the end, and the timers' calls are then
+    not counted among the actions."""
     now = now or datetime.now()
+    timers = [e for e in expected if isinstance(e, Left)]
+    if timers:
+        if not all(e.check(list(left)) for e in timers):
+            return False
+        expected = [e for e in expected if not isinstance(e, Left)]
+        actions = [a for a in actions if not (a[0] == "info" and a[1] in TIMER_TOOLS)]
 
     def meet(i: int, free: frozenset[int]) -> bool:
         return i == len(expected) or any(
@@ -363,7 +393,7 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
     thinking = Thinking()  # one for the run, as Hobo has: it says once that the model thinks
     cases = [("", *case) for case in CASES] + IN_A_ROOM
     for i, (room, text, expected) in enumerate(cases):
-        assistant, _, actions = assistant_for_case(cfg, client, thinking)
+        assistant, home, actions = assistant_for_case(cfg, client, thinking)
         assistant.room = room
         # The insults must not cost a command: rude mode is to word the reply and
         # leave the tools alone.
@@ -371,7 +401,8 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         for said in [text] if isinstance(text, str) else text:
             turn = await assistant.ask(said)
         replies = [e for e in expected if isinstance(e, Reply)]
-        ok = (done_as_expected([e for e in expected if not isinstance(e, Reply)], actions)
+        ok = (done_as_expected([e for e in expected if not isinstance(e, Reply)], actions,
+                               left=home.timers.timers)
               and all(r.check(turn.reply) for r in replies))
         passed += ok
         if i:  # the first request includes model load and prompt caching
@@ -379,8 +410,11 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
             if turn.first_tool_at is not None:
                 tool_times.append(turn.first_tool_at)
         if verbose or not ok:
+            left = (f"       left {[t.label() for t in home.timers.timers]}\n"
+                    if home.timers.timers else "")
             print(f"{'ok  ' if ok else 'FAIL'} {text!r}{f' in the {room}' if room else ''}\n"
                   f"       got {actions}\n"
+                  f"{left}"
                   f"       reply {turn.reply!r}  [{turn.timing()}]")
     await client.close()
 

@@ -4,8 +4,19 @@ from datetime import date, datetime
 from types import SimpleNamespace as NS
 
 from hobo.config import Config
-from hobo.evaluate import CASES, IN_A_ROOM, On, asks, assistant_for_case, done_as_expected
+from hobo.evaluate import (
+    CASES,
+    IN_A_ROOM,
+    Left,
+    On,
+    asks,
+    assistant_for_case,
+    done_as_expected,
+)
 from hobo.llm import Thinking
+from hobo.timer_words import EVERY_DAY
+from hobo.timers import Timers
+from hobo.tools.base import utterance
 
 KITCHEN_OFF = ("set_state", "Kitchen", {"on": False})
 
@@ -24,6 +35,28 @@ def test_the_order_of_the_actions_does_not_count_nor_does_what_is_not_asked_abou
     actions = [("sonos_pause", "Kitchen"), ("set_state", "Kitchen", {"on": False, "x": 1})]
     assert done_as_expected(expected, actions)
     assert not done_as_expected(expected, actions[:1])
+
+
+async def test_a_timer_left_is_judged_by_what_is_set_not_by_the_calls_that_set_it():
+    # "Make it recurring" came both ways: a daily alarm set over the first, and one set
+    # after the first was cancelled. Held to the calls, the case passed the first alone.
+    expected = [Left(kind="alarm", at="08:00", days=EVERY_DAY)]
+    for between in [[], [{"name": "alarm"}]]:
+        timers, actions = Timers(), []
+        utterance.set("set an alarm for 8 am")
+        await timers.set_timer(at="8:00 am")
+        actions.append(("info", "set_timer", {}))
+        utterance.set("make it recurring")
+        for arguments in between:
+            await timers.cancel_timer(**arguments)
+            actions.append(("info", "cancel_timer", arguments))
+        await timers.set_timer(at="8:00 am", repeat="daily")
+        actions.append(("info", "set_timer", {}))
+        assert done_as_expected(expected, actions, left=timers.timers)
+        # What is not a timer's call still counts, and so does a timer left beside it.
+        assert not done_as_expected(expected, [*actions, KITCHEN_OFF], left=timers.timers)
+        assert not done_as_expected(expected, actions, left=timers.timers * 2)
+    utterance.set("")
 
 
 def test_a_day_is_the_one_it_is_when_the_case_is_checked():
