@@ -158,6 +158,20 @@ def _signer(directory: Path, names: list[str] | tuple[str, ...] = ()
     return _make_authority(directory, names)
 
 
+def vouches_for(directory: Path, name: str) -> bool | None:
+    """Whether Hobo's signer in `directory` may vouch for `name`, a name or an address: a
+    certificate for any other is refused by every device that trusts Hobo's authority.
+    None while there is no signer there to tell by, or half of one: Hobo makes a new pair
+    as it next starts (`_signer`)."""
+    if not (directory / CA_FILE).exists():
+        return None
+    try:
+        signer = x509.load_pem_x509_certificate((directory / SIGNER_FILE).read_bytes())
+    except (OSError, ValueError):
+        return None
+    return _vouches_for(signer, name)
+
+
 def _vouches_for(signer: x509.Certificate, name: str) -> bool:
     """Whether `signer` may vouch for `name`, by its own name constraints."""
     try:

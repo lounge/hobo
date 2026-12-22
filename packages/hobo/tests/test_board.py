@@ -7,6 +7,7 @@ import sys
 import wave
 from pathlib import Path
 
+import ifaddr
 import numpy as np
 import pytest
 from hobo import board, tls
@@ -32,10 +33,15 @@ OWN = "the-boards-own-token"  # as config.bindle_token keeps it
 
 @pytest.fixture
 def hobo(tmp_path, monkeypatch):
-    """Hobo's config folder, as it is once Hobo has listened beyond this machine."""
+    """Hobo's config folder, as it is once Hobo has listened beyond this machine, on a
+    home network of 192.168.0.0/24 and fd00::/64: its authority vouches for those."""
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
     (tmp_path / "config.toml").write_text('[server]\nhost = "0.0.0.0"\nport = 8765\n')
     (tmp_path / "secrets.toml").write_text(f'[server]\ntoken = "{TOKEN}"\n')
+    adapters = [ifaddr.Adapter("lo0", "lo0", [ifaddr.IP("127.0.0.1", 8, "lo0")]),
+                ifaddr.Adapter("en0", "en0", [ifaddr.IP("192.168.0.20", 24, "en0"),
+                                              ifaddr.IP(("fd00::5", 0, 0), 64, "en0")])]
+    monkeypatch.setattr(tls.ifaddr, "get_adapters", lambda: adapters)
     tls.server_context(tmp_path, ["localhost"])
     return tmp_path
 
@@ -127,6 +133,28 @@ def test_an_address_the_board_could_not_reach_hobo_by_is_refused(hobo, url, said
 def test_an_address_the_board_can_reach_hobo_by_is_taken(hobo, url):
     assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
                     url=url)["hobo_url"] == url
+
+
+@pytest.mark.parametrize("url, said", [
+    ("wss://hobo.example.com:8765", "not a home name or address"),
+    ("wss://8.8.8.8:8765", "not a home name or address"),
+    ("wss://10.0.0.20:8765", "made for the networks this machine was on"),
+    ("wss://[fd99::1]:8765", "made for the networks this machine was on"),
+])
+def test_an_address_hobos_certificate_can_never_be_for_is_refused(hobo, url, said):
+    # Hobo's signer vouches for no other: the board would be told only that the
+    # certificate is wrong, and say so by its lights alone.
+    with pytest.raises(SetupError, match=said) as refused:
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                 url=url)
+    assert "wss://" in str(refused.value)  # what to give instead
+
+
+def test_an_address_is_not_held_to_an_authority_that_is_not_all_there(hobo):
+    # Hobo makes a new pair when it next starts: what it vouches for is not known yet.
+    (hobo / tls.SIGNER_FILE).unlink()
+    assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                    url="wss://10.0.0.20:8765")["hobo_url"] == "wss://10.0.0.20:8765"
 
 
 @pytest.mark.parametrize("change, said", [
@@ -376,7 +404,7 @@ def test_a_board_set_up_again_keeps_its_token_and_a_new_one_shuts_out_the_old(ho
 @pytest.mark.parametrize("change, said", [
     ({"bindle": "k" * 64}, "name is longer"),
     ({"room": "å" * 32}, "room is longer"),  # 64 bytes
-    ({"url": "wss://" + "h" * 250}, "address is longer"),
+    ({"url": "wss://" + "h" * 244 + ".local"}, "address is longer"),  # 256 bytes
     ({"token": "t" * 256}, "token is longer"),
 ])
 def test_what_the_board_has_no_room_for_is_refused_here(hobo, change, said):

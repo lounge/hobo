@@ -117,6 +117,7 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
         raise SetupError("A board reaches Hobo over wss:// only, or it would send the token "
                          "for anyone on the network to read.")
     _usable(url, usual)
+    _vouched(directory, urlsplit(url).hostname or "", usual)
     values = {"layout": LAYOUT, "wifi_ssid": wifi, "id": bindle.strip(), "room": room.strip(),
               "lights": lights, "hobo_url": url, "token": token, "ca": ca.read_text()}
     for key, what in (("id", "The bindle's name"), ("room", "Its room"),
@@ -147,6 +148,25 @@ def _usable(url: str, example: str) -> None:
     if port == 0 or parts.netloc.endswith(":"):
         raise SetupError(f"Hobo's address {url!r} has a port that is no number from 1 to "
                          f"65535: give it as {example}.")
+
+
+def _vouched(directory: Path, host: str, example: str) -> None:
+    """Raises unless Hobo's certificate can be for `host`: its signer vouches for home
+    names alone, and the addresses of the networks this machine was on when it was made
+    (`tls`). The board would be told only that the certificate is wrong. Not checked while
+    there is no signer to tell by: Hobo makes one as it next starts."""
+    if tls.vouches_for(directory, host) is not False:
+        return
+    if not tls.home_name(host):
+        raise SetupError(f"{host} is not a home name or address ("
+                         f"{', '.join('.' + d for d in tls.HOME_DOMAINS)}), which alone "
+                         f"Hobo's certificate may be for: give Hobo's address as {example}, "
+                         "or by its address on the home network.")
+    raise SetupError(f"Hobo's certificate cannot be for {host}: its authority was made for "
+                     f"the networks this machine was on then. Give Hobo's address as "
+                     f"{example}, or make a new authority (move {tls.CA_FILE} and "
+                     f"{tls.SIGNER_FILE} out of {directory}, and start Hobo) and give it to "
+                     "every device.")
 
 
 def wifi_password(password: str) -> str:
