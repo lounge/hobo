@@ -156,14 +156,14 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     only while one is open; a page that falls behind skips to the latest, and one that
     takes in nothing for `STUCK_S` is let go) and `/conversation/<bindle>` (the Telegram
     chat's too). Timers, Playing and Calendar (`Home.calendar`'s copy, never asked for
-    there) show only with something in them. To this machine alone, or with `dashboard_host` beyond it over HTTPS, where those
-    need the token, given once at `/login` for a cookie of the browser's own
-    (`src/login.tsx`), kept by `logins.py` as HMAC(cookie, token) in `config/logins.json`
-    (`hobo-logins` lists and forgets them); `/login` takes JSON from its own page alone
-    (`_from_its_own_page`). `away` lists the bindles under `[bindles]` not connected, with
-    the last hello as each that `Door` turned away (`TurnedAway`: when, from where), not
-    the bindle as turned away: anyone may send one. The turns are made into JSON only
-    once another is added (`_turns_text`).
+    there) show only with something in them. To this machine alone, or with
+    `dashboard_host` beyond it over HTTPS, where those need the token, given once at
+    `/login` for a cookie of the browser's own (`src/login.tsx`), kept by `logins.py` as
+    HMAC(cookie, token) in `config/logins.json` (`hobo-logins` lists and forgets them);
+    `/login` takes JSON from its own page alone (`_from_its_own_page`). `away` lists the
+    bindles under `[bindles]` not connected, with the last hello as each that `Door`
+    turned away (`TurnedAway`: when, from where), not the bindle as turned away: anyone
+    may send one. The turns are made into JSON only once another is added (`_turns_text`).
   - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
     trust), and signs a certificate for this machine at each start with
     `hobo-signer.pem`, limited to home names and the networks this machine was on when
