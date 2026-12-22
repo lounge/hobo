@@ -29,8 +29,8 @@ LOOK_EVERY_S = 60.0
 # prompt and the tools (about 2600 tokens) several times over, as LM Studio shares the
 # context among the requests it runs at once.
 CONTEXT = 16384
-# From a disk the machine has not read it from since it started, a model of 9B takes
-# a while to load.
+# From a disk the machine has not read it from since it started, a model as large as
+# the 35B one the Mac runs takes a while to load.
 LOAD_TIMEOUT_S = 180.0
 
 

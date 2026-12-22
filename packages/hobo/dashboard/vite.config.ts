@@ -20,7 +20,7 @@ export default defineConfig({
     // running it needs no Node.
     outDir: resolve(import.meta.dirname, "../src/hobo/dashboard_dist"),
     emptyOutDir: true,
-    // One file of some 730 kB, most of it the chart. It is served from the machine
+    // One file of some 790 kB, most of it the chart. It is served from the machine
     // the browser is on, so splitting it up would save no one a wait.
     chunkSizeWarningLimit: 1000,
   },

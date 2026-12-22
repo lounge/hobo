@@ -43,8 +43,9 @@ asked for with no room named ("turn on the lights", "play some jazz") is meant f
 room. It changes nothing in what the two send each other.
 
 Hobo can have the bindle hold a reply while someone talks over it (`pause_on_speech`
-in Hobo's config): `pause` when what they begin to say may be for it ("no, ...", "Hobo, ..."), at
-which the bindle stops playing
+in Hobo's config): `pause` when what they begin to say may be for it ("no, ...", "Hobo,
+..."), or is a "stop" that may go on ("stop the music" is a command of its own, not a
+"stop" and more), at which the bindle stops playing
 but keeps what it has and what still comes, and goes on sending the microphone's audio,
 now without its own voice in it. Then either `resume`, if what was said was not for
 Hobo, and the bindle plays on from where it stopped; or `stop` as above. A `pause` can
