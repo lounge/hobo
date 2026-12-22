@@ -1245,9 +1245,16 @@ async def test_the_days_are_no_name_unless_the_user_gave_it(heard, name, label):
     ("set an alarm at 7", "7", "At 7", "alarm"),
     ("wake me up at 8 am tomorrow", "8:00", "for 8 am tomorrow", "alarm"),
     ("set a timer for 7 pm", "19:00", "timer for 7 pm", "timer"),
+    # Nor is its being one more: as they came, "the new for seven tomorrow alarm", which
+    # was then cancelled as the "new 4-7 tomorrow alarm" and found none.
+    ("Set a new alarm for seven tomorrow.", "7:00", "new alarm for seven tomorrow", "alarm"),
+    ("What a new alarm for seven.", "7:00", "new alarm for seven", "alarm"),
+    ("Set a new wake-up alarm at 7.", "7:00", "new wake-up alarm", "wake-up alarm"),
+    ("set another pasta timer for 7 pm", "19:00", "another pasta timer", "pasta timer"),
     # A name with more in it than its time is a name.
     ("set an alarm at 7 for the gym", "7", "7 gym", "7 gym alarm"),
     ("set an alarm for 7 and call it 7 am", "7", "", "7 am alarm"),
+    ("set an alarm for 7 and call it new year", "7", "", "new year alarm"),
 ])
 async def test_when_it_rings_is_no_name(heard, at, name, label):
     timers, _ = _timers()

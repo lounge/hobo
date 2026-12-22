@@ -49,6 +49,10 @@ TIMERS = re.compile(r"\btimers?\b", re.IGNORECASE)
 # says whether it comes back: "an alarm on Monday" does not.
 DAY_WORDS = re.compile(r"\b(week ?ends?|week ?days?|work ?days?"
                        r"|(mon|tues|wednes|thurs|fri|satur|sun)days?)\b", re.IGNORECASE)
+# What says it is one more, not what it is called: "set a new alarm for seven tomorrow"
+# came named "new alarm for seven tomorrow", which rang as the "new for seven tomorrow
+# alarm", and "cancel the new for seven alarm" was heard as "new 4-7" and found none.
+NEW = re.compile(r"^(?:new|another)\b", re.IGNORECASE)
 # What is said to cancel one, around what says which: "cancel the 8 o'clock alarm".
 CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|please)\b", re.IGNORECASE)
 # The name of all of them, or of all of one kind: "all", "both", "every alarm", "everything".
@@ -451,6 +455,8 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
         name = " ".join(AGAIN.sub(" ", name if called else DAY_WORDS.sub(" ", name)).split())
     elif kind == "timer":
         name = " ".join(TIMERS.sub(" ", name).split())  # "Kitchen timer" is "Kitchen"
+    if not called:
+        name = NEW.sub("", name).strip()
     if at and not called and when_only(name):
         name = ""  # its time is said with it already: "the for 12 midnight alarm"
     return Asked(kind, at, length, days, on, weekly, asked, name, reminder,
