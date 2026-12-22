@@ -87,11 +87,11 @@ before.
 - A CalDAV client of its own on `requests`: the `caldav` package brought urllib3-future, which replaces urllib3 for every package at each start
 - The coming week kept, read every five minutes and just after an event is added: asked about at once, and shown on the dashboard, place and notes when pointed at. Timers, Playing and Calendar show only while they have something
 - "What's next on my calendar" was told today had nothing, with an event on Sunday: days with nothing still to come are followed by the first day after with something, in the coming 90 days
-- `hobo-icloud-setup` tries the password before keeping it, and has macOS ask for Messages then, not at the first command. It asks for the phone's number: sent to the Apple ID Messages was signed in to, the same text came from one of its addresses or the other, into two threads on the phone
-- "Send that to my phone": an iMessage through Messages on the Mac, to `[icloud] phone` alone, of the reply before (`answered`; with the page's address after a look-up or an article) or what was said
+- `hobo-icloud-setup` tries the password before keeping it. While the phone was sent to through Messages, it had macOS ask for Messages then, not at the first command, and asked for the phone's number: sent to the Apple ID Messages was signed in to, the same text came from one of its addresses or the other, into two threads on the phone
+- "Send that to my phone", to the user alone, of the reply before (`answered`; with the page's address after a look-up or an article) or what was said. It was an iMessage through Messages on the Mac, to `[icloud] phone`; it is now the Telegram bot's (below)
 - A plain "send that to my phone" is sent by Hobo (`asks_to_send`), and the model only says what came of it, in 0.2 s, not 0.8: first in a conversation, "Sent to my iPhone" was answered "I've sent the message", with nothing called. `hobo-eval` holds that case to its reply (`Reply`)
 - "Look up Africa and send it to my phone", with both called at once, sent the reply before: an empty text is refused once another tool was called that turn (`called`), and the model sends what was found
-- "Take a picture and send it to my phone" was answered by the camera's model, given the whole sentence, that it could not. It is told the sending is done for it, and the picture goes, as with "send that" after "what do you see": from `~/Pictures`, where Messages sends a file from a script
+- "Take a picture and send it to my phone" was answered by the camera's model, given the whole sentence, that it could not. It is told the sending is done for it, and the picture goes, as with "send that" after "what do you see". Messages sent it from `~/Pictures`, where it sends a file from a script; the bot uploads it as it is
 - In `hobo-eval`, 12 cases more, none lost, about as fast (482 ms to the tool call, 661 a turn, against 475 and 642). A hint in `look`'s description to call `send_to_phone` too cost 20 ms a command and was not needed; one example more in `send_to_phone`'s, 20 more
 
 ### Telegram
@@ -155,7 +155,7 @@ before.
 - Pages linked from Wikipedia or the news are fetched only from public addresses, checked on the connection itself
 - `secrets.toml` saved with a mistake while Hobo runs, or not as UTF-8: bindles are let in by the tokens it last read, not turned away. A login that never sends its token keeps no one else out
 - A wrong token, or connections that never say hello, hold up only their own address, and are logged with it: one device on the network kept every bindle and the dashboard's login out, and nothing said why
-- A text to the phone that begins with "-" ("- milk", "-5 degrees") is sent as it is: osascript took it for its own options, which could run a script of their own
+- A text to the phone that begins with "-" ("- milk", "-5 degrees") is sent as it is: osascript, which sent it through Messages then, took it for its own options, which could run a script of their own
 - `hobo-board-setup` checks the chime, the firmware, the password and `--hobo-url` before it keeps or replaces a token, and never writes Hobo's own token on a board. `[music]` and `[news]` are type-checked
 - A key, password or token in `config.toml`, which is in git, stops Hobo and the bindle, saying to move it (`config.secret` marks them, and keeps them out of the settings' `repr`); a `secrets.toml` others on the machine may read is warned of
 - A new authority's signer vouches for the networks the machine is on when it is made, and the addresses under `host`, not every private address: one stolen could pass for no machine of another network. One made before is kept, as every device has it. Its key is kept unencrypted for 20 years still: Hobo starts unattended, with nothing to unlock it by
