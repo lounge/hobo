@@ -32,11 +32,22 @@ export type Bindle = {
   talk: Talk
 }
 
-/** A bindle with a token of its own that is not connected: "broken" if it was turned away
- * for a wrong token, which a board does not try again, else "offline". */
+/** A bindle with a token of its own that is not connected: its lights "offline", as far as
+ * Hobo can tell. A board turned away for a wrong token shows red, and does not try again,
+ * but anyone on the network may say hello as it. */
 export type Away = {
   name: string
   light: BindleLight
+  /** The last hello as it that was turned away for a wrong token, since it was last let
+   * in: the board's own, or another machine's (`TurnedAway` in `pipeline.py`). Missing
+   * from a Hobo started before it was sent. */
+  refused?: {
+    address: string
+    /** In seconds since 1970. */
+    at: number
+    /** How many since it was last let in. */
+    times: number
+  } | null
 }
 
 /** The bindle's conversation: `Assistant.status` in `llm.py`. */

@@ -139,6 +139,18 @@ class TextToSpeech(Protocol):
 
 
 @dataclass
+class TurnedAway:
+    """A hello as one of the bindles with a token of their own, turned away for a wrong
+    token: the last one's address and time, and how many since the bindle was last let in.
+    Not that the bindle itself was: anyone on the network may say hello as it. A board
+    that was shows it by its lights, red, and does not try again."""
+
+    address: str
+    at: float  # seconds since 1970
+    times: int = 1
+
+
+@dataclass
 class Engine:
     """The loaded models and the home, shared by all bindles, and the bindles connected now
     (`sessions`): the timers, the camera and the intercom reach them through those."""
@@ -164,9 +176,9 @@ class Engine:
         # waits its turn.
         self.stt_lock, self.tts_lock = asyncio.Lock(), asyncio.Lock()
         self.sessions: dict[str, Session] = {}  # the bindles connected now, by their id
-        # The bindles with a token of their own last turned away for a wrong one, by id: a
-        # board's lights are red then, and the dashboard shows it so (`Door`).
-        self.turned_away: set[str] = set()
+        # The hellos turned away for a wrong token as each bindle with a token of its own,
+        # by its id, until it is let in (`Door`): for the dashboard.
+        self.turned_away: dict[str, TurnedAway] = {}
         self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
         # The timers, the camera and the intercom reach the bindles through this Engine,
         # and are tools of the assistants it makes: made first, they are given the bindles

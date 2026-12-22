@@ -23,6 +23,7 @@ from hobo.devices import Home, fake_home
 from hobo.llm import Assistant, ToolCall, Turn
 from hobo.logins import Logins
 from hobo.pipeline import Engine, Session
+from hobo.server import Door
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
 from yarl import URL
@@ -924,6 +925,8 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     engine = _engine(FakeAssistant("Done.", [ToolCall("set_light", {}, "ok", True, took=0.1)]),
                      timers=timers)
     dashboard = Dashboard(engine, home, 0, known=lambda: ["attic"])
+    Door(engine.cfg.server, lambda: {"attic": "its own"}, engine.turned_away).lets_in(
+        "attic", "a guess", "10.0.0.66")
     try:
         session = await _say(engine)
         await session._turn.task
@@ -943,6 +946,7 @@ async def test_what_hobo_sends_is_what_the_page_reads():
                       ("timers", "Timer"), ("log", "LogLine")):
         _same(kind, state[key][0], types[kind])
     _same("Call", state["turns"][0]["tools"][0], types["Call"])
+    _same("refused", state["away"][0]["refused"], types["Away"]["refused"][1])
     rooms = state["home"]["rooms"]
     _same("Room", rooms[0], types["Room"])
     _same("Light", next(r for r in rooms if r["lights"])["lights"][0], types["Light"])
@@ -960,21 +964,26 @@ async def test_what_hobo_sends_is_what_the_page_reads():
 
 
 async def test_bindles_with_a_token_of_their_own_are_shown_when_not_connected(monkeypatch):
-    # As their lights would be: offline, or red when turned away for a wrong token, which a
-    # board does not try again until it is set up again.
+    # Offline, and with the last hello as one that was turned away for a wrong token, from
+    # where and when. Not as the bindle turned away, red: anyone on the network may say
+    # hello as it, and a board that was is shown so by its own lights.
     engine = _engine(FakeAssistant("Done."))
     known = ["kitchen", "attic", "hall"]
     dashboard = Dashboard(engine, HOME, 0, known=lambda: known)
     try:
         await _say(engine, "kitchen")
-        engine.turned_away.add("hall")
-        assert dashboard.state()["away"] == [{"name": "attic", "light": "offline"},
-                                             {"name": "hall", "light": "broken"}]
+        door = Door(engine.cfg.server, lambda: {"hall": "the hall's"}, engine.turned_away)
+        assert not door.lets_in("hall", "a guess", "10.0.0.66")
+        assert dashboard.state()["away"] == [
+            {"name": "attic", "light": "offline", "refused": None},
+            {"name": "hall", "light": "offline", "refused": {
+                "address": "10.0.0.66", "at": pytest.approx(time.time(), abs=5), "times": 1}}]
         # secrets.toml is read again a few seconds later, not at every look.
         known.append("bedroom")
         assert "bedroom" not in str(dashboard.state()["away"])
         monkeypatch.setattr(dashboard, "_known_at", 0.0)
-        assert {"name": "bedroom", "light": "offline"} in dashboard.state()["away"]
+        assert {"name": "bedroom", "light": "offline", "refused": None} in dashboard.state()[
+            "away"]
     finally:
         await dashboard.close()
 

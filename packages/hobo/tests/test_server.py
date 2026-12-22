@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import ssl
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -95,16 +96,21 @@ async def test_a_bindle_with_a_token_of_its_own_is_let_in_by_it_and_as_itself_al
         assert (ws.closed is None) is let_in
 
 
-async def test_a_bindle_of_its_own_token_turned_away_is_kept_until_let_in():
-    # For the dashboard, which shows it red, as its lights are. Not one without a token of
-    # its own: anyone on the network can make up a name.
+async def test_a_hello_turned_away_as_a_bindle_of_its_own_token_is_kept_until_let_in():
+    # For the dashboard, with where it came from and when: anyone on the network may say
+    # hello as a bindle it knows, so it was not the bindle that was turned away, as it
+    # said, red. Not one without a token of its own: anyone can make up a name.
     engine = _engine("hobo's own")
     door = Door(engine.cfg.server, lambda: {"kitchen": "the kitchen's"}, engine.turned_away)
-    for bindle, token, away in [("kitchen", "an old one", {"kitchen"}),
-                                ("stranger", "a guess", {"kitchen"}),
-                                ("kitchen", "the kitchen's", set())]:
-        await handle(_hello(bindle, token), engine, door)
-        assert engine.turned_away == away, (bindle, token)
+    before = time.time()
+    await handle(_hello("kitchen", "an old one", "10.0.0.66"), engine, door)
+    await handle(_hello("kitchen", "a guess", "10.0.0.77"), engine, door)
+    await handle(_hello("stranger", "a guess"), engine, door)
+    assert list(engine.turned_away) == ["kitchen"]
+    hello = engine.turned_away["kitchen"]
+    assert (hello.address, hello.times) == ("10.0.0.77", 2) and hello.at >= before
+    await handle(_hello("kitchen", "the kitchen's"), engine, door)
+    assert engine.turned_away == {}
 
 
 async def test_a_bindles_own_token_counts_from_when_it_is_made_or_taken_away(tmp_path,

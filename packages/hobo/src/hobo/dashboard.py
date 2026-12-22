@@ -21,6 +21,7 @@ import json
 import logging
 import time
 from collections import deque
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -291,14 +292,17 @@ class Dashboard:
 
     def _away(self) -> list[dict]:
         """The bindles with a token of their own that are not connected, each with what
-        its lights would show: red if it was turned away for a wrong token, which a board
-        does not try again, or else offline. A board that refused Hobo's certificate is
-        only offline here: it never said who it was."""
+        its lights show as far as Hobo can tell, offline, and the last hello as it that was
+        turned away for a wrong token since it was last let in, if any: from where and
+        when (`TurnedAway`). Shown as the bindle turned away, red, it said a board had a
+        wrong token whenever anyone on the network sent a hello with its name. A board
+        that refused Hobo's certificate is only offline here: it never said who it was."""
         if time.monotonic() >= self._known_at:
             self._known = sorted(self.known())
             self._known_at = time.monotonic() + KNOWN_EVERY_S
         e = self.engine
-        return [{"name": n, "light": "broken" if n in e.turned_away else "offline"}
+        return [{"name": n, "light": "offline",
+                 "refused": asdict(hello) if (hello := e.turned_away.get(n)) else None}
                 for n in self._known if n not in e.sessions]
 
     def _parts(self) -> dict:

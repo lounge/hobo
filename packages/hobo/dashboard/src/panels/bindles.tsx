@@ -1,6 +1,6 @@
 import { Ring } from "@/components/ring"
 import { Badge } from "@/components/ui/badge"
-import { span } from "@/lib/format"
+import { day, hhmm, span } from "@/lib/format"
 import type { Away, Bindle, Doing, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -99,29 +99,28 @@ function One({ bindle, now }: { bindle: Bindle; now: number }) {
   )
 }
 
-/** A bindle with a token of its own that is not connected, as its lights would be. */
-function Gone({ away }: { away: Away }) {
-  const broken = away.light === "broken"
+/** A bindle with a token of its own that is not connected, as its lights would be as far
+ * as Hobo can tell, with the last hello as it that was turned away. Not said to be the
+ * board's: anyone on the network may say hello as it. */
+function Gone({ away, now }: { away: Away; now: number }) {
+  const refused = away.refused
   return (
     <li className="py-4 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
         <span className="font-medium text-muted-foreground">{away.name}</span>
         <Ring light={away.light} />
-        <Badge
-          variant="outline"
-          className={
-            broken
-              ? "border-destructive/50 text-destructive"
-              : "border-warn/50 text-warn"
-          }
-        >
-          {broken ? "turned away" : "offline"}
+        <Badge variant="outline" className="border-warn/50 text-warn">
+          offline
         </Badge>
       </div>
-      {broken && (
+      {refused && (
         <div className="text-xs text-destructive">
-          Its token is not the one Hobo has for it: set it up again with
-          hobo-board-setup.
+          {"A hello as it was turned away for a wrong token" +
+            (refused.times > 1 ? `, ${refused.times} times` : "") +
+            `, the last ${day(refused.at, now)} at ${hhmm(refused.at)}, from ` +
+            (refused.address || "an unknown address") +
+            ". If that was the board, its token is not the one Hobo has for it: " +
+            "set it up again with hobo-board-setup."}
         </div>
       )}
     </li>
@@ -145,7 +144,7 @@ export function Bindles({
             <One key={b.name} bindle={b} now={now} />
           ))}
           {away.map((a) => (
-            <Gone key={a.name} away={a} />
+            <Gone key={a.name} away={a} now={now} />
           ))}
         </ul>
       ) : (

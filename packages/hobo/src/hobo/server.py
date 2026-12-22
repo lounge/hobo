@@ -22,7 +22,7 @@ from .devices import Home, connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
-from .pipeline import Engine, Session
+from .pipeline import Engine, Session, TurnedAway
 from .tls import beyond_this_machine
 
 log = logging.getLogger("hobo")
@@ -68,15 +68,17 @@ class Door:
     bindle out with a wrong token a second, and nothing said so. Each wrong token is
     logged, with where it came from.
 
-    A bindle with a token of its own that is turned away is kept in `turned_away` until it
-    is let in: the dashboard shows it red, as its lights are. Not one without: anyone on
-    the network can make up a name."""
+    A hello as a bindle with a token of its own that is turned away is kept in
+    `turned_away`, with where it came from and when, until that bindle is let in, for the
+    dashboard to show. Not as the bindle itself turned away, which the dashboard showed
+    red: anyone on the network may say hello as one it knows. Nor a hello as one without:
+    anyone can make up a name, and each would be kept."""
 
     def __init__(self, cfg: ServerConfig,
                  own_tokens: Callable[[], dict[str, str]] = dict,
-                 turned_away: set[str] | None = None) -> None:
+                 turned_away: dict[str, TurnedAway] | None = None) -> None:
         self.cfg, self.own_tokens = cfg, own_tokens
-        self.turned_away = set() if turned_away is None else turned_away
+        self.turned_away = {} if turned_away is None else turned_away
         # Connected, and not yet let in or turned away: by address, and in all.
         self.unknown: dict[str, int] = {}
         self.trying: set[str] = set()  # the addresses whose wrong token is being answered
@@ -100,12 +102,15 @@ class Door:
         if not self.unknown[address]:
             del self.unknown[address]
 
-    def lets_in(self, bindle: str, given: str) -> bool:
+    def lets_in(self, bindle: str, given: str, address: str = "") -> bool:
+        """Whether a hello as `bindle` with the token `given`, from `address`, is let in."""
         if own := self.own_tokens().get(bindle):
             if _same(given, own):
-                self.turned_away.discard(bindle)
+                self.turned_away.pop(bindle, None)
                 return True
-            self.turned_away.add(bindle)
+            before = self.turned_away.get(bindle)
+            self.turned_away[bindle] = TurnedAway(address, time.time(),
+                                                  before.times + 1 if before else 1)
             return False
         token = str(self.cfg.token)
         return not token or _same(given, token)
@@ -130,7 +135,7 @@ async def _greeted(ws, door: Door, address: str) -> dict | None:
         await ws.close(1013, "busy: try again")
         return None
     bindle = str(hello.get("id", "bindle"))
-    if kind is Msg.HELLO and door.lets_in(bindle, str(hello.get("token", ""))):
+    if kind is Msg.HELLO and door.lets_in(bindle, str(hello.get("token", "")), address):
         return hello
     if kind is Msg.HELLO:
         log.warning("[%s] turned away: a wrong token, from %s", bindle,
