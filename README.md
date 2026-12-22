@@ -69,7 +69,7 @@ only the wake word cuts a reply off.
 | "When is the dentist?" | Found by its title in the coming 90 days, with where and its notes. |
 | "Add lunch with Anna on Friday at 12" | Added to the calendar, and the day, date and time said back. No time: all day. |
 | "Send that to my phone", "text me the door code 4411" | A message from Hobo's Telegram bot: the reply before (with the page's address, if it was a page or article), or what you said. "Look up Africa and send it to my phone": what was found. |
-| "Take a picture and send it to my phone" | The picture, now. After "what do you see?", "send that to my phone" sends the picture and what was seen. |
+| "Take a picture and send it to my phone" | The picture, now, with what it shows; "from the bedroom" through that room's camera. After "what do you see?", "send that to my phone" sends the picture and what was seen. |
 | "Tell the living room dinner is ready" | Said in the kitchen: the living room's bindle chimes and says "From the kitchen: dinner is ready" once nobody is talking to it. "Tell everyone": every other room. |
 | "Activate rude mode", "normal mode" | Same help, ruder words. Normal mode forgets what was said before. |
 

@@ -83,7 +83,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     logs what fails once nobody waits for it. A turn that fails sends `error`, then
     says `BROKE_OFF` in Hobo's own voice (`_say_broke_off`), after `resume` if held.
   - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
-    `asks_to_look`, `asks_to_send`, `awaits_answer`...), for `pipeline.py` and `llm.py`;
+    `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...), for
+    `pipeline.py` and `llm.py`;
     `timer_words.py` the same for timers, where `read_call` reads a call to `set_timer`
     into what was asked for (`Asked`) before anything is set; `day_words.py` the day said
     ("tomorrow", "friday", "the 3rd") for timers, the calendar and the weather alike, with
@@ -217,7 +218,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   (`test_dashboard.py` holds the names to `lights.c`).
 - **Not the model's to decide.** Code handles what the model got wrong time after time: a
   bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
-  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), something
+  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
+  picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something
   to do said with an alarm by "and" alone, which is for now (`done_now`), genres
   (`_genre`), which room the music is in (`Sonos._speaker`), which room's camera to look
   through (`room_to_look_in`), a picture sent from the phone, pointed at
