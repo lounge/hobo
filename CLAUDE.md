@@ -204,7 +204,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   (`test_dashboard.py` holds the names to `lights.c`).
 - **Not the model's to decide.** Code handles what the model got wrong time after time: a
   bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
-  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), genres
+  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), something
+  to do said with an alarm by "and" alone, which is for now (`done_now`), genres
   (`_genre`), which room the music is in (`Sonos._speaker`), the rooms music moves from
   (`sonos_move_music`: the one the user named, or all), and a command said again, whose
   earlier exchange is left out of the conversation so the model does not answer from it

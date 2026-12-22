@@ -1,10 +1,10 @@
 # Roadmap
 
 Done, tried and dropped, and still to come. Each tool or prompt change costs speed and
-accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full runs
-were 139 of 142 with Qwen3.5 35B A3B (MLX), three times, the lost cases all alarms (below): one
-that fails every time, and two in which the model also turns the lights on at once, one of
-which passed the two runs before.
+accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full run
+was 142 of 144 with Qwen3.5 35B A3B (MLX), the lost cases the wake up alarm, whose lights the
+model also turns on at once (below), and a pasta timer it gave no name, which passed the run
+before.
 
 ## Done
 
@@ -67,6 +67,9 @@ which passed the two runs before.
 - A request said after a reminder is its own: the lights, an alarm and a pasta timer were taken for more reminders (`reminded_of`). A reminder with something to do chimes, says it and does it: its command was dropped, or the reminder never said
 - A repeating alarm the clocks skip (02:30 as they go forward) rings at 03:30 that night and at 02:30 after (`Timer.at`): it stayed at 03:30, and could replace one set for 03:30
 - An alarm cancelled from another room, or replaced, as it rings falls quiet within half a second (`wanted`, asked as it is said; `stop`): it rang on for up to `alarm_minutes`
+- "In ten seconds, turn on the lights" is put off, with Qwen3.5 35B: an earlier model did it at once. A case in `hobo-eval`
+- "Set an alarm for 7 and turn on the bedroom lights" is the lights now, and an alarm that does nothing more: the model turned them on now and put them on the alarm too (`done_now`; "it should", "then", "to turn on" leave them the alarm's). Nor is the alarm named after what it does and when ("for 7 and turn on the lights alarm"), as it came again for "Set an alarm for 7 o'clock. It should turn on the bedroom lights"
+- "A new alarm" is not named "new": "set a new alarm for seven tomorrow" rang as the "new for seven tomorrow alarm", and "cancel the new for seven alarm", heard as "new 4-7", found none
 
 ### Information
 
@@ -166,6 +169,7 @@ which passed the two runs before.
 - What `hobo-board-setup` writes is checked against `settings.h`
 - The protocol's turns as cases both bindles take (`protocol.cases`): what Hobo sends, and the states, lights and messages that are to follow, on the Python bindle (`test_bindle_cases.py`) and on the firmware under QEMU (`test_firmware.py`). They found the `idle` above in both
 - `Session` in states: a `Phase`, the `Turn` that runs (asked or unasked, begun, stopped, cut by the wake word) and the bindle's `Speaker`, in place of some 28 flags, where what one turn left set was found by the next
+- `hobo-eval` holds "make it recurring" to the alarm left set (`Left`), not to the calls: a daily one set over the first, or after cancelling it, are both what was meant, and the case was lost 10 in 10
 - `hobo-eval` builds its assistant as Hobo does (`home_assistant`: the conversation's settings, a memory of its own kept nowhere, `[timers] clock`), and works each day out as the case is checked (`On`), not at import
 - CI on GitHub (`.github/workflows/ci.yml`): pytest and ruff on Linux, the dashboard's lint and build (and that the build in git is the one its source makes), and the firmware built and run under QEMU
 - `Engine` holds what all bindles share and hands the timers, camera and intercom the bindles (`reach`); what they do with them moved to `timers.py`, `vision.py` and `intercom.py`. Every tool call goes into the conversation with its result through one helper (`Assistant._keep_calls`), a round once its tools are done: a warm-up sent as the wake word cut a turn's tools off no longer carries their calls without results. The tests' model server refuses any request that leaves a call unpaired, as a real one does
@@ -197,10 +201,9 @@ Most prompt rewordings that fixed one case broke another.
 
 - Skip one day of a recurring alarm ("no alarm tomorrow")
 - Reminders beyond the coming week ("on the 3rd")
-- "In ten seconds, turn on the lights" is done at once. Rewording the tool made "wake me at 7" a command
 - A named timer mid-conversation is sometimes given a command nobody asked for, and does that as it rings
 - "Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom lights and call it a wake up alarm" turns the lights on now as well: 10 in 10 in `hobo-eval`
-- "Set an alarm for 8 am", then "make it recurring": the model cancels the first and sets a daily one, which is what was meant, but `hobo-eval` expects no `cancel_timer` between, so it is lost 10 in 10. The case may be too strict
+- A reminder nobody gave: "set a new alarm for 7th day" came as a reminder to "call mom", `set_timer`'s example. A made-up command is dropped (`made_up`), but the same check on a reminder would drop it from "make it recurring", where it comes from the turn before
 
 ### Music
 

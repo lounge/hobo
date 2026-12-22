@@ -56,6 +56,7 @@ only the wake word cuts a reply off.
 | "Remind me at seven to call mom" | A reminder. With something to do as well ("... and turn off the lights then"), it chimes, says it and does it; another request after it ("... and set an alarm for 8") is its own. |
 | "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
+| "Set an alarm for 7 and turn on the bedroom lights" | The alarm, and the lights now: "and" alone is for now. "... It should turn on the bedroom lights" ("then", "to turn on", "have it") is the alarm's to do as it rings. |
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now. |
