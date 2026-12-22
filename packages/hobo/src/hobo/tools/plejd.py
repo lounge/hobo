@@ -10,8 +10,10 @@ of at least one of them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from .base import ToolError
@@ -34,6 +36,10 @@ ANSWER_SECONDS = 10.0
 # How long connecting and the first ping may take: bleak_retry_connector gives each device
 # two tries of up to 20 s, the best first. The keep-alive tries again a minute later.
 CONNECT_SECONDS = 60.0
+# How long a command waits for the mesh, connecting included, before it says that the
+# lights could not be reached: the keep-alive may be connecting to devices out of range,
+# or finding out that a connection no longer answers.
+REACH_SECONDS = 15.0
 
 
 def load_site(config_dir: Path) -> dict | None:
@@ -182,12 +188,27 @@ class PlejdClient:
             except Exception as e:  # noqa: BLE001 - try again next time
                 log.warning("Plejd keep-alive failed: %s", str(e) or type(e).__name__)
 
-    async def _ensure(self) -> None:
-        if not self.connected and not await self._link():
-            raise ToolError(
-                "The Plejd lights could NOT be reached over Bluetooth, so they were not changed.",
-                final=True,
-            )
+    @contextlib.asynccontextmanager
+    async def _reached(self) -> AsyncIterator[None]:
+        """Hold the mesh for one command, connected and with nothing else asking it,
+        waiting REACH_SECONDS at most for that."""
+        unreachable = ToolError(
+            "The Plejd lights could NOT be reached over Bluetooth, so they were not changed.",
+            final=True,
+        )
+        try:
+            async with asyncio.timeout(REACH_SECONDS):
+                if not self.connected:
+                    await self._link()
+                await self._linking.acquire()
+        except TimeoutError:
+            raise unreachable from None
+        try:
+            if not self.connected:  # also when let go of while this waited
+                raise unreachable
+            yield
+        finally:
+            self._linking.release()
 
     # -- LightClient --------------------------------------------------------
 
@@ -248,7 +269,6 @@ class PlejdClient:
 
     async def _apply(self, wanted: list[tuple]) -> None:
         """Switch each (light, on, dim) and wait until every light reports that state."""
-        await self._ensure()
         wanted = [(d, on, dim if self._dimmable(d) else None) for d, on, dim in wanted]
 
         def unconfirmed() -> list:
@@ -258,42 +278,43 @@ class PlejdClient:
                     or (dim is not None and abs(d._state.get("dim", -99) - dim) > 2)]
 
         reported = asyncio.Event()
-        listeners = [d.subscribe(lambda _state: reported.set()) for d, _, _ in wanted]
-        try:
-            # One light and one request to the mesh at a time, also against the
-            # keep-alive: overlapping requests can leave one waiting for ever.
-            async with self._linking, asyncio.timeout(CONFIRM_SECONDS + 0.3 * len(wanted)):
-                for device, on, dim in wanted:
-                    if not on:
-                        await device.turn_off()
-                    elif dim is None:
-                        await device.turn_on()
-                    else:
-                        await device.turn_on(dim)
-                # A write that did not get through is not reported by the mesh, and a
-                # light takes a second to announce a change by itself. So the lights
-                # are asked for their state, which is the only proof that it changed.
-                while unconfirmed():
-                    reported.clear()
-                    await self._m.mesh.poll()
-                    try:
-                        await asyncio.wait_for(reported.wait(), REPORT_WAIT_SECONDS)
-                    except TimeoutError:
-                        pass
-                    if unconfirmed():  # reported, but not there yet: give it a moment
-                        await asyncio.sleep(0.05)
-        except TimeoutError:
-            missing = unconfirmed()
-            names = ", ".join(d.name for d in missing) or "The lights"
-            if len(missing) < len(wanted):
-                # The others did change: "undo" is to put them back, not undo the change
-                # before this one, as it did when this was said as nothing done.
-                raise PartlyDone(f"{names} did NOT confirm the change; the other lights did.",
-                                 final=True) from None
-            raise ToolError(f"{names} did NOT confirm the change.", final=True) from None
-        finally:
-            for stop_listening in listeners:
-                stop_listening()
+        # One light and one request to the mesh at a time, also against the keep-alive:
+        # overlapping requests can leave one waiting for ever.
+        async with self._reached():
+            listeners = [d.subscribe(lambda _state: reported.set()) for d, _, _ in wanted]
+            try:
+                async with asyncio.timeout(CONFIRM_SECONDS + 0.3 * len(wanted)):
+                    for device, on, dim in wanted:
+                        if not on:
+                            await device.turn_off()
+                        elif dim is None:
+                            await device.turn_on()
+                        else:
+                            await device.turn_on(dim)
+                    # A write that did not get through is not reported by the mesh, and a
+                    # light takes a second to announce a change by itself. So the lights
+                    # are asked for their state, which is the only proof that it changed.
+                    while unconfirmed():
+                        reported.clear()
+                        await self._m.mesh.poll()
+                        try:
+                            await asyncio.wait_for(reported.wait(), REPORT_WAIT_SECONDS)
+                        except TimeoutError:
+                            pass
+                        if unconfirmed():  # reported, but not there yet: give it a moment
+                            await asyncio.sleep(0.05)
+            except TimeoutError:
+                missing = unconfirmed()
+                names = ", ".join(d.name for d in missing) or "The lights"
+                if len(missing) < len(wanted):
+                    # The others did change: "undo" is to put them back, not undo the change
+                    # before this one, as it did when this was said as nothing done.
+                    raise PartlyDone(f"{names} did NOT confirm the change; the other lights did.",
+                                     final=True) from None
+                raise ToolError(f"{names} did NOT confirm the change.", final=True) from None
+            finally:
+                for stop_listening in listeners:
+                    stop_listening()
 
     async def recall_scene(self, scene: Scene) -> None:
         raise ToolError("Plejd scenes are not supported.")

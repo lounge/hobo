@@ -178,6 +178,7 @@ async def test_state_is_unknown_rather_than_off_when_out_of_reach():
 @pytest.fixture
 def quick_answers(monkeypatch):
     monkeypatch.setattr("hobo.tools.plejd.ANSWER_SECONDS", 0.05)
+    monkeypatch.setattr("hobo.tools.plejd.REACH_SECONDS", 0.5)
 
 
 def _gone_silent() -> PlejdClient:
@@ -200,6 +201,30 @@ async def test_a_connection_gone_silent_is_let_go_of(quick_answers):
         assert await plejd._link() is False
     assert not plejd.connected and plejd._m.forgotten  # its disconnect waited too
     assert "Taklampa: UNKNOWN" in await Lights(plejd).get_lights("taklampa")
+
+
+async def test_a_command_behind_a_connection_gone_silent_is_refused(quick_answers):
+    # It waited for ever behind the keep-alive, and the bindle with it.
+    plejd = _gone_silent()
+    keep_alive = asyncio.create_task(plejd._link())
+    await asyncio.sleep(0)  # the keep-alive asks the mesh first
+    async with asyncio.timeout(1):
+        with pytest.raises(ToolError, match="could NOT be reached") as e:
+            await Lights(plejd).set_lights("kitchen", on=False)
+    assert e.value.final and plejd.log == []
+    assert await keep_alive is False
+
+
+async def test_a_command_waits_for_the_mesh_only_so_long(monkeypatch):
+    monkeypatch.setattr("hobo.tools.plejd.REACH_SECONDS", 0.05)
+    plejd = _gone_silent()
+    keep_alive = asyncio.create_task(plejd._link())  # waits ANSWER_SECONDS, 10 s
+    await asyncio.sleep(0)
+    async with asyncio.timeout(1):
+        with pytest.raises(ToolError, match="could NOT be reached"):
+            await Lights(plejd).set_lights("kitchen", on=False)
+    assert plejd.log == []
+    keep_alive.cancel()
 
 
 async def test_a_plain_dimmer_refuses_a_colour():
