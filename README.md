@@ -31,8 +31,10 @@ The other docs:
    uv run hobo-telegram-setup   # write to Hobo from the phone, and send to it
    ```
 
-   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Hue and Sonos
-   may come later: see [When something goes away](#when-something-goes-away).
+   iCloud needs an app-specific password made first, and Telegram a bot made with
+   @BotFather: see [Calendar](#calendar) and [Telegram](#telegram) for the steps. Plejd is
+   Bluetooth: Hobo's machine must be in range of a Plejd device. Hue and Sonos may come
+   later: see [When something goes away](#when-something-goes-away).
 4. In two terminals: `uv run hobo` (`--dry-run` for a pretend home), then `uv run bindle`.
 5. Say "hey hobo, turn on the kitchen lights". The speech models download on the first run.
 
