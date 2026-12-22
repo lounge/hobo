@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import pytest
 from hobo.fakes import FakeHue
@@ -34,11 +35,11 @@ class FakeLight:
 class FakeManager:
     """pyplejd's manager and its mesh. A connection gone silent, as one is when Bluetooth
     was reset under it over a sleep, leaves every request to it waiting for ever, as bleak
-    does on macOS; connecting again then finds no device in range."""
+    does on macOS. Once it is not connected, a ping connects only to a device in range."""
 
     def __init__(self, lights: list) -> None:
         self.connected, self.mesh, self._lights, self.polling = True, self, lights, False
-        self.silent = False
+        self.silent, self.in_range = False, False
         self.forgotten = False  # by setting pyplejd's own `_client`, its disconnect stuck
 
     async def _request(self):
@@ -57,6 +58,7 @@ class FakeManager:
 
     async def ping(self, retry=True):
         await self._request()
+        self.connected = self.connected or self.in_range
         return self.connected
 
     async def disconnect(self):
@@ -225,6 +227,42 @@ async def test_a_command_waits_for_the_mesh_only_so_long(monkeypatch):
             await Lights(plejd).set_lights("kitchen", on=False)
     assert plejd.log == []
     keep_alive.cancel()
+
+
+async def test_a_command_is_refused_at_once_while_the_lights_are_away():
+    # Each tried first to connect to the devices last seen at home, for 15 s.
+    plejd = _plejd()
+    plejd._m.connected, plejd._away = False, True  # as the keep-alive found them
+    plejd._m.in_range = True  # back, but connecting again is the keep-alive's to do
+    with pytest.raises(ToolError, match="could NOT be reached") as e:
+        await Lights(plejd).set_lights("kitchen", on=False)
+    assert e.value.final and not plejd.connected and plejd.log == []
+
+
+async def test_out_of_reach_is_said_once_and_back_once(monkeypatch, caplog, quick_answers):
+    # Away from home it was said every minute, for hours.
+    monkeypatch.setattr("hobo.tools.plejd.KEEPALIVE_SECONDS", 0)
+    caplog.set_level(logging.INFO, "hobo.tools.plejd")
+    plejd = _gone_silent()
+    keep_alive = asyncio.create_task(plejd._keep_alive())
+
+    def said() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.name == "hobo.tools.plejd"]
+
+    async with asyncio.timeout(2):
+        while not said():
+            await asyncio.sleep(0.01)
+        for _ in range(50):  # keep-alives while away
+            await asyncio.sleep(0)
+        plejd._m.silent, plejd._m.in_range = False, True  # home again
+        while len(said()) < 2:
+            await asyncio.sleep(0.01)
+    keep_alive.cancel()
+    assert said() == [
+        "Plejd lights cannot be reached (out of reach); tried again every minute",
+        "Plejd lights are back",
+    ]
+    assert plejd.connected and "Taklampa: on" in await Lights(plejd).get_lights("taklampa")
 
 
 async def test_a_plain_dimmer_refuses_a_colour():

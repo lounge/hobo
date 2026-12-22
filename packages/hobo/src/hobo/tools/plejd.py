@@ -38,7 +38,8 @@ ANSWER_SECONDS = 10.0
 CONNECT_SECONDS = 60.0
 # How long a command waits for the mesh, connecting included, before it says that the
 # lights could not be reached: the keep-alive may be connecting to devices out of range,
-# or finding out that a connection no longer answers.
+# or finding out that a connection no longer answers. Once it has found them out of
+# reach, commands are refused at once (`_away`).
 REACH_SECONDS = 15.0
 
 
@@ -63,6 +64,10 @@ class PlejdClient:
         self._lights = lights
         self._linking = asyncio.Lock()
         self._keepalive: asyncio.Task | None = None
+        # Found out of reach by the keep-alive, or at startup: commands are refused at once
+        # until the keep-alive reaches the lights again, as Hue's are while its bridge is
+        # away. Each one tried to connect, to the devices last seen at home, for 15 s.
+        self._away = False
 
     @classmethod
     async def connect(cls, site: dict) -> PlejdClient:
@@ -82,6 +87,7 @@ class PlejdClient:
                 await self._first_states()
         except Exception as e:  # noqa: BLE001 - e.g. Bluetooth is switched off
             log.warning("Plejd lights cannot be reached yet: %s", str(e) or type(e).__name__)
+        self._away = not self.connected  # said by `connect_home`
         # Started only now that the client is certain to be returned, and so closed.
         self._keepalive = asyncio.create_task(self._keep_alive())
         return self
@@ -180,13 +186,20 @@ class PlejdClient:
             await asyncio.sleep(0.05)
 
     async def _keep_alive(self) -> None:
+        # Said when they are lost and when they are back, not each minute while away: a
+        # Mac taken out of the house is out of reach for hours.
         while True:
             await asyncio.sleep(KEEPALIVE_SECONDS)
             try:
-                if not await self._link():
-                    log.warning("Plejd lights are out of reach; trying again in a minute")
+                reached, why = await self._link(), "out of reach"
             except Exception as e:  # noqa: BLE001 - try again next time
-                log.warning("Plejd keep-alive failed: %s", str(e) or type(e).__name__)
+                reached, why = False, str(e) or type(e).__name__
+            if reached and self._away:
+                log.info("Plejd lights are back")
+            elif not reached and not self._away:
+                log.warning("Plejd lights cannot be reached (%s); tried again every minute",
+                            why)
+            self._away = not reached
 
     @contextlib.asynccontextmanager
     async def _reached(self) -> AsyncIterator[None]:
@@ -196,6 +209,8 @@ class PlejdClient:
             "The Plejd lights could NOT be reached over Bluetooth, so they were not changed.",
             final=True,
         )
+        if self._away and not self.connected:
+            raise unreachable
         try:
             async with asyncio.timeout(REACH_SECONDS):
                 if not self.connected:
