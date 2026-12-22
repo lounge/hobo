@@ -4,8 +4,12 @@ The model that takes the commands need not be one that sees, and the ones that d
 slower at the rest. So the picture goes to a model of its own (`[vision] model`), and
 only its answer, as text, to the one that talks.
 
-The last picture each bindle took is kept in memory, never on disk, for "send it to my
-phone" (`taken`): in the command it was taken in, or the one after."""
+It looks through the camera of the bindle that is asked, or of the room named in what
+was said ("what do you see in the bedroom"), from any bindle (`_camera`). Asked from no
+bindle, as the Telegram chat is, the one camera there is, or the room's that is named.
+
+The last picture each asker had taken is kept in memory, never on disk, for "send it to
+my phone" (`taken`): in the command it was taken in, or the one after."""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING
 
 from .config import VisionConfig
+from .heard import room_to_look_in
 from .tools.base import Tool, ToolError, asker, say, turn_number, utterance
 
 if TYPE_CHECKING:
@@ -51,6 +56,10 @@ class Vision:
         # Takes a picture through the bindle of that name; raises LookError. Set by
         # `reach`, or by a stand-in.
         self.see: Callable[[str], Awaitable[bytes]] | None = None
+        # The bindles connected now, by name, each with its room ("" if it has not said)
+        # and whether it has a camera: set by `reach`. Without, as for a stand-in of `see`,
+        # the bindle asked is looked through.
+        self.bindles: Callable[[], dict[str, tuple[str, bool]]] | None = None
         self._sessions: Mapping[str, Session] = {}  # the bindles, once `reach` has them
         self._describe = describe or self._ask_model  # a stand-in, in the pretend home
         # Each bindle's last picture, with the turn it was taken in; and the ones being
@@ -64,6 +73,7 @@ class Vision:
         has them keeps them (`Engine.sessions`)."""
         self._sessions = sessions
         self.see = self._see
+        self.bindles = lambda: {name: (s.room, s.camera) for name, s in sessions.items()}
 
     async def _see(self, bindle: str) -> bytes:
         """A picture through the camera of the bindle that is being talked to."""
@@ -73,9 +83,10 @@ class Vision:
         return await session.look()
 
     async def taken(self) -> tuple[bytes, int] | None:
-        """The picture this bindle took last, and how many of its turns ago: 0 in this one,
-        1 in the one before. None for none, or one older, which is let go of then. One
-        being taken now is waited for."""
+        """The picture last taken for this asker, a bindle or the Telegram chat, through
+        whichever camera, and how many of its turns ago: 0 in this one, 1 in the one
+        before. None for none, or one older, which is let go of then. One being taken now
+        is waited for."""
         who = asker.get()
         if (taking := self._taking.get(who)) is not None:
             try:
@@ -120,13 +131,41 @@ class Vision:
                             final=True) from None
         return answer.strip() or "Nothing could be made out."
 
+    def _camera(self, who: str) -> str:
+        """The bindle to look through for `who`, which asked: the one in the room named in
+        what was said; or its own; or, for an asker that is no bindle (the Telegram chat),
+        the one camera there is. Raises ToolError, saying where the cameras are."""
+        if self.bindles is None:
+            return who
+        bindles = self.bindles()
+        cameras = {name: room for name, (room, camera) in bindles.items() if camera}
+        where = (f" There are cameras in: {', '.join(sorted(set(cameras.values())))}."
+                 if any(cameras.values()) else "")
+        room = room_to_look_in(utterance.get(), {room for room, _ in bindles.values()})
+        if room:
+            if cameras.get(who) == room:  # its own, of two in that room
+                return who
+            if there := [name for name, r in cameras.items() if r == room]:
+                return there[0]
+            raise ToolError(f"There is no camera in the {room}.{where}", final=True)
+        if who in cameras:
+            return who
+        if who in bindles:
+            raise ToolError(f"This bindle has no camera.{where}", final=True)
+        if len(cameras) == 1:
+            return next(iter(cameras))
+        if not cameras:
+            raise ToolError("No bindle with a camera is connected.", final=True)
+        raise ToolError(f"Ask the user which room to look in.{where}", final=True)
+
     async def look(self, question: str | None = "") -> str:
         if self.see is None:
             raise ToolError("There is no camera to look through here.", final=True)
         who = asker.get()
+        bindle = self._camera(who)
         taking = self._taking[who] = asyncio.Event()
         try:
-            picture = await self.see(who)
+            picture = await self.see(bindle)
         except LookError as e:
             raise ToolError(f"Could not look: {e}.", final=True) from None
         else:
@@ -140,7 +179,8 @@ class Vision:
         question = " ".join((utterance.get() or str(question or "")).split())
         question = question or "What do you see?"
         answer = await self._describe(picture, question)
-        log.info("looked (%d kB): %r -> %r", len(picture) // 1000, question, answer)
+        log.info("looked through %s (%d kB): %r -> %r", bindle, len(picture) // 1000,
+                 question, answer)
         return answer
 
     def tools(self) -> list[Tool]:

@@ -60,3 +60,24 @@ CUTS_IN = [
 @pytest.mark.parametrize("text, expected", CUTS_IN)
 def test_what_cuts_in_on_a_reply_and_what_is_carried_on(text, expected):
     assert cuts_in(text) == expected
+
+
+ROOMS = ["Bedroom", "Living Room", "Kitchen", "Hall"]
+
+
+@pytest.mark.parametrize("text, room", [
+    ("What do you see in the bedroom?", "Bedroom"),
+    ("look in the living room", "Living Room"), ("look in the livingroom", "Living Room"),
+    # Typed in the Telegram chat, wrong: the look went through no camera at all.
+    ("tack a picture from the bedrrom camera and send it to me", "Bedroom"),
+    ("is anyone in the kitchen?", "Kitchen"),  # no word for looking: all of it, then
+    # The room of something else said with it is not where to look.
+    ("turn off the bedroom lights and tell me what you see", None),
+    ("what do you see", None), ("what do you see in the attic", None),
+    ("take a picture in the hall", "Hall"), ("look at all of it", None),  # "all" is no hall
+])
+def test_the_room_whose_camera_is_meant(text, room):
+    from hobo.heard import room_to_look_in
+
+    assert room_to_look_in(text, ROOMS) == room
+

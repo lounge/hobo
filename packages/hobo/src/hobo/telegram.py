@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -183,13 +183,18 @@ class Chat:
     conversation of its own, kept for as long as Hobo runs (`assistant_for(BINDLE)`).
 
     One at a time, in the order sent; the next is not asked for until one is answered.
-    Only text, for now: a picture, a voice message or a sticker is answered that it
-    cannot be read. There is no room it is in, so "turn off the lights" is asked "which
-    room?", and `look` finds no camera."""
+    Only text comes in, for now: a picture, a voice message or a sticker is answered that
+    it cannot be read. There is no room it is in, so "turn off the lights" is asked "which
+    room?", and `look` takes the one camera there is, or the room's that is named. What it
+    saw is sent with the picture (`pictures`, `Vision.taken`), unless `send_to_phone` sent
+    it already."""
 
     def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time,
+                 pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None
+                 ) -> None:
         self.bot, self.user, self.assistant_for, self.now = bot, user, assistant_for, now
+        self.pictures = pictures
         self._offset = 0  # the first update not yet taken
         self._answering = False
         self._others: set[object] = set()  # those who wrote to the bot, said in the log
@@ -261,34 +266,45 @@ class Chat:
         to = chat["id"]
         text = message.get("text")
         if not isinstance(text, str) or not text.strip():
-            await self._send(TEXT_ONLY, to)
+            await self._send(TEXT_ONLY, to=to)
             return
         text = text.strip()
         if text.split("@")[0].split()[:1] == ["/start"]:  # pressing Start sends it
-            await self._send(HELLO, to)
+            await self._send(HELLO, to=to)
             return
         sent = message.get("date")
         if not isinstance(sent, int | float) or self.now() - sent > STALE_S:
             log.info("[%s] %r came while Hobo was away: not done", BINDLE, text)
-            await self._send(STALE, to)
+            await self._send(STALE, to=to)
             return
-        await self._send(await self._answer(text, to), to)
+        await self._send(*await self._answer(text, to), to=to)
 
-    async def _answer(self, text: str, to: int) -> str:
-        """The reply to `text`, with "typing" shown meanwhile."""
+    async def _answer(self, text: str, to: int) -> tuple[str, bytes]:
+        """The reply to `text`, with "typing" shown meanwhile; and the picture it looked
+        at, or b"" for none."""
         self._answering = True
         typing = asyncio.create_task(self._typing(to))
         try:
             turn = await self.assistant_for(BINDLE).ask(text)
+            picture = await self._picture(turn)
         except Exception:  # the model server is away, for one
             log.exception("[%s] could not answer %r", BINDLE, text)
-            return BROKE_OFF
+            return BROKE_OFF, b""
         finally:
             typing.cancel()
             self._answering = False
         log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())
         # Nothing said, and something done: the lights going out says it in the home.
-        return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF)
+        return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF), picture
+
+    async def _picture(self, turn) -> bytes:
+        """The picture the turn looked at, to go with what was seen: not one sent already
+        (`send_to_phone`), nor one from the turn before."""
+        done = {call.name for call in turn.calls if call.ok}
+        if not self.pictures or "look" not in done or "send_to_phone" in done:
+            return b""
+        taken = await self.pictures()  # by `asker`, and the turn's number, both this task's
+        return taken[0] if taken and taken[1] == 0 else b""
 
     async def _typing(self, to: int) -> None:
         while True:
@@ -298,8 +314,8 @@ class Chat:
                 pass  # the reply is what matters
             await asyncio.sleep(TYPING_EVERY_S)
 
-    async def _send(self, text: str, to: int) -> None:
+    async def _send(self, text: str, picture: bytes = b"", *, to: int) -> None:
         try:
-            await self.bot.send(text, to)
+            await self.bot.send(text, to, picture)
         except (BotAway, BotRefused, TimeoutError) as e:
             log.warning("[%s] could not send the reply: %s", BINDLE, why(e))

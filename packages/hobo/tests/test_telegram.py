@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from hobo import telegram
-from hobo.llm import BROKE_OFF, Turn
+from hobo.llm import BROKE_OFF, ToolCall, Turn
 from hobo.telegram import (
     HELLO,
     MOST_TEXT,
@@ -88,8 +88,8 @@ def quick(monkeypatch):
 class Assistant:
     """Stands in for a conversation: notes what it is asked, and by whom, and replies."""
 
-    def __init__(self, reply: str = "", fails: bool = False) -> None:
-        self.reply, self.fails = reply, fails
+    def __init__(self, reply: str = "", fails: bool = False, calls=()) -> None:
+        self.reply, self.fails, self.calls = reply, fails, list(calls)
         self.asked: list[str] = []
         self.askers: list[str] = []
         self.chat: Chat | None = None
@@ -103,7 +103,7 @@ class Assistant:
         await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
         if self.fails:
             raise RuntimeError("the model server is away")
-        return Turn(reply=self.reply or f"You said: {text}")
+        return Turn(reply=self.reply or f"You said: {text}", calls=self.calls)
 
 
 def message(update_id: int, text: str | None = "turn on the kitchen lights", sender: int = ME,
@@ -115,12 +115,12 @@ def message(update_id: int, text: str | None = "turn on the kitchen lights", sen
         "chat": {"id": sender if chat == "private" else -100, "type": chat}}}
 
 
-async def chatted(api, assistant: Assistant, *updates: dict) -> Telegram:
+async def chatted(api, assistant: Assistant, *updates: dict, pictures=None) -> Telegram:
     """Run the chat until the stand-in has handed out each of `updates`, in turn."""
     stand_in, address = api
     stand_in.coming += [[u] for u in updates]
     bot = Bot(TOKEN, address)
-    chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5)
+    chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5, pictures=pictures)
     assistant.chat = chat
     running = asyncio.create_task(chat.run())
     try:
@@ -247,4 +247,33 @@ async def test_a_refusal_carries_what_telegram_said(api):
     finally:
         await bot.close()
     assert refused.value.status == 409 and "Conflict" in refused.value.said
+
+
+def _looked(*names: str) -> list[ToolCall]:
+    return [ToolCall(name, {}, "OK", True) for name in names]
+
+
+def _taken(ago: int):
+    """Stands in for `Vision.taken`, as it is asked by the chat: the picture's turn."""
+    async def taken():
+        assert asker.get() == "telegram"
+        return JPEG, ago
+    return taken
+
+
+@pytest.mark.parametrize("calls, ago, photo", [
+    (("look",), 0, True),  # what was seen, under the picture it was seen in
+    (("look", "send_to_phone"), 0, False),  # sent already, with its picture
+    (("get_weather",), 1, False),  # nothing looked at this turn
+])
+async def test_what_was_seen_comes_with_its_picture(api, calls, ago, photo):
+    assistant = Assistant("A red mug on a desk.", calls=_looked(*calls))
+    stand_in = await chatted(api, assistant, message(1, "what do you see in the bedroom"),
+                             pictures=_taken(ago))
+    [(method, sent)] = stand_in.sent()
+    if photo:
+        assert (method, sent["caption"], sent["photo"]) == (
+            "sendPhoto", "A red mug on a desk.", JPEG)
+    else:
+        assert (method, sent["text"]) == ("sendMessage", "A red mug on a desk.")
 

@@ -192,6 +192,13 @@ async def test_hobo_looks_through_the_bindle_that_is_being_talked_to():
     assert await vision.see("kitchen") == JPEG
     with pytest.raises(LookError, match="not connected"):
         await vision.see("bedroom")
+    # And knows the bindles' rooms and cameras, to look through another room's.
+    send = _session()[0].send
+    engine.sessions = {}
+    vision.reach(engine.sessions)
+    engine.sessions["kitchen"] = Session(engine, send, "kitchen", room="Kitchen")
+    engine.sessions["bedroom"] = Session(engine, send, "bedroom", camera=True, room="Bedroom")
+    assert vision.bindles() == {"kitchen": ("Kitchen", False), "bedroom": ("Bedroom", True)}
 
 
 async def test_the_picture_is_kept_for_the_command_it_was_taken_in_and_the_next():
@@ -239,3 +246,64 @@ async def test_the_vision_model_is_told_the_sending_is_done_for_it():
     utterance.set("Take a picture and send the picture to my phone.")
     await vision.look()
     assert "sending it on, is done for you" in model.asked[0]["messages"][0]["content"]
+
+
+def _home(**bindles):
+    """A vision that looks through these bindles, each by name with its room and whether it
+    has a camera; and the bindles looked through, in turn."""
+    vision, seen = _vision(Model())
+    vision.bindles = lambda: dict(bindles)
+    return vision, seen
+
+
+async def _looked(vision, who, said=""):
+    reset = (asker.set(who), utterance.set(said))
+    try:
+        return await vision.look()
+    finally:
+        asker.reset(reset[0])
+        utterance.reset(reset[1])
+
+
+@pytest.mark.parametrize("who, said, through", [
+    ("kitchen", "what do you see", "kitchen"),  # its own
+    ("kitchen", "what do you see in the bedroom", "bedroom"),  # another room's, named
+    ("bedroom", "what do you see in the bedroom", "bedroom"),
+    ("telegram", "take a picture from the bedrrom camera", "bedroom"),
+    ("telegram", "what do you see in the kitchen", "kitchen"),
+])
+async def test_the_camera_is_the_bindles_own_or_the_named_rooms(who, said, through):
+    vision, seen = _home(kitchen=("Kitchen", True), bedroom=("Bedroom", True),
+                         hall=("Hall", False))
+    await _looked(vision, who, said)
+    assert seen == [through]
+
+
+async def test_asked_from_no_bindle_the_one_camera_there_is_looks():
+    # From the Telegram chat, which has no camera of its own: "the bindle is not connected".
+    vision, seen = _home(bedroom=("Bedroom", True), hall=("Hall", False))
+    await _looked(vision, "telegram", "take a picture")
+    assert seen == ["bedroom"]
+    assert await vision.taken() is None  # kept for the one who asked, the chat
+    asker.set("telegram")
+    assert (await vision.taken())[0] == JPEG
+
+
+@pytest.mark.parametrize("bindles, who, said, says", [
+    ({"kitchen": ("Kitchen", True), "bedroom": ("Bedroom", True)}, "telegram",
+     "what do you see", ("Ask the user which room to look in. There are cameras in: "
+                        "Bedroom, Kitchen.")),
+    ({"hall": ("Hall", False), "bedroom": ("Bedroom", True)}, "hall", "what do you see",
+     "This bindle has no camera. There are cameras in: Bedroom."),
+    ({"hall": ("Hall", False), "bedroom": ("Bedroom", True)}, "bedroom",
+     "what do you see in the hall", ("There is no camera in the Hall. There are cameras in: "
+                                    "Bedroom.")),
+    ({"hall": ("Hall", False)}, "telegram", "what do you see",
+     "No bindle with a camera is connected."),
+])
+async def test_where_no_camera_is_meant_it_says_where_there_are(bindles, who, said, says):
+    vision, seen = _home(**bindles)
+    with pytest.raises(ToolError) as refused:
+        await _looked(vision, who, said)
+    assert str(refused.value) == says and refused.value.final and seen == []
+

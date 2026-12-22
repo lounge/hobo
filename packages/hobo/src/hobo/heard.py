@@ -9,7 +9,9 @@ know nothing of a session or a conversation: `pipeline` and `llm` act on them.
 
 from __future__ import annotations
 
+import difflib
 import re
+from collections.abc import Iterable
 
 
 def bare(text: str) -> str:
@@ -257,6 +259,41 @@ def asks_one_thing(text: str) -> bool:
 def asks_to_look(text: str) -> bool:
     """Whether what was said plainly asks for a look through the camera."""
     return bool(LOOKS.search(plain(text)))
+
+
+# Which room's camera a look is through: a room named in what was said, and no other. Not
+# the model's to pass: the plain "what do you see in the bedroom" is looked for here, before
+# the model is asked (`asks_to_look`). In the part of what was said that asks for the look
+# when one does: "turn off the bedroom lights and tell me what you see" is the camera of the
+# bindle asked.
+LOOK_WORDS = re.compile(r"\b(see|seeing|seen|look|looking|camera|cameras|picture|pictures"
+                        r"|photo|photos|pic|snapshot|show|watch|holding|wearing)\b")
+PARTS_SAID = re.compile(r"\b(?:and|then|but|also|plus)\b|[,.;:!?]")
+# A room's name typed wrong in a message ("bedrrom") is taken for it this close, when both
+# are this long at least: "all" is not the hall.
+NAMED_CLOSE = 0.85
+NAMED_LONG = 5
+
+
+def room_to_look_in(text: str, rooms: Iterable[str]) -> str | None:
+    """The one of `rooms` named in what was said, as it is written there, for a look
+    through its camera: "what do you see in the bedroom", "take a picture from the
+    bedrrom camera". None if none is."""
+    names = {re.sub(r"[^a-z0-9]", "", room.lower()): room for room in rooms if room}
+    names.pop("", None)
+    parts = [plain(p) for p in PARTS_SAID.split(text.lower())]
+    parts = [p for p in parts if p]
+    for part in [p for p in parts if LOOK_WORDS.search(p)] or parts:
+        words = part.split()
+        for start in range(len(words)):
+            for length in (3, 2, 1):  # "living room" before "living"
+                said = "".join(words[start:start + length])
+                if said in names:
+                    return names[said]
+                if len(said) >= NAMED_LONG and (close := difflib.get_close_matches(
+                        said, [n for n in names if len(n) >= NAMED_LONG], 1, NAMED_CLOSE)):
+                    return names[close[0]]
+    return None
 
 
 # "Send that to my phone", and nothing else: what to send is the reply before. First in a

@@ -449,7 +449,8 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             if home.telegram:  # not the pretend home, which sends nothing anywhere
                 from .telegram import Chat
 
-                chat = Chat(home.telegram, cfg.telegram.user, engine.assistant_for)
+                chat = Chat(home.telegram, cfg.telegram.user, engine.assistant_for,
+                            pictures=engine.vision.taken if engine.vision else None)
                 engine.elsewhere.append(chat.busy)
                 chatting = asyncio.create_task(supervised("reading Telegram", chat.run))
             try:
