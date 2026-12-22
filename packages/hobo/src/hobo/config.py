@@ -261,6 +261,7 @@ def load_config() -> Config:
         raise ConfigError(f"[{BINDLES}] in {d / 'config.toml'} holds the bindles' own "
                           f"tokens, which go in {d / 'secrets.toml'} (not in git): move "
                           "them there.")
+    _own_tokens(secrets.get(BINDLES, {}), d / "secrets.toml")
 
     def section(cls, name: str):
         values = {}
@@ -361,25 +362,52 @@ def bindle_tokens() -> dict[str, str]:
     """The bindles' own tokens, by their `id`: read anew each time, so that one set up or
     taken away while Hobo runs counts at once.
 
-    While secrets.toml cannot be read (saved with a mistake, or half-written), they are
-    the ones last read. Forgotten, a board's own token was taken for a wrong one, and the
-    board, turned away, stopped until someone unplugged it."""
+    While secrets.toml cannot be read (saved with a mistake, or half-written), or one of
+    them is no token (`_own_tokens`), they are the ones last read. Forgotten, a board's
+    own token was taken for a wrong one, and the board, turned away, stopped until someone
+    unplugged it."""
     path = config_dir() / "secrets.toml"
     try:
-        table = _read(path).get(BINDLES, {})
-        if not isinstance(table, dict):
-            raise ConfigError(f"[{BINDLES}] in {path} is to be a section")
+        tokens = _own_tokens(_read(path).get(BINDLES, {}), path)
     except (OSError, ConfigError) as e:
-        # Not let through: a SystemExit from a bindle's connection would stop Hobo.
+        # Not let through: a SystemExit from a bindle's connection would stop Hobo. Nor is
+        # the rest taken without the one that is wrong: that bindle would be let in by
+        # Hobo's token instead of its own, and a board turned away.
         if _tokens_wrong.get(path) != str(e):
             _tokens_wrong[path] = str(e)
             log.warning("%s; the bindles' own tokens are taken as they were last read "
                         "until it can be", e)
         return dict(_tokens_read.get(path, {}))
     _tokens_wrong.pop(path, None)
-    tokens = {str(k): v for k, v in table.items() if isinstance(v, str) and v}
     _tokens_read[path] = tokens
     return dict(tokens)
+
+
+def _own_tokens(table: object, path: Path) -> dict[str, str]:
+    """[bindles] as `path` has it, each a token a bindle can be let in by. One that is not
+    was passed over, and its bindle let in by Hobo's token instead: a board, which has its
+    own, was turned away, and nothing said why.
+
+    What is wrong is said without the value: one that is all but a token, said in the
+    log, would be on the dashboard's page."""
+    if not isinstance(table, dict):
+        raise ConfigError(f"{BINDLES} in {path} is to be a section: [{BINDLES}]")
+    for bindle, token in table.items():
+        if not isinstance(token, str):
+            wrong = "not in quotes"
+        elif not token.strip():
+            wrong = "empty"
+        elif token != token.strip():
+            # As for [server] token: a copy made by hand of what `hobo-bindle-token`
+            # prints loses the space, and is turned away with nothing to see.
+            wrong = "begins or ends with a space"
+        else:
+            continue
+        raise ConfigError(f"[{BINDLES}] {bindle} in {path} is {wrong}: it is to be that "
+                          "bindle's own token, as a string in quotes. Put it right, or "
+                          f"delete the line and give the bindle a new one (`hobo-bindle-token "
+                          f"{bindle}`, or `hobo-board-setup` for a board).")
+    return {str(k): v for k, v in table.items()}
 
 
 def bindle_rooms() -> dict[str, str]:

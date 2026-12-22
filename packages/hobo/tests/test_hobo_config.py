@@ -108,6 +108,38 @@ def test_a_secrets_file_broken_while_hobo_runs_keeps_the_tokens_and_stops_nothin
         load_config()
 
 
+@pytest.mark.parametrize("secrets, said", [
+    ("[bindles]\nkitchen = 123\n", (r"\[bindles\] kitchen in .*secrets.toml is not in quotes: "
+                                    r".*`hobo-bindle-token kitchen`")),
+    ('[bindles]\nkitchen = ""\n', r"\[bindles\] kitchen in .*secrets.toml is empty"),
+    ('[bindles]\nkitchen = " its own"\n', "begins or ends with a space"),
+    ('[bindles.kitchen]\ntoken = "its own"\n', r"\[bindles\] kitchen .* is not in quotes"),
+    ("bindles = 1\n", r"bindles in .*secrets.toml is to be a section: \[bindles\]"),
+])
+def test_a_bindles_token_that_is_none_is_said_as_hobo_starts(tmp_path, monkeypatch, secrets,
+                                                             said):
+    # Passed over, the bindle was let in by Hobo's token instead: a board, which has its
+    # own, was turned away, and nothing said why.
+    _files(tmp_path, monkeypatch, secrets=secrets)
+    with pytest.raises(ConfigError, match=said) as refused:
+        load_config()
+    assert "its own" not in str(refused.value)  # a token all but right is not shown
+
+
+def test_a_bindles_token_made_wrong_while_hobo_runs_is_said_and_the_last_kept(
+        tmp_path, monkeypatch, caplog):
+    # As for a file that cannot be read: the board that has the token is let in still.
+    from hobo.config import bindle_tokens
+    _files(tmp_path, monkeypatch, secrets='[bindles]\nkitchen = "its own"\n')
+    assert bindle_tokens() == {"kitchen": "its own"}
+    (tmp_path / "secrets.toml").write_text('[bindles]\nkitchen = "its own"\nhall = 42\n')
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            assert bindle_tokens() == {"kitchen": "its own"}
+    assert caplog.text.count("[bindles] hall in") == 1
+    assert "taken as they were last read" in caplog.text
+
+
 def test_the_rooms_of_bindles_are_read_anew_and_a_broken_file_stops_nothing(
         tmp_path, monkeypatch, caplog):
     # Read as each bindle connects, as the tokens are: a board carried to another room
