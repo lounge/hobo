@@ -30,7 +30,7 @@ from .heard import (
 from .llm import BROKE_OFF, Assistant, Thinking
 from .tools.base import asker
 from .tts import Sentences
-from .turns import KEPT_TURNS
+from .turns import KEPT_TURNS, kept_turn
 from .vad import Endpointer
 from .vision import LookError
 
@@ -92,7 +92,6 @@ OWN_VOICE_LAG_SECONDS = 2.0
 LOOK_SECONDS = 8.0  # the longest a bindle is waited for to send a picture it was asked for
 # As much of a tool's result as the dashboard is given: the news is long, and is kept
 # for every one of those turns.
-KEPT_RESULT = 2000
 # How long a board's lights say that a turn went wrong, after it (`WARN_US` in
 # firmware/main/bindle.c), and so the dashboard's ring of each bindle too.
 TROUBLE_SECONDS = 3.0
@@ -1164,26 +1163,17 @@ class Session:
         def f(ms: float | None) -> str:
             return "-" if ms is None else f"{ms:.0f}ms"
 
-        tool_ms = (None if answered.first_tool_at is None
-                   else stt_ms + answered.first_tool_at * 1000)
-        done_ms = None if answered.done_at is None else stt_ms + answered.done_at * 1000
         # Times count from the end of speech detection, which itself comes
         # end_silence_ms after the person stopped talking. The whole of it leaves out the
         # time spent waiting for the bindle to say a long reply: it took no making.
         total_ms = since() - paced_ms
+        kept = kept_turn(self.name, text, answered, stt_ms=stt_ms,
+                         first_audio_ms=first_audio_ms, total_ms=total_ms)
         log.info(
             "[%s] %r -> %s | %r | stt=%s tool=%s done=%s first_audio=%s total=%s "
             "(+%dms endpoint wait)",
             self.name, text, [c.name for c in answered.calls], answered.reply, f(stt_ms),
-            f(tool_ms), f(done_ms), f(first_audio_ms), f(total_ms), e.cfg.vad.end_silence_ms,
+            f(kept["tool_ms"]), f(kept["done_ms"]), f(first_audio_ms), f(total_ms),
+            e.cfg.vad.end_silence_ms,
         )
-        e.turns.append({
-            "at": time.time(), "bindle": self.name, "heard": text, "reply": answered.reply,
-            # The reply as the conversation keeps it, where rude mode said it otherwise.
-            "kept": answered.kept if answered.kept != answered.reply else "",
-            "tools": [{"name": c.name, "ok": c.ok, "arguments": c.arguments,
-                       "result": c.result[:KEPT_RESULT], "ms": c.took * 1000}
-                      for c in answered.calls],
-            "stt_ms": stt_ms, "tool_ms": tool_ms, "done_ms": done_ms,
-            "first_audio_ms": first_audio_ms, "total_ms": total_ms,
-        })
+        e.turns.append(kept)
