@@ -72,6 +72,14 @@ async def test_full_turn_speaks_each_sentence():
     assert [m for m in sent if isinstance(m, bytes)] == [b"Done.", b"Anything else?"]
 
 
+async def test_the_telegram_chat_is_heard_and_spoken_to_by_the_bindles_models():
+    session, _, _ = _session("lights off", "", [])
+    engine = session.engine
+    assert await engine.transcribe(b"pcm") == "lights off"
+    # Sentence by sentence, each in its turn on the voice, as a bindle's reply is.
+    assert await engine.synthesize("Done. Anything else?") == (b"Done.Anything else?", 24000)
+
+
 async def test_a_reply_that_asks_something_is_listened_to_for_its_answer():
     session, sent, assistant = _session("Okay.", "Which room?", ["end", "end", "end"])
     await session.on_wake()

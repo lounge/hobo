@@ -7,16 +7,19 @@ from types import SimpleNamespace as NS
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from hobo import telegram
+from hobo import opus, telegram
 from hobo.llm import BROKE_OFF, ToolCall, Turn
 from hobo.telegram import (
     ABOUT_IT,
     HELLO,
     MOST_TEXT,
+    MOST_VOICE_S,
     NO_PICTURE,
     NO_SIGHT,
+    NOT_HEARD,
     STALE,
     TEXT_ONLY,
+    TOO_LONG,
     Bot,
     BotAway,
     BotRefused,
@@ -30,6 +33,7 @@ TOKEN = "123456:ABC-hobos-own-bot"
 ME = 4242  # the user's Telegram id
 NOW = 1_800_000_000
 JPEG = b"\xff\xd8\xff\xe0 a picture"
+SAID = opus.encode(b"\x00\x01" * 16000, 16000)  # a voice message, a second long
 
 
 class Telegram:
@@ -42,7 +46,8 @@ class Telegram:
         self.answers: list[web.Response] = []
         self.calls: list[tuple[str, dict]] = []
         self.drained = asyncio.Event()
-        self.files = {"big": JPEG}  # what was sent to the bot, by its file id
+        # What was sent to the bot, by its file id.
+        self.files = {"big": JPEG, "said": SAID, "junk": b"no sound in it"}
 
     async def file(self, request: web.Request) -> web.Response:
         if request.match_info["token"] != TOKEN:
@@ -81,7 +86,7 @@ class Telegram:
         return web.json_response({"ok": True, "result": []})
 
     def sent(self) -> list[tuple[str, dict]]:
-        return [(m, f) for m, f in self.calls if m in ("sendMessage", "sendPhoto")]
+        return [(m, f) for m, f in self.calls if m in ("sendMessage", "sendPhoto", "sendVoice")]
 
     def offsets(self) -> list[int]:
         return [f["offset"] for m, f in self.calls if m == "getUpdates"]
@@ -130,6 +135,37 @@ class Assistant:
         return Turn(reply=self.reply or f"You said: {text}", calls=self.calls)
 
 
+class Ears:
+    """Stands in for Whisper and Hobo's voice: hears `said` in what it is given, and says
+    each reply as a second of silence, at 24 kHz; noting whether the chat was busy."""
+
+    def __init__(self, said: str = "turn on the kitchen lights", fails: bool = False) -> None:
+        self.said, self.fails = said, fails
+        self.heard: list[bytes] = []
+        self.spoken: list[str] = []
+        self.busy: list[bool] = []
+        self.chat: Chat | None = None
+
+    async def hear(self, pcm: bytes) -> str:
+        self.heard.append(pcm)
+        self.busy.append(self.chat.busy())
+        await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
+        return self.said
+
+    async def speak(self, text: str) -> tuple[bytes, int]:
+        self.spoken.append(text)
+        await asyncio.sleep(0.05)  # and "recording a voice message"
+        if self.fails:
+            raise RuntimeError("the voice model is away")
+        return b"\x00\x00" * 24000, 24000
+
+
+def said(update_id: int, seconds: int = 1, file_id: str = "said") -> dict:
+    """A voice message, as Telegram gives it."""
+    return message(update_id, text=None, voice={"file_id": file_id, "duration": seconds,
+                                                "mime_type": "audio/ogg"})
+
+
 def message(update_id: int, text: str | None = "turn on the kitchen lights", sender: int = ME,
             chat: str = "private", date: int = NOW, **more) -> dict:
     said = {"text": text} if text is not None else {}
@@ -140,16 +176,20 @@ def message(update_id: int, text: str | None = "turn on the kitchen lights", sen
 
 
 async def chatted(api, assistant: Assistant, *updates: dict, pictures=None,
-                  kept: list | None = None, recorded: list | None = None) -> Telegram:
+                  kept: list | None = None, recorded: list | None = None,
+                  ears: Ears | None = None) -> Telegram:
     """Run the chat until the stand-in has handed out each of `updates`, in turn; noting in
     `kept` each picture sent that is kept for the bindles, and in `recorded` each turn
-    for the dashboard."""
+    for the dashboard. Without `ears` it takes no voice messages."""
     stand_in, address = api
     stand_in.coming += [[u] for u in updates]
     bot = Bot(TOKEN, address)
     chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5, pictures=pictures,
                 keep=(kept if kept is not None else []).append,
-                record=(recorded if recorded is not None else []).append)
+                record=(recorded if recorded is not None else []).append,
+                hear=ears.hear if ears else None, speak=ears.speak if ears else None)
+    if ears:
+        ears.chat = chat
     assistant.chat = chat
     running = asyncio.create_task(chat.run())
     try:
@@ -204,7 +244,7 @@ async def test_someone_else_gets_no_answer(api, caplog):
 @pytest.mark.parametrize("update, answer", [
     (message(1, date=NOW - 3600), STALE),  # came while Hobo was away
     (message(1, text=None, sticker={"file_id": "x"}), TEXT_ONLY),
-    (message(1, text=None, voice={"file_id": "x"}), TEXT_ONLY),
+    (said(1), TEXT_ONLY),  # without Whisper to hear it
     (message(1, text=None, photo=[{"file_id": "big", "width": 800, "height": 600}]),
      NO_SIGHT),  # and no [vision] model to look with
     (message(1, text="/start"), HELLO),  # pressing Start
@@ -270,6 +310,24 @@ async def test_a_picture_goes_with_its_caption_or_before_a_long_text(api):
     assert (m1, first["chat_id"], first["caption"], first["photo"]) == (
         "sendPhoto", str(ME), "A red mug.", JPEG)
     assert (m2, "caption" in second, m3) == ("sendPhoto", False, "sendMessage")
+    assert after["text"] == ("x " * 600).strip()
+
+
+async def test_a_voice_message_goes_with_its_caption_or_before_a_long_text(api):
+    stand_in, address = api
+    bot = Bot(TOKEN, address)
+    try:
+        await bot.send("Done.", ME, voice=SAID, seconds=2.4)
+        await bot.send("x " * 600, ME, JPEG, voice=SAID, seconds=0.2)
+    finally:
+        await bot.close()
+    [(m1, first), (m2, photo), (m3, second), (m4, after)] = stand_in.sent()
+    assert (m1, first["caption"], first["voice"], first["duration"]) == (
+        "sendVoice", "Done.", SAID, "2")
+    # The picture, then the voice under which the words go, here too long to.
+    assert (m2, "caption" in photo, m3, "caption" in second, m4) == (
+        "sendPhoto", False, "sendVoice", False, "sendMessage")
+    assert second["duration"] == "1"  # Telegram shows no voice message 0 s long
     assert after["text"] == ("x " * 600).strip()
 
 
@@ -361,6 +419,46 @@ async def test_a_picture_sent_is_looked_at_and_answered_in_words(api, caption, a
     assert [(m, f["text"]) for m, f in stand_in.sent()] == [
         ("sendMessage", "A Toyota's steering wheel, on a grey day.")]
     assert shown.get() == b""  # for that turn alone
+
+
+async def test_a_voice_message_is_heard_and_answered_in_hobos_voice(api):
+    # "Voice messages, by Hobo's own speech-to-text"
+    ears, recorded, assistant = Ears(), [], Assistant()
+    stand_in = await chatted(api, assistant, said(1), ears=ears, recorded=recorded)
+    assert abs(len(ears.heard[0]) - 2 * 16000) < 800  # a second, at the 16 kHz Whisper hears
+    assert assistant.asked == ["turn on the kitchen lights"]
+    assert ears.spoken == ["You said: turn on the kitchen lights"]
+    # Busy for all of it, Whisper's and the voice's part too: `Engine.idle`.
+    assert ears.busy == [True] and assistant.busy == [True]
+    [(method, sent)] = stand_in.sent()
+    assert (method, sent["voice"][:4], sent["duration"]) == ("sendVoice", b"OggS", "1")
+    # With the words under it, and what was heard over them: a mishearing is seen.
+    assert sent["caption"] == (
+        "Heard: turn on the kitchen lights\n\nYou said: turn on the kitchen lights")
+    shown = [f["action"] for m, f in stand_in.calls if m == "sendChatAction"]
+    assert "typing" in shown and "record_voice" in shown
+    assert [turn["heard"] for turn in recorded] == ["turn on the kitchen lights"]
+
+
+@pytest.mark.parametrize("voice, ears, answer, listened", [
+    (said(1, seconds=MOST_VOICE_S + 1), Ears(), TOO_LONG, False),  # not even fetched
+    (said(1, file_id="gone"), Ears(), NOT_HEARD, False),  # Telegram has it no longer
+    (said(1, file_id="junk"), Ears(), NOT_HEARD, False),  # no sound in it
+    (said(1), Ears(said=""), NOT_HEARD, True),  # silence
+])
+async def test_a_voice_message_that_cannot_be_heard_is_said_so(api, voice, ears, answer,
+                                                              listened):
+    assistant, recorded = Assistant(), []
+    stand_in = await chatted(api, assistant, voice, ears=ears, recorded=recorded)
+    assert assistant.asked == [] and recorded == []
+    assert [(m, f["text"]) for m, f in stand_in.sent()] == [("sendMessage", answer)]
+    assert bool(ears.heard) == listened
+
+
+async def test_a_reply_that_cannot_be_said_goes_in_writing(api):
+    stand_in = await chatted(api, Assistant("Done."), said(1), ears=Ears(fails=True))
+    assert [(m, f["text"]) for m, f in stand_in.sent()] == [
+        ("sendMessage", "Heard: turn on the kitchen lights\n\nDone.")]
 
 
 async def test_a_picture_that_cannot_be_had_is_said_so(api):

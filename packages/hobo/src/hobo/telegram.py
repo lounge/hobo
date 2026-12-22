@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
+from . import opus
 from .llm import BROKE_OFF
 from .tools.base import asker, shown
 from .turns import kept_turn
@@ -47,9 +48,16 @@ MOST_CAPTION = 1024  # under a picture
 # "turn on the lights", sent three hours ago, is not meant now.
 STALE_S = 60
 STALE = "I was away when this came, so I did not do it. Say it again if you still want it."
-TEXT_ONLY = "I can only read text and pictures for now."
+TEXT_ONLY = "I can only take text, pictures and voice messages."
 NO_SIGHT = "I cannot look at pictures: Hobo has no [vision] model set."
 NO_PICTURE = "I could not get the picture from Telegram. Send it again?"
+NOT_HEARD = "I could not make out the voice message. Say it again, or write it?"
+# A voice message longer than this is not heard: it is a command, not a talk, and Whisper is
+# the bindles' too, one at a time (`Engine.transcribe`), who would wait for all of it.
+MOST_VOICE_S = 60
+TOO_LONG = "That voice message is too long for me: say it in under a minute."
+# What was heard of a voice message, over the reply: a mishearing is seen at once.
+HEARD = "Heard: {}"
 # What a picture sent without a word is asked.
 ABOUT_IT = "What is this?"
 # The size of a picture sent that is looked at, the longest side at most: the largest
@@ -158,8 +166,8 @@ class Bot:
                                 allowed_updates=["message"])
 
     async def file(self, file_id: str) -> bytes:
-        """The file of that id, sent to the bot (a picture): up to 20 MB, as the Bot API
-        gives them. Raises BotRefused, BotAway or TimeoutError."""
+        """The file of that id, sent to the bot (a picture, a voice message): up to
+        20 MB, as the Bot API gives them. Raises BotRefused, BotAway or TimeoutError."""
         found = await self._call("getFile", file_id=file_id)
         path = found.get("file_path") if isinstance(found, dict) else None
         if not path:
@@ -173,30 +181,44 @@ class Bot:
         except aiohttp.ClientError as e:
             raise self._away(e) from None
 
-    async def typing(self, chat: int) -> None:
-        await self._call("sendChatAction", chat_id=chat, action="typing")
+    async def typing(self, chat: int, action: str = "typing") -> None:
+        """Show the chat that Hobo is at work: "typing", or "record_voice" while it
+        makes a voice message."""
+        await self._call("sendChatAction", chat_id=chat, action=action)
 
-    async def send(self, text: str, to: int | str, picture: bytes = b"") -> None:
-        """Send `text` to the chat `to`, and the picture before it, if there is one, with
-        the text as its caption when that fits. A text too long for one message goes as
-        more than one."""
+    async def send(self, text: str, to: int | str, picture: bytes = b"",
+                   voice: bytes = b"", seconds: float = 0) -> None:
+        """Send `text` to the chat `to`, and before it the picture and the voice message
+        (Ogg Opus, `seconds` long), if there are, the text as the caption of the last of
+        them when it fits. A text too long for one message goes as more than one."""
+        caption = text if len(text) <= MOST_CAPTION else ""
         if picture:
             from .vision import picture_type
 
-            caption = text if len(text) <= MOST_CAPTION else ""
-            form = aiohttp.FormData()
-            form.add_field("chat_id", str(to))
-            if caption:
-                form.add_field("caption", caption)
             png = picture_type(picture) == "image/png"
-            form.add_field("photo", picture, filename="hobo.png" if png else "hobo.jpg",
-                           content_type="image/png" if png else "image/jpeg")
-            await self._call("sendPhoto", form=form)
-            if caption:
-                return
+            await self._upload("sendPhoto", to, "" if voice else caption, "photo", picture,
+                               "hobo.png" if png else "hobo.jpg",
+                               "image/png" if png else "image/jpeg")
+        if voice:
+            # Its length as Telegram shows it, which it may not read from the file.
+            await self._upload("sendVoice", to, caption, "voice", voice, "hobo.ogg",
+                               "audio/ogg", duration=str(max(1, round(seconds))))
+        if (picture or voice) and caption:
+            return
         for piece in _pieces(text):
             await self._call("sendMessage", chat_id=to, text=piece,
                              link_preview_options={"is_disabled": True})
+
+    async def _upload(self, method: str, to: int | str, caption: str, field: str,
+                      data: bytes, name: str, kind: str, **more: str) -> None:
+        form = aiohttp.FormData()
+        form.add_field("chat_id", str(to))
+        if caption:
+            form.add_field("caption", caption)
+        for key, value in more.items():
+            form.add_field(key, value)
+        form.add_field(field, data, filename=name, content_type=kind)
+        await self._call(method, form=form)
 
     async def close(self) -> None:
         if self._session is not None:
@@ -219,12 +241,14 @@ class Chat:
 
     One at a time, in the order sent; the next is not asked for until one is answered.
     Text comes in, and pictures, with what is asked of them as their caption ("what is
-    this?"), which `look` looks at (`shown`); a voice message or a sticker is answered that
-    it cannot be read. There is no room it is in, so "turn off the lights" is asked "which
-    room?", and `look` takes the one camera there is, or the room's that is named. What it
-    saw through a camera is sent with the picture (`pictures`, `Vision.taken`), unless
-    `send_to_phone` sent it already. `pictures` is None where Hobo cannot see. Each
-    picture sent is also kept (`keep`, `Vision.keep_sent`), for a bindle to ask about.
+    this?"), which `look` looks at (`shown`), and voice messages, heard by the bindles'
+    Whisper (`hear`) and answered in Hobo's voice (`speak`), with what was heard and the
+    reply written under it; a sticker is answered that it cannot be read. There is no room
+    it is in, so "turn off the lights" is asked "which room?", and `look` takes the one
+    camera there is, or the room's that is named. What it saw through a camera is sent
+    with the picture (`pictures`, `Vision.taken`), unless `send_to_phone` sent it already.
+    `pictures` is None where Hobo cannot see. Each picture sent is also kept (`keep`,
+    `Vision.keep_sent`), for a bindle to ask about.
 
     Each turn answered goes to `record` (`Engine.turns`), as a bindle's does, for the
     dashboard, which also shows the chat beside the bindles (`Engine.chat`), with
@@ -236,9 +260,15 @@ class Chat:
                  now: Callable[[], float] = time.time,
                  pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None,
                  keep: Callable[[bytes], None] = lambda picture: None,
-                 record: Callable[[dict], None] = lambda turn: None) -> None:
+                 record: Callable[[dict], None] = lambda turn: None,
+                 hear: Callable[[bytes], Awaitable[str]] | None = None,
+                 speak: Callable[[str], Awaitable[tuple[bytes, int]]] | None = None) -> None:
+        """`hear` is what was said in 16 kHz PCM (`Engine.transcribe`), and `speak` text
+        in Hobo's voice, as PCM and its rate (`Engine.synthesize`); without `hear` a voice
+        message is not taken, and without `speak` it is answered in writing."""
         self.bot, self.user, self.assistant_for, self.now = bot, user, assistant_for, now
         self.pictures, self.keep, self.record = pictures, keep, record
+        self.hear, self.speak = hear, speak
         self._offset = 0  # the first update not yet taken
         self._answering = False
         self._others: set[object] = set()  # those who wrote to the bot, said in the log
@@ -317,12 +347,13 @@ class Chat:
             return
         to = chat["id"]
         photo = message.get("photo")
+        voice = message.get("voice") if self.hear else None
         text = message.get("caption" if photo else "text")
         text = text.strip() if isinstance(text, str) else ""
         if photo and not self.pictures:
             await self._send(NO_SIGHT, to=to)
             return
-        if not photo and not text:
+        if not photo and not voice and not text:
             await self._send(TEXT_ONLY, to=to)
             return
         if text.split("@")[0].split()[:1] == ["/start"]:  # pressing Start sends it
@@ -333,7 +364,19 @@ class Chat:
             log.info("[%s] %r came while Hobo was away: not done", BINDLE, text)
             await self._send(STALE, to=to)
             return
+        self._answering = True  # from hearing it to the reply sent: Whisper and the voice too
+        try:
+            await self._do(to, text, photo, voice)
+        finally:
+            self._answering = False
+
+    async def _do(self, to: int, text: str, photo: list | None, voice: dict | None) -> None:
+        """Answer what was sent, in writing, or in Hobo's voice to a voice message."""
         begun = time.perf_counter()
+        if voice:
+            text = await self._heard(voice, to)
+            if not text:
+                return
         picture = b""
         if photo:
             try:
@@ -345,19 +388,61 @@ class Chat:
             self.keep(picture)
         asked = time.perf_counter()
         reply, back, turn = await self._answer(text or ABOUT_IT, to, picture)
-        await self._send(reply, back, to=to)
+        if voice:
+            spoken, seconds = await self._spoken(reply, to)
+            await self._send(f"{HEARD.format(text)}\n\n{reply}", back, spoken, seconds, to=to)
+        else:
+            await self._send(reply, back, to=to)
         if turn is not None:  # as a bindle's, one that broke is in the log alone
             self.record(kept_turn(
                 BINDLE, f"(a picture) {text}".strip() if photo else text, turn, reply=reply,
                 stt_ms=(asked - begun) * 1000, first_audio_ms=None,
                 total_ms=(time.perf_counter() - begun) * 1000, chat=True))
 
+    async def _heard(self, voice: dict, to: int) -> str:
+        """What was said in the voice message, or "" where nothing could be made of it,
+        which is said in the chat."""
+        if (voice.get("duration") or 0) > MOST_VOICE_S:
+            await self._send(TOO_LONG, to=to)
+            return ""
+        typing = asyncio.create_task(self._typing(to))  # it takes a second or two
+        try:
+            sound = await self.bot.file(voice["file_id"])
+        except (BotAway, BotRefused, TimeoutError, KeyError, TypeError) as e:
+            log.warning("[%s] could not get the voice message: %s", BINDLE, e or "no answer")
+            sound = b""
+        try:
+            text = sound and await self.hear(await asyncio.to_thread(opus.decode, sound))
+        except Exception as e:  # noqa: BLE001 - no sound in it, or Whisper failed
+            log.warning("[%s] could not hear the voice message: %s", BINDLE, e)
+            text = ""
+        finally:
+            typing.cancel()
+        text = text.strip() if isinstance(text, str) else ""
+        if not text:  # silence, or what could not be had
+            await self._send(NOT_HEARD, to=to)
+        return text
+
+    async def _spoken(self, reply: str, to: int) -> tuple[bytes, float]:
+        """The reply as a voice message, and how long it is; b"" where it cannot be made,
+        and the reply goes in writing alone."""
+        if self.speak is None:
+            return b"", 0
+        recording = asyncio.create_task(self._typing(to, "record_voice"))
+        try:
+            pcm, rate = await self.speak(reply)
+            return await asyncio.to_thread(opus.encode, pcm, rate), len(pcm) / 2 / rate
+        except Exception as e:  # noqa: BLE001 - the words still go
+            log.warning("[%s] could not say the reply: %s", BINDLE, e)
+            return b"", 0
+        finally:
+            recording.cancel()
+
     async def _answer(self, text: str, to: int,
                       sent: bytes = b"") -> tuple[str, bytes, Turn | None]:
         """The reply to `text`, and to the picture `sent` with it, if any, with "typing"
         shown meanwhile; the picture it looked at through a camera, or b"" for none; and
         the turn, or None where it broke."""
-        self._answering = True
         typing = asyncio.create_task(self._typing(to))
         showing = shown.set(sent)  # for `look`, in the tools' tasks, which copy it
         try:
@@ -371,7 +456,6 @@ class Chat:
         finally:
             shown.reset(showing)
             typing.cancel()
-            self._answering = False
         log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())
         # Nothing said, and something done: the lights going out says it in the home.
         return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF), picture, turn
@@ -385,16 +469,17 @@ class Chat:
         taken = await self.pictures()  # by `asker`, and the turn's number, both this task's
         return taken[0] if taken and taken[1] == 0 else b""
 
-    async def _typing(self, to: int) -> None:
+    async def _typing(self, to: int, action: str = "typing") -> None:
         while True:
             try:
-                await self.bot.typing(to)
+                await self.bot.typing(to, action)
             except (BotAway, BotRefused, TimeoutError):
                 pass  # the reply is what matters
             await asyncio.sleep(TYPING_EVERY_S)
 
-    async def _send(self, text: str, picture: bytes = b"", *, to: int) -> None:
+    async def _send(self, text: str, picture: bytes = b"", voice: bytes = b"",
+                    seconds: float = 0, *, to: int) -> None:
         try:
-            await self.bot.send(text, to, picture)
+            await self.bot.send(text, to, picture, voice, seconds)
         except (BotAway, BotRefused, TimeoutError) as e:
             log.warning("[%s] could not send the reply: %s", BINDLE, why(e))

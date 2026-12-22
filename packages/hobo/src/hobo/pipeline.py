@@ -202,6 +202,20 @@ class Engine:
             self._assistants[bindle] = self.new_assistant()
         return self._assistants[bindle]
 
+    async def transcribe(self, pcm: bytes) -> str:
+        """What was said in 16 kHz 16-bit mono PCM, by the model the bindles are heard by,
+        in its turn: for a voice message to the Telegram chat."""
+        return await exclusive(self.stt_lock, self.stt.transcribe, pcm)
+
+    async def synthesize(self, text: str) -> tuple[bytes, int]:
+        """`text` in Hobo's voice, and its rate: 16-bit mono PCM, made sentence by
+        sentence, each in its turn on the voice model, so that a bindle's reply need not
+        wait for all of a long one. For the Telegram chat's reply to a voice message."""
+        sentences = Sentences()
+        pieces = [await exclusive(self.tts_lock, self.tts.synthesize, sentence)
+                  for sentence in [*sentences.feed(text), *sentences.flush()]]
+        return b"".join(pieces), self.tts.sample_rate
+
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to, nor anything else
         answered (`chat`)."""

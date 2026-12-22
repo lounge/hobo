@@ -453,7 +453,8 @@ async def serve(cfg: Config, dry_run: bool) -> None:
                 chat = Chat(home.telegram, cfg.telegram.user, engine.assistant_for,
                             pictures=vision.taken if vision else None,
                             keep=vision.keep_sent if vision else lambda picture: None,
-                            record=engine.turns.append)
+                            record=engine.turns.append, hear=engine.transcribe,
+                            speak=engine.synthesize)
                 engine.chat = chat  # for `Engine.idle`, and the dashboard
                 chatting = asyncio.create_task(supervised("reading Telegram", chat.run))
             try:
