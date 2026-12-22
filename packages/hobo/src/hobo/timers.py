@@ -236,6 +236,7 @@ class Timers:
         self._changed = asyncio.Event()
         # Those that could not be rung, and when (time.monotonic()): see `RETRY_S`.
         self._unrung: dict[Timer, float] = {}
+        self._connected = 0  # how many times a bindle has connected (`retry`)
         self._load()
 
     def _load(self) -> None:
@@ -271,6 +272,7 @@ class Timers:
 
     def retry(self) -> None:
         """Try again to ring those that have run out: a bindle has connected."""
+        self._connected += 1
         self._unrung.clear()
         self._changed.set()
 
@@ -378,7 +380,15 @@ class Timers:
                             self.did(timer, f"I did not {timer.command}: that was for "
                                             f"{_clock(timer)}, and it is too late now.")
                     ringing[timer] = task = asyncio.create_task(self._ring(timer))
-                    task.add_done_callback(lambda _, t=timer: ringing.pop(t, None))
+
+                    def rung(_, timer=timer) -> None:
+                        ringing.pop(timer, None)
+                        # Looked at again once it is over: one that could not be rung is
+                        # still due, to be tried again when `_ring` says. With nothing
+                        # else set, it waited for whatever came next to wake this.
+                        self._changed.set()
+
+                    task.add_done_callback(rung)
                 now = self.now().timestamp()
                 ahead = [t.due - now for t in self.timers if t.due > now]
                 ahead += [w for t in self._unrung if (w := self._waits(t)) and self.has(t)]
@@ -395,8 +405,13 @@ class Timers:
         # ran out.
         if not self.has(timer):
             return
+        connected = self._connected
         if not await self._rang(timer):
-            self._unrung[timer] = time.monotonic()
+            # Not if a bindle connected as it was rung, as one does that comes back in
+            # place of the connection it was rung on (`Session.close`): tried again on that
+            # one at once, and not a minute later.
+            if self._connected == connected:
+                self._unrung[timer] = time.monotonic()
             return
         self._unrung.pop(timer, None)
         if self.has(timer):

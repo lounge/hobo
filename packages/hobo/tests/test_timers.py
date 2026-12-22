@@ -276,6 +276,48 @@ async def test_a_timer_nobody_could_be_told_of_is_kept_until_a_bindle_is_there()
     running.cancel()
 
 
+async def test_one_whose_bindle_came_back_as_it_rang_is_rung_again_at_once():
+    # It rang on the bindle's old connection, which its new one closed (`Session.close`):
+    # that ring came to nothing after the bindle had connected, and it waited a minute.
+    timers = Timers()
+    rang, came_back = [], asyncio.Event()
+
+    async def ring(timer):
+        rang.append(timer.label())
+        if len(rang) == 1:
+            await came_back.wait()
+            return False  # its connection was closed under it
+        return True
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await _until(lambda: rang)
+    timers.retry()  # the bindle connects anew
+    came_back.set()
+    await _until(lambda: not timers.timers)
+    assert rang == ["egg timer", "egg timer"]
+    running.cancel()
+
+
+async def test_one_that_could_not_be_rung_is_tried_again_by_itself(monkeypatch):
+    # With nothing else set, nothing woke the ringing to look at it again.
+    monkeypatch.setattr("hobo.timers.RETRY_S", 0.05)
+    timers = Timers()
+    rang = []
+
+    async def ring(timer):
+        rang.append(timer.label())
+        return len(rang) > 1
+
+    timers.ring = ring
+    running = asyncio.create_task(timers.run())
+    await timers.set_timer(seconds=0.01, name="egg")
+    await _until(lambda: not timers.timers)
+    assert rang == ["egg timer", "egg timer"]
+    running.cancel()
+
+
 async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(monkeypatch):
     # "Cancel the alarm", said in the kitchen as the bedroom's rang: it rang on there for
     # `alarm_minutes`. Rung by the real session, which says it unasked.

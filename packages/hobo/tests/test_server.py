@@ -11,6 +11,8 @@ import pytest
 import websockets
 from hobo import server, tls
 from hobo.config import Config, bindle_token, bindle_tokens
+from hobo.devices import fake_home
+from hobo.llm import Assistant
 from hobo.pipeline import Engine
 from hobo.server import MOST_UNKNOWN, Door, handle, listen
 from protocol import Msg, encode
@@ -242,6 +244,81 @@ async def test_a_second_bindle_of_the_same_name_is_said_to_need_its_own(caplog):
     for task in (first, second):
         task.cancel()
     await asyncio.gather(first, second, return_exceptions=True)
+
+
+class Speaks(StaysOpen):
+    """Stays connected, and keeps the audio Hobo sends it as it is."""
+
+    async def send(self, message):
+        self.sent.append(message if isinstance(message, bytes) else json.loads(message))
+
+
+class ModelServer:
+    """Stands in for the model server: each request that streams is answered with the
+    next of `answers`, a list of chunks, or never, for None. The warm-up gets nothing."""
+
+    def __init__(self, *answers):
+        self.answers, self.requests = list(answers), []
+        self.chat = NS(completions=NS(create=self.create))
+
+    async def create(self, **request):
+        if not request.get("stream"):
+            return NS(choices=[])
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+
+        async def stream():
+            if answer is None:
+                await asyncio.Event().wait()
+            for chunk in answer:
+                yield chunk
+
+        return stream()
+
+
+def _chunk(content=None, tool_calls=None):
+    return NS(choices=[NS(delta=NS(content=content, tool_calls=tool_calls))])
+
+
+async def test_a_bindle_come_back_stops_what_its_old_connection_was_doing():
+    # Back on Wi-Fi before its old connection was found to have gone. The old one's turn
+    # ran on: the new one's first command waited for it, for as long as the model server
+    # took to answer, and the conversation was told of an exchange nobody heard.
+    home, actions = fake_home()
+    lights_off = NS(index=0, id="a", function=NS(
+        name="set_lights", arguments='{"target": "kitchen", "on": false}'))
+    model = ModelServer([_chunk(tool_calls=[lights_off])], None, [_chunk("It is ten.")])
+    engine = _engine()
+    assistant = Assistant(engine.cfg.llm, home.tools, home.description, client=model)
+    heard = iter(["kitchen off", "what time is it"])
+    engine.stt = NS(transcribe=lambda pcm: next(heard))
+    engine.tts = NS(sample_rate=24000, synthesize=lambda text: text.encode())
+    engine.new_endpointer = lambda: NS(audio=b"pcm", feed=lambda pcm: "end")
+    engine.new_assistant = lambda: assistant
+    command = (encode(Msg.HELLO, id="kitchen"), encode(Msg.WAKE, turn=1), b"pcm")
+    old, new = Speaks(*command), Speaks(*command)
+    connections = [asyncio.create_task(handle(old, engine))]
+    try:
+        async with asyncio.timeout(2):
+            while len(model.requests) < 2:  # the light is off, and the reply never comes
+                await asyncio.sleep(0.001)
+            turn = engine.sessions["kitchen"]._turn.task
+            connections.append(asyncio.create_task(handle(new, engine)))
+            while not any(isinstance(m, dict) and m["type"] == "speak_end" for m in new.sent):
+                await asyncio.sleep(0.001)
+        assert turn.cancelled() and b"It is ten." in new.sent
+        assert [m["type"] for m in old.sent if isinstance(m, dict)] == [
+            "ready", "listening_end", "transcript"]
+        assert actions == [("set_state", "Kitchen", {"on": False})]
+        # What the old turn did is kept, its call with its result, as at "stop".
+        asked = model.requests[-1]["messages"]
+        assert [m["role"] for m in asked] == [
+            "system", "user", "assistant", "tool", "assistant", "user"]
+        assert asked[3]["content"] == "OK: Kitchen (room) on=False"
+    finally:
+        for task in connections:
+            task.cancel()
+        await asyncio.gather(*connections, return_exceptions=True)
 
 
 async def test_the_picture_after_an_image_message_is_not_taken_for_audio():

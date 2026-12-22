@@ -381,7 +381,8 @@ class Session:
 
     @property
     def closed(self) -> bool:
-        """Whether the bindle has gone: what is still to be said, its next connection says."""
+        """Whether the bindle has gone, or come back under a newer connection (`close`):
+        what is still to be said, its next connection says."""
         return self._closed
 
     def _enter(self, phase: Phase) -> None:
@@ -778,6 +779,12 @@ class Session:
         await self.send(pcm)
 
     async def close(self) -> None:
+        """The bindle has gone, or a newer connection of its name has taken this one's
+        place (`server.handle`). The turn that runs is stopped as a "stop" stops it: what
+        its tools did is kept in the conversation, each call with its result
+        (`Assistant.ask`). Left to run, the old connection's turn kept the conversation
+        to itself: the new one's first command waited for it, and then found an exchange
+        in it that nobody had heard."""
         self._closed = True
         self._let_go()
         self._changes()

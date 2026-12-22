@@ -172,13 +172,19 @@ async def handle(ws, engine: Engine, door: Door | None = None,
     await ws.send(encode(Msg.READY))
     log.info("[%s] connected%s%s", name, f", in {room}" if room else "",
              f" ([rooms]: it says {said or 'none'})" if room != said else "")
-    if name in engine.sessions:
+    replaced = engine.sessions.get(name)
+    if replaced is not None:
         # The newer is the one asked for pictures and given timers. Right for a bindle
         # come back before its old connection was found to have gone; for two of one
         # name it is whichever came last.
         log.warning("[%s] connected while a bindle of that name already was: if it is "
                     "another one, give each its own `id` under [bindle]", name)
     engine.sessions[name] = session
+    if replaced is not None:
+        # What the old one was doing is stopped, as a "stop" stops it, and what it still
+        # had to say unasked goes to this one (`Session.close`). Its connection is left
+        # open: two of one name, each closing the other's, would never stop coming back.
+        await replaced.close()
     if engine.timers:
         engine.timers.retry()  # one that ran out with no bindle to say so is said now
     image_next = False  # the next binary frame is the picture an `image` announced
