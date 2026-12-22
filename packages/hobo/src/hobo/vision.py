@@ -195,7 +195,13 @@ class Vision:
         except LookError as e:
             raise ToolError(f"Could not look: {e}.", final=True) from None
         else:
-            self._taken[who] = (turn_number.get(), picture)
+            if sent:
+                # Not the camera's, for `send_to_phone`: "take a picture and send it to me",
+                # with the model calling that alone, sent the user's own picture back. Nor
+                # is the camera's before it what "send that to my phone" now means.
+                self._taken.pop(who, None)
+            else:
+                self._taken[who] = (turn_number.get(), picture)
         finally:
             if self._taking.get(who) is taking:
                 del self._taking[who]

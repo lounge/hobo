@@ -12,7 +12,8 @@ page or article it was about, if it was about one (`Info.read_last`).
 
 The picture the camera took (`Vision.taken`) goes too: one taken in this command ("take a
 picture and send it to my phone"), or in the one before, when "that" points at what was
-seen or a picture is asked for by name.
+seen or a picture is asked for by name. Not one from before when a new one is asked for
+("take a picture"): it was sent as if just taken.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ log = logging.getLogger(__name__)
 # A picture asked for by name: "send the picture to my phone".
 PICTURE_WORDS = re.compile(r"\b(picture|photo|photograph|pic|image|snapshot|selfie)s?\b",
                            re.IGNORECASE)
+# A new picture asked for: "take a picture and send it to me", "snap a photo".
+TAKE_WORDS = re.compile(r"\b(take|snap|grab|shoot)\b", re.IGNORECASE)
 # Passed as the text, these mean the reply before: "send that to my phone".
 POINTING = {"that", "this", "it", "the answer", "your answer", "the last answer",
             "your last answer", "the reply", "the recipe", "the link", "the article"}
@@ -59,6 +62,9 @@ class Phone:
                                 "again.")
             return b"", 0
         picture, ago = taken
+        if ago and asked and TAKE_WORDS.search(utterance.get()):
+            raise ToolError("That picture was taken before: call look for a new one, then "
+                            "send_to_phone again.")
         return (picture, ago) if ago == 0 or pointing or asked else (b"", 0)
 
     async def send_to_phone(self, text: str = "") -> str:

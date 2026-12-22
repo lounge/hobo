@@ -337,6 +337,19 @@ async def test_a_picture_sent_from_the_phone_is_looked_at_from_any_bindle(said):
     assert seen == ["kitchen"]
 
 
+async def test_a_picture_sent_looked_at_is_not_the_cameras_to_send():
+    # "Take a picture and send it to me" after "what was in the photo I sent?", with the
+    # model calling send_to_phone alone: the user's own picture was sent back to them.
+    vision, _ = _home(kitchen=("Kitchen", True))
+    asker.set("kitchen")
+    turn_number.set(1)
+    await _looked(vision, "kitchen", "what do you see")
+    vision.keep_sent(PNG)
+    turn_number.set(2)
+    await _looked(vision, "kitchen", "what was in the photo I sent?")
+    assert await vision.taken() is None  # neither it, nor the camera's from before
+
+
 async def test_a_picture_sent_is_let_go_of_after_an_hour():
     vision, seen = _home(kitchen=("Kitchen", True))
     with pytest.raises(ToolError, match="No picture has been sent"):  # none yet

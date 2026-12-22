@@ -76,6 +76,16 @@ async def test_a_picture_asked_for_with_none_taken_has_the_model_look_first():
     assert not refused.value.final
 
 
+async def test_a_new_picture_asked_for_is_never_one_from_before():
+    # "Take a picture and send it to me", with send_to_phone called alone: the picture of
+    # the command before was sent as if just taken.
+    with pytest.raises(ToolError, match="call look") as refused:
+        await sent_with("take a picture and send it to me", ago=1)
+    assert not refused.value.final
+    assert await sent_with("send me that picture", ago=1) == [
+        ("A red mug on a desk.", ME, JPEG)]
+
+
 async def test_that_is_the_reply_before_as_it_was_given():
     sent = Messages()
     answered.set("Pasta carbonara: 200 g spaghetti, 2 eggs, 50 g pecorino.")
