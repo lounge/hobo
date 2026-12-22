@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock_time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import icalendar
 import recurring_ical_events
@@ -47,6 +47,11 @@ REFRESH_S = 300  # the copy is read anew this often...
 # ...by the clock on the wall, looked at this often: asyncio's waits stand still while the
 # Mac sleeps, and five minutes of waiting could be hours.
 LOOK_EVERY_S = 15
+# After the copy could not be read, the next try waits this long, twice as long after each
+# that fails in a row, up to `REFRESH_S`. At midnight, with iCloud away, the new day was
+# asked for at every look at the clock. iCloud answering anything else (a question, an
+# event added) ends the wait: the new day is read at the next look.
+RETRY_S = 30
 FRESH_S = 600  # a copy older than this is not answered from
 WAIT_S = 10  # the longest one request to iCloud is waited for
 MOST = 30  # events in one answer; the others are counted
@@ -200,8 +205,14 @@ class ICloud:
         headers = {"Content-Type": kind, **headers}
         if depth is not None:
             headers["Depth"] = depth
-        # Redirects followed here: `requests` drops the password on one to another host.
+        # Redirects followed here, never by `requests`: it drops the password on one to
+        # another host, which iCloud's first is (to p01-caldav.icloud.com), and makes a
+        # PROPFIND a GET on a 302. So the password goes wherever iCloud's answers lead,
+        # redirects and the addresses in its answers alike, and only over https: one to
+        # http:// would have had it sent in the clear.
         for _ in range(3):
+            if (parts := urlsplit(url)).scheme != "https" or not parts.hostname:
+                raise CalDAVError(f"{method} {url} refused: the password goes over https alone")
             answer = self.request(method, url, data=body.encode(), headers=headers,
                                   auth=self.auth, timeout=(5, WAIT_S), allow_redirects=False)
             if answer.status_code not in (301, 302, 307, 308) or "location" not in answer.headers:
@@ -324,6 +335,7 @@ class Calendars:
         self.failed = ""  # what went wrong when it was last read, if anything
         self._span: tuple[datetime, datetime] | None = None  # what `coming` covers
         self._tried_at = 0.0
+        self._failures = 0  # reads of the copy that failed in a row: see `RETRY_S`
         self._stale = False  # something was added: read it anew, as iCloud has it
         self._found: list[Calendar] | None = None  # all of the account's, once asked
         self._asking = asyncio.Lock()
@@ -369,6 +381,7 @@ class Calendars:
             self._found = None
             if len(failed) == len(calendars):
                 raise errors[0]
+        self._failures = 0  # iCloud is there: the copy need wait no longer
         events.sort(key=lambda e: (e.start.date(), not e.all_day, e.start, e.title))
         return events, failed
 
@@ -381,17 +394,28 @@ class Calendars:
             events, failed = await self.read(start, end)
         except Exception as e:  # noqa: BLE001 - the copy stays, with what went wrong
             self.failed = trouble(e)
+            self._failures += 1
             log.warning("could not read the calendar: %s", self.failed)
             return
         self.coming, self._span, self.read_at = events, (start, end), time.time()
         self.failed = f"Could not read {', '.join(failed)}." if failed else ""
 
+    def _waits(self) -> float:
+        """Seconds still to wait before the copy may be read again: 0 unless the last
+        reads of it failed (`RETRY_S`)."""
+        if not self._failures:
+            return 0.0
+        wait = min(REFRESH_S, RETRY_S * 2 ** min(self._failures - 1, 16))
+        return max(0.0, self._tried_at + wait - time.time())
+
     async def run(self) -> None:
         """Keep the copy of the coming week: every few minutes, soon after an event is
-        added, and at midnight, when the week moves on a day."""
+        added, and at midnight, when the week moves on a day; less often while iCloud
+        cannot be read."""
         while True:
             if (self._stale or time.time() - self._tried_at >= REFRESH_S
-                    or self._span and self.now() >= self._span[0] + timedelta(days=1)):
+                    or (self._span and self.now() >= self._span[0] + timedelta(days=1)
+                        and not self._waits())):
                 self._stale = False
                 await self.refresh()
             await asyncio.sleep(LOOK_EVERY_S)

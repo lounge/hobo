@@ -5,6 +5,7 @@ import asyncio
 import os
 import time
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace as NS
 
 import pytest
 from hobo.config import ICloudConfig
@@ -13,6 +14,7 @@ from hobo.fakes import FakeICloud
 from hobo.tools import calendars
 from hobo.tools.base import ToolError, utterance
 from hobo.tools.calendars import (
+    CalDAVError,
     Calendar,
     Calendars,
     Event,
@@ -231,16 +233,23 @@ def _response(href: str, props: str, missing: str = "") -> str:
 
 
 class ICloudServer:
-    """iCloud's CalDAV as it answers, noting each request."""
+    """iCloud's CalDAV as it answers, noting each request, or otherwise where `answers`
+    says, by the method and the address."""
 
     def __init__(self) -> None:
         self.asked: list[tuple] = []
         self.refuse = False
+        self.answers: dict[tuple[str, str], Answer] = {}
 
-    def __call__(self, method, url, data=b"", headers=None, auth=None, **_):
+    def __call__(self, method, url, data=b"", headers=None, auth=None, allow_redirects=True,
+                 **_):
+        # `ICloud` follows redirects itself, and sees where each leads (`_ask`).
+        assert allow_redirects is False, "requests would follow a redirect itself"
         self.asked.append((method, url, headers, auth, data.decode()))
         if self.refuse:
             return Answer(401)
+        if (method, url) in self.answers:
+            return self.answers[method, url]
         if (method, url) == ("PROPFIND", "https://caldav.icloud.com/"):
             return Answer(207, _multistatus(_response(
                 "/", "<d:current-user-principal><d:href>/123/principal/</d:href>"
@@ -296,6 +305,22 @@ def test_icloud_is_asked_as_caldav_says():
     method, url, headers, _, body = server.asked[-1]
     assert method == "PUT" and url.startswith(found[0].url) and url.endswith("@hobo.ics")
     assert headers["If-None-Match"] == "*" and "SUMMARY:Lunch" in body
+
+
+@pytest.mark.parametrize("answer", [
+    # A redirect to http://, and an address in an answer that is one.
+    Answer(301, location="http://p01-caldav.icloud.com/123/principal/"),
+    Answer(207, _multistatus(_response(
+        "/123/principal/", "<c:calendar-home-set><d:href>http://p01-caldav.icloud.com/123/"
+                           "calendars/</d:href></c:calendar-home-set>"))),
+])
+def test_the_password_is_sent_over_https_alone(answer):
+    server = ICloudServer()
+    server.answers["PROPFIND", "https://caldav.icloud.com/123/principal/"] = answer
+    with pytest.raises(CalDAVError, match="over https alone"):
+        ICloud("me@example.com", "app-password", request=server).calendars()
+    assert [url for _, url, *_ in server.asked] == [
+        "https://caldav.icloud.com/", "https://caldav.icloud.com/123/principal/"]
 
 
 def test_a_refused_login_is_its_own_failure():
@@ -461,5 +486,34 @@ async def test_the_copy_is_read_again_after_an_event_is_added(icloud, monkeypatc
         while tools.read_at == first:
             await asyncio.sleep(0.01)
         assert "Added on the phone" in {e.title for e in tools.coming}
+    finally:
+        running.cancel()
+
+
+async def test_a_copy_that_cannot_be_read_is_tried_less_often_and_read_once_it_can(
+        monkeypatch):
+    monkeypatch.setattr(calendars, "LOOK_EVERY_S", 0.001)
+    monkeypatch.setattr(calendars, "RETRY_S", 0.05)
+    icloud = Failing(set())
+    clock = NS(now=NOW)
+    tools = Calendars(icloud, now=lambda: clock.now)
+    await tools.refresh()
+    each = icloud.reads  # one for each calendar
+    icloud.failing = {"*"}
+    clock.now = NOW + timedelta(days=1)  # past midnight, and iCloud away
+    running = asyncio.create_task(tools.run())
+    try:
+        await asyncio.sleep(0.3)
+        # Tried at 0, 0.05 and 0.15 s: not at each of some 300 looks at the clock.
+        assert 0 < icloud.reads - each <= 4 * each
+        # Back, and a question answered: the new day is read at the next look, not after
+        # the wait, which is an hour now.
+        monkeypatch.setattr(calendars, "RETRY_S", 3600)
+        icloud.failing = set()
+        await tools.calendar_events(day="2027-01-10")  # beyond the copy: iCloud is asked
+        async with asyncio.timeout(2):
+            while tools._span[0].date() != clock.now.date():
+                await asyncio.sleep(0.001)
+        assert not tools.failed
     finally:
         running.cancel()
