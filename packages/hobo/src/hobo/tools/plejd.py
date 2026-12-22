@@ -27,6 +27,13 @@ SCAN_SECONDS = 6.0
 CONFIRM_SECONDS = 2.5  # how long a light may take to report the state asked for
 REPORT_WAIT_SECONDS = 0.15  # then the lights are asked to report again
 KEEPALIVE_SECONDS = 60
+# How long a connected mesh is given to answer, and to be disconnected from: it answers
+# in well under a second, and Bluetooth gives up on a link itself after 8 s. bleak on
+# macOS waits for ever for an answer that never comes (`_ask`).
+ANSWER_SECONDS = 10.0
+# How long connecting and the first ping may take: bleak_retry_connector gives each device
+# two tries of up to 20 s, the best first. The keep-alive tries again a minute later.
+CONNECT_SECONDS = 60.0
 
 
 def load_site(config_dir: Path) -> dict | None:
@@ -121,10 +128,44 @@ class PlejdClient:
     async def _link(self) -> bool:
         """Connect if needed, and check that the connection is alive."""
         async with self._linking:
-            if await self._m.ping(retry=False):
+            if await self._ask():
                 return True
             await self._scan()
-            return bool(await self._m.ping(retry=False))
+            return await self._ask()
+
+    async def _ask(self) -> bool:
+        """Ping the mesh, connecting to it first if need be: whether it answered.
+
+        bleak on macOS waits for ever for an answer that never comes, and none comes once
+        Bluetooth was reset under the connection, as over a sleep: CoreBluetooth says
+        nothing of the connection lost then. The mesh went on as connected, the lights as
+        last reported, and the keep-alive waited holding it, so that commands waited for
+        ever too and nothing connected again. A connection that does not answer in time,
+        or answers wrong, is let go of, to be made again.
+        """
+        try:
+            async with asyncio.timeout(ANSWER_SECONDS if self.connected else CONNECT_SECONDS):
+                if await self._m.ping(retry=False):
+                    return True
+        except TimeoutError:
+            pass
+        if self.connected:  # also one just made, whose first ping failed
+            await self._let_go()
+        return False
+
+    async def _let_go(self) -> None:
+        """Disconnect from the mesh, or at least forget the connection: bleak waits for
+        ever on one that is gone to stop its notifications and to disconnect, as `_ask`
+        says."""
+        try:
+            async with asyncio.timeout(ANSWER_SECONDS):
+                await self._m.disconnect()
+        except Exception as e:  # noqa: BLE001 - forgotten below whatever went wrong
+            log.debug("Plejd: could not disconnect: %s", str(e) or type(e).__name__)
+        mesh = self._m.mesh
+        if mesh.connected:  # pyplejd forgets it only once disconnected, and has no other way
+            mesh._client = None
+            self._m.connect_callback(False)
 
     async def _first_states(self) -> None:
         for _ in range(20):  # the lights report their state right after connecting

@@ -32,14 +32,22 @@ class FakeLight:
 
 
 class FakeManager:
+    """pyplejd's manager and its mesh. A connection gone silent, as one is when Bluetooth
+    was reset under it over a sleep, leaves every request to it waiting for ever, as bleak
+    does on macOS; connecting again then finds no device in range."""
+
     def __init__(self, lights: list) -> None:
         self.connected, self.mesh, self._lights, self.polling = True, self, lights, False
+        self.silent = False
+        self.forgotten = False  # by setting pyplejd's own `_client`, its disconnect stuck
 
     async def _request(self):
         assert not self.polling, "two requests to the mesh at once"
         self.polling = True
         await asyncio.sleep(0)
         self.polling = False
+        if self.connected and self.silent:
+            await asyncio.Event().wait()
 
     async def poll(self):  # the mesh reports every light's state
         await self._request()
@@ -50,6 +58,21 @@ class FakeManager:
     async def ping(self, retry=True):
         await self._request()
         return self.connected
+
+    async def disconnect(self):
+        await self._request()
+        self.connected = False
+
+    def connect_callback(self, connected: bool):
+        pass
+
+    @property
+    def _client(self):
+        return object() if self.connected else None
+
+    @_client.setter
+    def _client(self, client):
+        self.connected, self.forgotten = client is not None, True
 
 
 def _plejd(**kw) -> PlejdClient:
@@ -149,6 +172,33 @@ async def test_nothing_is_sent_when_the_mesh_is_out_of_reach():
 async def test_state_is_unknown_rather_than_off_when_out_of_reach():
     plejd = _plejd()
     plejd._m.connected = False
+    assert "Taklampa: UNKNOWN" in await Lights(plejd).get_lights("taklampa")
+
+
+@pytest.fixture
+def quick_answers(monkeypatch):
+    monkeypatch.setattr("hobo.tools.plejd.ANSWER_SECONDS", 0.05)
+
+
+def _gone_silent() -> PlejdClient:
+    """Connected as far as pyplejd knows, after a sleep that reset Bluetooth, and away
+    from home: no device in range to connect to again."""
+    plejd = _plejd()
+    plejd._m.silent = True
+
+    async def nothing_in_range():
+        pass
+
+    plejd._scan = nothing_in_range
+    return plejd
+
+
+async def test_a_connection_gone_silent_is_let_go_of(quick_answers):
+    # The lights stayed as last reported, and the keep-alive waited for ever on its ping.
+    plejd = _gone_silent()
+    async with asyncio.timeout(1):
+        assert await plejd._link() is False
+    assert not plejd.connected and plejd._m.forgotten  # its disconnect waited too
     assert "Taklampa: UNKNOWN" in await Lights(plejd).get_lights("taklampa")
 
 
