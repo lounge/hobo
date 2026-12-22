@@ -38,6 +38,10 @@ The other docs:
 4. In two terminals: `uv run hobo` (`--dry-run` for a pretend home), then `uv run bindle`.
 5. Say "hey hobo, turn on the kitchen lights". The speech models download on the first run.
 
+A bindle whose microphone stops (unplugged, the device gone) says so once, and opens it
+again until it is back. Echo cancelling that fails is said once and done without: then
+only the wake word cuts a reply off.
+
 ## What to say
 
 | Say | What happens |
@@ -49,7 +53,7 @@ The other docs:
 | "Play Free Bird by Lynyrd Skynyrd" | That song, by that artist. |
 | "Move the music to the living room" | Plays on there and stops in every room it played in; "from the bedroom to ..." moves only the bedroom's. |
 | "Set a pasta timer for ten minutes" | A named timer. With something to do as well, it rings and does it. |
-| "Remind me at seven to call mom" | A reminder. |
+| "Remind me at seven to call mom" | A reminder. With something to do as well ("... and turn off the lights then"), it chimes, says it and does it; another request after it ("... and set an alarm for 8") is its own. |
 | "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
@@ -68,8 +72,9 @@ The other docs:
 `config/config.toml` has every setting, each commented. Keys and tokens go in
 `config/secrets.toml` (not in git): one in `config.toml` stops Hobo, and a bindle, saying
 to move it, and Hobo warns of a `secrets.toml` others on the machine may read. A setting
-misspelt or of the wrong type (`port = "8765"`) stops Hobo, naming the file and what was
-meant. The setup commands
+misspelt or of the wrong type (`port = "8765"`) stops Hobo, or the bindle, naming the file
+and what was meant; so does a bindle's token under `[bindles]` that is none (`kitchen =
+123`). The setup commands
 (`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-bindle-token`, `hobo-board-setup`) write
 `secrets.toml` anew: its values are kept, its comments and blank lines are not.
 
@@ -90,6 +95,9 @@ models in LM Studio itself, with 16384 (`[llm] context`), and again if LM Studio
 Another server must load the model with that much itself, and `[llm] context` match it;
 Hobo warns at startup if it is short.
 
+With the model server down, Hobo says "Something went wrong." in its own voice (a board's
+lights amber), where it said nothing.
+
 For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen3-8b` talks,
 `qwen3.5-9b` looks), kept as it was on 19 December 2026.
 
@@ -108,7 +116,9 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
 - "12 tonight" and "12 midnight" are 00:00. One that rings once on another day is listed
   with its day, and can be cancelled by it ("cancel the Sunday reminder").
 - They survive a restart and a sleeping Mac: a missed one-off rings late, a recurring one
-  missed by over an hour waits for its next day.
+  missed by over an hour waits for its next day. They keep their time by the clock: one at
+  02:30 every day rings at 03:30 on the night the clocks skip 02:30, and at 02:30 after.
+- Cancelled from another room as it rings, an alarm falls quiet within half a second.
 
 ### Calendar and phone
 
@@ -130,7 +140,10 @@ on the Mac Hobo runs on, signed in to iMessage, and goes only to `[icloud] phone
 
 Hobo keeps the coming week, read every five minutes and just after an event is added:
 questions about it are answered at once, later days in about a second. Hobo works out the
-day, not the model: "Friday", "the 3rd", "next week". Of a day it says times and titles;
+day, not the model: "Friday", "the 3rd", "next week"; "the 30th" is the next there is (30
+March, said on 31 January), "29 February" the next leap year's. While iCloud cannot be
+reached it is tried after 30 s, then less often, every five minutes at most, and read
+again once it answers. Of a day it says times and titles;
 where and the notes only for an event asked about by name, as anyone in the room hears
 it. Moving or removing an event is done on the phone, for now.
 
@@ -145,6 +158,9 @@ A picture is taken only when asked for. It goes only to Hobo and the model, and 
 phone when you ask for that. It is not kept: the last one stays in memory for the command
 after ("send that to my phone"), and one sent waits in `~/Pictures/Hobo` for Messages,
 deleted two minutes later.
+
+`camera` may be a picture's path instead, for trying it without one: it is sent as the
+camera's pictures are, a JPEG at most 768 pixels on its longer side.
 
 ### The bindle's room
 
@@ -176,8 +192,10 @@ The log says so: `[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroo
 - a chart of each turn's time to its first word
 - each bindle with its conversation, how long it has been connected, and its ring of
   lights as a board shows it
-- the bindles with a token of their own that are not connected: amber, or red when turned
-  away for a wrong token and in need of setting up again
+- the bindles with a token of their own that are not connected, and the last hello as one
+  that was turned away for a wrong token (when, from where, how often). Anyone on the
+  network can send one: if it was the board, its own lights are red, and it needs setting
+  up again
 - the rooms' lights and music, the timers, and the calendar's coming week (an event's
   place and notes when pointed at). Timers, Playing and Calendar show only while they have
   something in them
@@ -211,7 +229,9 @@ python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 
 A bindle on Hobo's own machine uses `wss://localhost:8765`, and finds `hobo-ca.pem` and
 Hobo's token itself. A bindle with a wrong token stops and says so; one given a `ws://`
-address of another machine refuses to send its token.
+address of another machine refuses to send its token. A `hobo_url` that can never work
+(not `ws://` or `wss://`, no host, a bad port) stops it at once, saying what to put right;
+one that does not answer yet is tried every 2 s.
 
 A bindle's own token lets in that bindle alone: not the dashboard, nor a bindle of another
 name. To shut one out, delete its line under `[bindles]`, or give its replacement a new one
@@ -220,8 +240,9 @@ bindle without a token of its own still gets in with Hobo's `[server] token`: on
 bindle has its own, change that, and copies left on old machines open nothing.
 
 **A bindle on an ESP32-S3 board** does not yet read the board's microphone or play its
-speaker. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over USB:
-see [firmware/README.md](firmware/README.md).
+speaker. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over USB,
+and refuses an address of Hobo's that its certificate cannot be for: see
+[firmware/README.md](firmware/README.md).
 
 **The dashboard on your phone**
 
@@ -248,7 +269,9 @@ see [firmware/README.md](firmware/README.md).
    answered slowly, one try at a time from each address, and logged with it. A browser at
    `localhost` needs none.
 
-The fingerprint among the certificate's details should be the one in Hobo's log. The
+The fingerprint among the certificate's details should be the one `uv run
+hobo-certificate` prints on Hobo's machine (its log says it too), not one shown on a page,
+which a machine passing for Hobo could show as well. The
 certificate holds the machine's addresses when Hobo started: if they change, restart Hobo,
 or use the `.local` name.
 
@@ -289,6 +312,9 @@ uv run hobo-cli                                 # interactive prompt
 uv run hobo-cli --dry-run -v "..."              # pretend home
 uv run bindle --wav-in command.wav --wav-out reply.wav   # 16 kHz mono
 ```
+
+With `--wav-in`, the run ends after the reply to its own command, whatever Hobo says
+unasked meanwhile.
 
 ## Development
 

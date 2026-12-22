@@ -1,9 +1,10 @@
 # Roadmap
 
 Done, tried and dropped, and still to come. Each tool or prompt change costs speed and
-accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full run
-was 140 of 142 with Qwen3.5 35B A3B (MLX), both lost cases alarms (below): one that fails every
-time, and one that also turned the lights on at once, as another such case does most times.
+accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full runs
+were 139 of 142 with Qwen3.5 35B A3B (MLX), three times, the lost cases all alarms (below): one
+that fails every time, and two in which the model also turns the lights on at once, one of
+which passed the two runs before.
 
 ## Done
 
@@ -63,6 +64,9 @@ time, and one that also turned the lights on at once, as another such case does 
 - A named timer with something to do rings and does it: it was a command, done without a sound
 - "Cancel all timers" leaves alarms and reminders, and cancels nothing with no timer set; "every day" in what was said is an alarm that rings each day, not every one
 - "12 tonight" and "12 midnight" are 00:00, also when the model passes "00:00" (both were noon). A one-off on another day is listed with its day and cancelled by it; one set where a recurring alarm already rings is not set twice; none is named after its own time ("For 12 midnight")
+- A request said after a reminder is its own: the lights, an alarm and a pasta timer were taken for more reminders (`reminded_of`). A reminder with something to do chimes, says it and does it: its command was dropped, or the reminder never said
+- A repeating alarm the clocks skip (02:30 as they go forward) rings at 03:30 that night and at 02:30 after (`Timer.at`): it stayed at 03:30, and could replace one set for 03:30
+- An alarm cancelled from another room, or replaced, as it rings falls quiet within half a second (`wanted`, asked as it is said; `stop`): it rang on for up to `alarm_minutes`
 
 ### Information
 
@@ -74,6 +78,8 @@ time, and one that also turned the lights on at once, as another such case does 
 - The calendar over CalDAV, with an app-specific password: "what's on tomorrow", "when is the dentist", "add lunch with Anna on Friday at 12" (all day without a time), said back with its date. Times and titles for a day; place and notes only for an event asked about by name
 - The day settled by Hobo ("Friday", "the 3rd", "next week"), over a date the model made up from the year it learnt in
 - "Last Friday", "last week" and "last weekend" are the days gone, not the coming ones, nor moved into next year
+- "The 30th" in a month that has none is the next there is, and 29 February the next leap year's: refused, and a leap day moved a year raised
+- With iCloud away the coming week is tried after 30 s, doubling to five minutes: it was every 15 s after midnight. The password goes over HTTPS alone: a redirect, or an address in an answer, to `http://` had it sent there
 - A CalDAV client of its own on `requests`: the `caldav` package brought urllib3-future, which replaces urllib3 for every package at each start
 - The coming week kept, read every five minutes and just after an event is added: asked about at once, and shown on the dashboard, place and notes when pointed at. Timers, Playing and Calendar show only while they have something
 - "What's next on my calendar" was told today had nothing, with an event on Sunday: days with nothing still to come are followed by the first day after with something, in the coming 90 days
@@ -92,6 +98,7 @@ time, and one that also turned the lights on at once, as another such case does 
 ### Rude mode
 
 - Same commands, the reply reworded in a request of its own: a groan, swearing, an insult; what the camera saw too. 78 of 80 in `hobo-eval --rude`, as in normal mode
+- A rewording that fails says the reply as first given: it was "Ugh.", then nothing
 - "Normal mode" ends it without the model (which heard "Brood Mode"), and the conversation starts afresh: the plain replies it kept were curt enough for it to carry on so
 - A command after "What do you want now?" is heard alone, not as an answer with all since the last question (the camera was asked "What are you doing? Okay. What do you see?"); `awaits_answer` tells offers of more from questions
 
@@ -100,12 +107,12 @@ time, and one that also turned the lights on at once, as another such case does 
 - A page on Hobo's machine, live over server-sent events, React and shadcn/ui with the built page in git: bindles and their conversations, turns with timings and tool calls, a chart of time to first word, timers, rooms, what plays, the log, the models. The last 50 turns kept in `config/turns.jsonl`
 - On a phone over HTTPS (`dashboard_host`): the token once, for a `__Host-` cookie; one try at a time, a wrong one answered slowly; the content policy on every answer. A taller chart there, of the last 25 turns
 - For a screen reader and without colour: warnings and errors in words, Hobo going away and a wrong token read out, each turn named by what was heard, a timer tabbed to shown
-- `test_dashboard.py` checks what Hobo sends against `state.ts`
-- Each bindle's ring of lights as a board shows it (`Session._light`, as `light_up`), for the Mac's bindle too, still for a browser that asks for less motion. Violet (`--answer`) for listening for an answer, in the chart too. Bindles with their own token that are away listed, red when turned away (`Engine.turned_away`). What only a board knows (a refused certificate, a turn given up) it cannot show
+- `test_dashboard.py` checks what Hobo sends against `state.ts`, each object written out within a type too: it compared the top level alone, not a conversation's messages and their calls
+- Each bindle's ring of lights as a board shows it (`Session._light`, as `light_up`), for the Mac's bindle too, still for a browser that asks for less motion. Violet (`--answer`) for listening for an answer, in the chart too. Bindles with their own token that are away listed, with the last hello as each that was turned away for a wrong token (when, from where, how often: `TurnedAway`). It was shown red as turned away, which any device on the network could make it. What only a board knows (a refused certificate, a turn given up) it cannot show
 - A failed tool call is a warning in the log, as it is red on its turn; a tool that broke an error
 - Each bindle's time up, since it connected, as Hobo's since it started: a board that restarts or loses its Wi-Fi starts again from 0
 - A message the page cannot read opens the stream anew, not taking the next for the whole; tool arguments that are not a JSON object, or hold NaN, are refused as not JSON. Only what counts time is drawn again each second
-- What is shown is made once a tick for all pages, and only while one is open (0.2 to 0.6 ms a tick, which each page cost before); a page slower than the ticks is sent what changed since it last took one in, not each tick, and one that takes in nothing for 30 s is let go
+- What is shown is made once a tick for all pages, and only while one is open (0.2 to 0.6 ms a tick, which each page cost before); a page slower than the ticks is sent what changed since it last took one in, not each tick, and one that takes in nothing for 30 s is let go. The turns are made into JSON only once another is added: 0.05 ms a tick with 50, not 0.13
 - Each browser let in has a cookie of its own, kept as HMAC(it, the token) in `config/logins.json`: `hobo-logins` lists them and forgets one or all, also while Hobo runs, and a new token forgets them all. The cookie had been HMAC(the token, a constant), the same for every browser, from which a short token could be found by trying
 
 ### ESP32-S3 bindle
@@ -113,14 +120,15 @@ time, and one that also turned the lights on at once, as another such case does 
 - Firmware in C on ESP-IDF 5.5.7 (`firmware/`), a second client of the protocol: settings, Wi-Fi, `wss://`, hello
 - `hobo-board-setup` writes the settings, the chime (from flash, so neither needs new firmware) and `hobo-ca.pem` over USB; with `--firmware` the firmware
 - Mbed TLS reads Hobo's certificates (`test_tls.py`): 3.6 (ESP-IDF 5) and 4.3 (ESP-IDF 6), by name and address, TLS 1.2 and 1.3, another authority refused. Neither holds the signer to home names, which matters little: a board trusts Hobo alone
-- Under QEMU (`qemu.py`), against the pretend home, as quick as the Python bindle on the same recording (command heard out 0.33 s after it, reply begun 1.56 s after); a wrong token or authority stops it, saying what to do
+- Under QEMU (`qemu.py`), against the pretend home, as quick as the Python bindle on the same recording (command heard out 0.33 s after it, reply begun 1.56 s after); a wrong token stops it, saying what to do, and a refused certificate is tried again every 5 s, red
 - Its turns step for step as `client.py`: the wake word, answers without it, "stop" and the wake word over a reply, holding, speaking unasked, turn numbers, reconnecting; the reply queued in PSRAM. `test_firmware.py` runs seven boards side by side in about 20 s
 - Its wake word: `hey_hobo.tflite` built in, on TensorFlow Lite Micro with microWakeWord's front end (esp-micro-speech-features), features equal to the Mac's value for value. Under QEMU it wakes on the Mac's frame or the next, and not to the command alone; 6 ms of each 80 ms frame; 26 KB for the model, 0.8 KB for its state
 - A long reply fits: Hobo sends at most 20 s ahead (`REPLY_AHEAD_SECONDS`) of the board's 87 s queue
 - Back after Hobo restarts (`enable_close_reconnect`); a Hobo not yet started is not taken for a refused certificate
-- Memory under QEMU through turns and Hobo restarting: nothing kept between turns or connections (each time idle on a new connection: idle straight after a turn, up to 3 KB more can be in use), at least 129 KB internal RAM free (177 KB idle), every stack at least 700 bytes from full (TLS leaves 4 KB of its 8 in the client's task, 5.9 KB in the sender's)
+- Memory under QEMU through turns and Hobo restarting: nothing kept between turns or connections (each time idle on a new connection: idle straight after a turn, up to 3 KB more can be in use), at least 129 KB internal RAM free (180 KB idle), every stack at least 700 bytes from full (TLS leaves 4 KB of its 8 in the client's task, 5.9 KB in the sender's)
 - Its ring of lights (`lights.c`, `led_strip`), told by `asked` and `failed` in `speak_end` (optional, for older boards and Hobos); `--lights` 0 to 100, 30 by default. Decided once per loop, so messages arriving together do not flicker; kept through a restart. Under QEMU only logged: its RMT never finishes a frame
 - Sends in a task of their own (`link.c`'s sender: 8 KB of stack, 9 KB of internal RAM in all, a 26 KB queue in PSRAM). The bindle's task never waits on the network, and goes on hearing the wake word, feeding the speaker and taking Hobo's messages while a send is held up. Half a second of the microphone's audio waits behind it and more is dropped (said once), never a message. A send held up for 2 s fails and the link is made again. Nothing said for a lost link goes out on the next. The handshake that kept a failed send and the WebSocket's task from waiting on each other (`s_sending_until`, `s_lost`) is gone, and so is the room kept for messages in the inbox
+- From the code review: a message nested deeper than 8 is refused (cJSON's limit, set in `CMakeLists.txt`), where 2048 deep overflowed the stack and restarted the board; keys as written, as the Python bindle reads them; messages and audio in WebSocket fragments taken whole; each task's creation checked; `main.c` logs as `main`. The main task's stack sized by hand, 5 KB (2.2 KB at most under QEMU, with Wi-Fi's start up to `esp_wifi_start`), and checked by `#error`. The WebSocket client waits up to 5 s for its lock (`CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS`), longer than the sender holds it (twice 2 s), so it no longer gives up the link for want of it; 4 s for the network, not 10; a ping every 20 s, answered within 20, as the Python bindle and Hobo do
 - A link that stalls mid-reply no longer hangs the board for good, as a send that failed and the WebSocket's task each waited on the other (`put_in`; forced under QEMU). A 32-byte network name and a 64-hex-digit key are taken whole; an address of Hobo's it cannot use stops it, red, saying what to do; a rate it cannot play is warned of once; a reply held before it begins shows held, as on the dashboard. `esp_websocket_client` pinned to 1.9
 
 ### Security and keeping going
@@ -139,6 +147,10 @@ time, and one that also turned the lights on at once, as another such case does 
 - `hobo-board-setup` checks the chime, the firmware, the password and `--hobo-url` before it keeps or replaces a token, and never writes Hobo's own token on a board. `[music]` and `[news]` are type-checked
 - A key, password or token in `config.toml`, which is in git, stops Hobo and the bindle, saying to move it (`config.secret` marks them, and keeps them out of the settings' `repr`); a `secrets.toml` others on the machine may read is warned of
 - A new authority's signer vouches for the networks the machine is on when it is made, and the addresses under `host`, not every private address: one stolen could pass for no machine of another network. One made before is kept, as every device has it. Its key is kept unencrypted for 20 years still: Hobo starts unattended, with nothing to unlock it by
+- `[bindles]` is checked as Hobo starts and while it runs (`kitchen = 123` let the board in by Hobo's token, or turned it away, and said nothing). `/login` takes JSON from the dashboard's own page alone (`Sec-Fetch-Site`, else `Origin`): another site's page in a browser at home could post guesses of the token. `hobo-board-setup` refuses an address Hobo's signer cannot vouch for. `hobo-certificate` prints the authority's fingerprint on Hobo's machine, to compare with the one a device shows
+- A bindle back under a newer connection stops its old one's turn, as "stop" does, and what that was saying unasked is said on the new one at once: the old turn held the conversation, and wrote into it an exchange nobody heard. A timer that could not be rung, with nothing else set, was never tried again
+- A turn that breaks off (the model server down) says "Something went wrong." in Hobo's own voice, with `failed` (amber on a board): `BROKE_OFF` went in an `error`, which both bindles only log. A model call given up on, or a reply's speaking, that fails is logged once, not lost or left to asyncio's warning
+- The Mac bindle opens its microphone again when it stops (PortAudio started anew between replies to find it), and does without echo cancelling that fails, said once each: it was deaf, and the log said nothing. `--wav-in` ends with its own reply, not with what is said unasked; a `hobo_url` that can never work is refused at start; a picture from a file is sent as the camera's are (over 4 MiB, Hobo closed the connection); its settings are checked as Hobo's are; and turned away, it says which token is wrong
 - The Mac bindle plays to the end a reply playing out as the link drops, and what Hobo says unasked as a reply plays out, which can be stopped; a chime the speaker failed on no longer loses the reply after it. The chime's notes no longer click
 
 ### LM Studio
@@ -154,6 +166,7 @@ time, and one that also turned the lights on at once, as another such case does 
 - What `hobo-board-setup` writes is checked against `settings.h`
 - The protocol's turns as cases both bindles take (`protocol.cases`): what Hobo sends, and the states, lights and messages that are to follow, on the Python bindle (`test_bindle_cases.py`) and on the firmware under QEMU (`test_firmware.py`). They found the `idle` above in both
 - `Session` in states: a `Phase`, the `Turn` that runs (asked or unasked, begun, stopped, cut by the wake word) and the bindle's `Speaker`, in place of some 28 flags, where what one turn left set was found by the next
+- `hobo-eval` builds its assistant as Hobo does (`home_assistant`: the conversation's settings, a memory of its own kept nowhere, `[timers] clock`), and works each day out as the case is checked (`On`), not at import
 - CI on GitHub (`.github/workflows/ci.yml`): pytest and ruff on Linux, the dashboard's lint and build (and that the build in git is the one its source makes), and the firmware built and run under QEMU
 - `Engine` holds what all bindles share and hands the timers, camera and intercom the bindles (`reach`); what they do with them moved to `timers.py`, `vision.py` and `intercom.py`. Every tool call goes into the conversation with its result through one helper (`Assistant._keep_calls`), a round once its tools are done: a warm-up sent as the wake word cut a turn's tools off no longer carries their calls without results. The tests' model server refuses any request that leaves a call unpaired, as a real one does
 
@@ -210,6 +223,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ### iCloud
 
+- Send message to Hobo and get a response back. (Maybe start with "hobo:")
 - Move or remove an event by voice ("no, Saturday", "cancel the dentist")
 - Say what is coming unasked: a warning before an event, the day's events after the morning alarm
 - Emails: what is new, and from whom, said in brief first
@@ -225,12 +239,13 @@ Most prompt rewordings that fixed one case broke another.
 
 ### Bindles
 
-- ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker, with ESP-SR's echo cancelling, in place of the stand-ins (`sound.h`). Untried: its octal PSRAM (QEMU cannot start it), the wake word's speed with ESP-NN and its false wakes with the board's microphones, the stacks with Wi-Fi (its log says what each left unused), and the lights (GPIO 38 and GRB are from Waveshare's pin table and ESPHome's config, not the schematic; which way the one going round turns, and how the colours look, unseen). With certificate dates checked, the clock must be set by SNTP before it connects
+- ESP32-S3 bindle on its board (Waveshare ESP32-S3-Audio-Board, ~$17: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, ES8311 codec, ES7210 and two microphones, 7 RGB LEDs, an RTC): the microphone and speaker, with ESP-SR's echo cancelling, in place of the stand-ins (`sound.h`), a microphone that stops sending noticed and opened again, as the Mac bindle's is. Untried: its octal PSRAM (QEMU cannot start it), the wake word's speed with ESP-NN and its false wakes with the board's microphones, the stacks with Wi-Fi (its log says what each left unused; the main task's again once `sound_start` runs on it), the TLS handshake's time, and the lights (GPIO 38 and GRB are from Waveshare's pin table and ESPHome's config, not the schematic; which way the one going round turns, and how the colours look, unseen). With certificate dates checked, the clock must be set by SNTP before it connects
 - Updates over Wi-Fi (OTA): ESP-IDF updates itself from an HTTPS address, and Hobo serves HTTPS, so it could offer the boards their firmware. The cable only for the first flash
 - A camera for "what do you see?", bought once the microphone and speaker work: an ESP32 camera on a 24-pin DVP ribbon, through the slot in the case's top. The firmware says `camera` in `hello` and answers `look` with a JPEG under 1000 pixels, so the sensor's quality counts, not its size:
   - OV2640: 2 MP, fixed focus, the cheapest; dull colours, weak in dim light
   - OV5640: 5 MP, back-lit, better colour, exposure and sharpness; runs warmer. Autofocus needs code of its own (`0015/ESP32-OV5640-AF`)
   - Likely a fixed-focus OV5640: the standard lens (about 66°) reads a shopping list, a wide one (120–160°) sees the room
+  - A picture is larger than `link_send`'s 2560 bytes: it needs a way of its own through the sender
 - A picture on motion, from a PIR sensor
 - A bindle wakes whatever runs Hobo from sleep
 - A better "hey hobo": it hears the recorded voice nine times in ten, strangers eight. Retrain with each person's voice, and with TV and music
@@ -244,12 +259,10 @@ Most prompt rewordings that fixed one case broke another.
 
 ### From the code review (December 2026)
 
-The larger ones are done (above). The smaller:
+All its items are done (above). What they left open:
 
-- Server: a newer connection of the same id leaves the old one's turn running, holding `_asking` and writing an exchange nobody heard. A rude-mode rewording that fails fails a turn that worked ("Ugh.", then nothing). `BROKE_OFF` is never said: with the model server down, every command is met with silence. A cancelled alarm rings on for up to `alarm_minutes` (`_say_unasked` gives `_send` no `wanted`). `exclusive` never retrieves an exception after a cancel, nor does the reply's `speak` task
-- Timers and calendar: a reminder swallows a command of its own (`reminded_of` is too broad). A repeating alarm in the spring-forward gap moves an hour for good. On a leap day `replace(year+1)` raises, and "the 30th" said in January is refused. The calendar tries iCloud every 15 s after midnight while it is down. The iCloud password follows any redirect, `http://` too. `hobo-eval` works its dates out once, at import, and builds an assistant unlike the home's (no memory, the default conversation)
-- Security and settings: `[bindles]` is not checked (`kitchen = 123` falls back to Hobo's token, and the board is refused). `/login` takes a cross-site POST, by which a page on a phone could guess the token. `hobo-board-setup` takes addresses Hobo's certificate can never cover. Anyone can have a known bindle shown red, turned away. The certificate's download gives no fingerprint to check it by
-- Python bindle: a microphone that stops (unplugged) leaves it deaf, and the log says nothing; so does echo cancelling that fails. What is said unasked counts as a `--wav-in` run's one turn. A bad `hobo_url` is tried every 2 s for ever. `FileCamera` sends files as they are, and over 4 MiB Hobo closes the connection. Its `load_config` checks no types
-- Firmware: cJSON's nesting is not bounded by the pool, as its comment says (some 100 `[` overflow the 8 KB stack; only Hobo could send them). Nothing checks the main task's stack at build time. Fragmented WebSocket frames are mishandled (Hobo does not fragment). `cJSON_GetObjectItem` matches keys whatever their case, unlike the Python bindle. `xTaskCreate`'s results are not checked. `main.c` shares the `bindle` TAG with `bindle.c`. The WebSocket client (1.9) waits up to 2 s for the sender's lock to ping or answer Hobo's ping, reading nothing meanwhile, and ends the link when it cannot answer; a ping into a full socket holds its task 10 s; it closes the transport without that lock while the sender may be writing. The main task's 8 KB stack never used more than 2.3 KB under QEMU. A camera's picture, over `link_send`'s 2560 bytes, will need a way of its own through the sender
-- Dashboard: the `state.ts` mirror test compares top-level keys only, not the fields of `Transcript.messages[]` and `calls[]`. Some 95% of making what is shown is the turns as JSON, which change only as a turn ends, and could be kept
-- Docs behind the code: the protocol docstring leaves out the holds on "stop" and an `error` after `ready`; `lmstudio.py` speaks of "a model of 9B"; `firmware/README.md` says a wrong certificate stops the board, which tries again every 5 s, red; the Python bindle, turned away, still says to use Hobo's token; `vite.config.ts` says 730 kB, which is 790
+- Firmware: the WebSocket client (1.9) can still close the connection while the sender writes to it (a read error, a ping unanswered, Hobo closing), which needs a write under way at that moment. The fix is in the component: its lock round `esp_transport_close`, and pings and closes written without its other lock (an issue for espressif/esp-protocols). While it waits for that lock, 4 s at most now, its task reads nothing, and a ping or pong it failed to write goes unnoticed
+- The Mac bindle's microphone found again by starting PortAudio anew, untried with a real one unplugged; one that sends only silence (macOS's permission taken back) is not noticed
+- Two bindles with one id: the older connection stays open, and can still start turns on its closed session. Only the log says so
+- `hobo-board-setup` takes a home name Hobo's signer allows but that is not this machine's (another `.local`), for which Hobo's certificate is not made either
+- An alarm the clocks skip rings at 03:30 that night, as Python reads a time that is not there; 03:00 would be as right

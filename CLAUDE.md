@@ -56,12 +56,18 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `client.py`: a state machine (`OFFLINE`, `IDLE`, `LISTENING`, `WAITING`, `SPEAKING`)
     driven by microphone frames and Hobo's messages. It reconnects when the link is lost,
     except after an `error` before `ready` (a wrong token): `run` raises `TurnedAway`.
-  - `audio.py` (microphone and speaker, real or files), `camera.py`, `echo.py` (WebRTC
-    echo cancelling), `wakeword.py` (`hey_hobo.onnx` or the microWakeWord `hey_hobo.tflite`).
+    `turn_done` counts its own turns, not what Hobo says unasked.
+  - `audio.py` (microphone and speaker, real or files: a microphone that stops is opened
+    again, and `_list_devices` starts PortAudio anew to find it, never while the speaker
+    is open), `camera.py`, `echo.py` (WebRTC echo cancelling, done without once it fails),
+    `wakeword.py` (`hey_hobo.onnx` or the microWakeWord `hey_hobo.tflite`).
 - **`hobo`**: the server.
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
-    its place. `build_engine` loads the models and the home once; each connection gets a
-    `Session`. `Door` lets a bindle in by its own token (`[bindles]`) or Hobo's, slowly
+    its place, and closes the old `Session` (its turn stopped as at "stop"; the old
+    connection is left open). `build_engine` loads the models and the home once; each
+    connection gets a `Session`. `home_assistant` makes every assistant, each bindle's,
+    each timer command's and `hobo-eval`'s, so that what is scored is what runs. `Door`
+    lets a bindle in by its own token (`[bindles]`) or Hobo's, slowly
     after a wrong one, and holds back only that address, as it does one that opens many
     connections without a hello; what runs for as long as Hobo does (timers, `Keeper`, the
     calendar's copy, `Home.jobs`) runs `supervised`, started again on failure.
@@ -73,7 +79,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     what all bindles share: the models, the bindles connected now (`sessions`), which it
     hands the timers, the camera and the intercom (`reach` on each), and each bindle's
     `Assistant` by its id (`assistant_for`), so a conversation outlives a connection;
-    `exclusive` runs each blocking model call in a thread, one at a time per model.
+    `exclusive` runs each blocking model call in a thread, one at a time per model, and
+    logs what fails once nobody waits for it. A turn that fails sends `error`, then
+    says `BROKE_OFF` in Hobo's own voice (`_say_broke_off`), after `resume` if held.
   - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
     `asks_to_look`, `asks_to_send`, `awaits_answer`...), for `pipeline.py` and `llm.py`;
     `timer_words.py` the same for timers, where `read_call` reads a call to `set_timer`
@@ -103,8 +111,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     a number the model may pass as `"40%"`, `squash`, `DAYS`. `calendars.py` is iCloud's
     calendar over CalDAV, by a client of its own on `requests` (the `caldav` package brings
     urllib3-future, which replaces urllib3 for every package): `day_words.day_said`
-    settles the day from the words, and `Calendars.run` keeps the coming week for questions and the
-    dashboard. `messages.py` is "send that to my phone", through Messages on the Mac
+    settles the day from the words, and `Calendars.run` keeps the coming week for
+    questions and the dashboard, less often while iCloud fails (`RETRY_S`). The client
+    follows redirects itself (`ICloud._ask`), never `requests`, and sends the password
+    over HTTPS alone. `messages.py` is "send that to my phone", through Messages on the Mac
     (`osascript`), to `[icloud] phone` alone, with the camera's picture when it is meant
     (`Phone._picture`).
   - `timers.py`: timers, alarms, reminders and commands for later (`Timer.kind`), kept in
@@ -112,7 +122,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `connect_home`. Much of it corrects the model's calls from what was said
     (`timer_words.py`); the cases are in `test_timers.py`. `reach` (from `Engine`) gives
     it the bindles to ring on and the assistants that do a timer's command
-    (`_ring_on_bindles`, `_do`).
+    (`_ring_on_bindles`, `_do`). A timer keeps the clock time it was set for
+    (`Timer.at`): a repeating one goes by it, not by when it last rang.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`, through the
     bindles `reach` gives it), answered by
     `[vision] model`, which is now the model that talks. The last picture is kept in memory
@@ -132,15 +143,19 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     them. To this machine alone, or with `dashboard_host` beyond it over HTTPS, where those
     need the token, given once at `/login` for a cookie of the browser's own
     (`src/login.tsx`), kept by `logins.py` as HMAC(cookie, token) in `config/logins.json`
-    (`hobo-logins` lists and forgets them).
-    `away` lists the bindles under `[bindles]` not connected, red if `Door` last turned one
-    away.
+    (`hobo-logins` lists and forgets them); `/login` takes JSON from its own page alone
+    (`_from_its_own_page`). `away` lists the bindles under `[bindles]` not connected, with
+    the last hello as each that `Door` turned away (`TurnedAway`: when, from where), not
+    the bindle as turned away: anyone may send one. The turns are made into JSON only
+    once another is added (`_turns_text`).
   - `tls.py`: Hobo is its own certificate authority (`config/hobo-ca.pem`, which devices
     trust), and signs a certificate for this machine at each start with
     `hobo-signer.pem`, limited to home names and the networks this machine was on when
     it was made (`_home_networks`; one made before December 2026, every private address).
     The authority's own key is never kept. No
     extension is marked critical that Mbed TLS, on an ESP32 bindle, cannot read.
+    `vouches_for` is what `hobo-board-setup` checks Hobo's address by; `hobo-certificate`
+    prints the authority's fingerprint.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
     `id`, `room`, Hobo's address, token, `hobo-ca.pem` and `lights`) and its listening
@@ -209,7 +224,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   wake word cut it off, and sends at most `AHEAD_SECONDS` ahead. The wake word counts it as
   heard only once it was being played (`Turn.begun`, and `Speaker.started` where the bindle
   says); else it is said again, as it is when the bindle never says it played it
-  (`SAID_AGAIN_AT_MOST`). A reply is sent at most
+  (`SAID_AGAIN_AT_MOST`). `wanted` is asked again as it is said (`STILL_WANTED_EVERY_S`):
+  what is no longer to be said, an alarm cancelled as it rings, is stopped with `stop`
+  (`_hush`). A reply is sent at most
   `REPLY_AHEAD_SECONDS` (20 s) ahead, so that a long one fits a board's queue (`audio.c`,
   87 s); the turn's time on the dashboard leaves out that wait.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
@@ -234,8 +251,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   changes only when a system comes or goes, or its rooms do (`Home.follow`).
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan
   (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
-  conversation keeps the reply as first given (`Turn.kept`), and starts afresh from the
-  turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
+  conversation keeps the reply as first given (`Turn.kept`), which is said when the
+  rewording fails, and starts afresh from the turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
   numbers.
 - **The dashboard's page** keeps the rules in its README (read it before changing the
   page): `src/lib/state.ts` mirrors `Dashboard.state` (`test_dashboard.py` compares the
@@ -262,7 +279,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - `load_config` refuses a key that is not a field of its section's dataclass, or a value
   of another type: a new setting is a field there, with its type. One that is a key, a
   password or leads to someone is a `secret()` field, which `config.toml` may not hold
-  (the bindle's loader refuses its tokens there too).
+  (the bindle's loader checks its keys and types the same way, and refuses its tokens
+  there too). `[bindles]` is checked by `config._own_tokens`, at start and as it is read
+  again while Hobo runs.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
   scripts that download about 28 GB and run for hours: do not run them casually.
 - Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket
@@ -285,7 +304,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   without. What fails later (Wi-Fi, Hobo, a message) is logged and tried again. What a
   person must put right says what to do, as `hobo-board-setup` does.
 - Memory is set at startup: static buffers, or one allocation, never one per frame or
-  message. A task's stack is sized by hand; one that does TLS needs 8 KB.
+  message. A task's stack is sized by hand; one that does TLS needs 8 KB. The main
+  task's is checked by `#error` in `main.c`. `link.c`'s waits and the WebSocket client's
+  (`CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS`, `network_timeout_ms`) are set against each
+  other, and checked: change them together.
 - Build settings go in `sdkconfig.defaults` (`sdkconfig.qemu` for QEMU alone), never in
   the generated `sdkconfig`. ESP-IDF keeps what a generated `sdkconfig` says over a default
   changed since, so a setting the code cannot do without is checked with `#error`, which
