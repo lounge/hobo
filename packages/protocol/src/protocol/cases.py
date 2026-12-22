@@ -182,6 +182,13 @@ CASES = (
         sends(Msg.PLAYED, done=True, turn=ABSENT),  # no turn: it answers none
         Becomes("idle"),
     )),
+    Case("what is said unasked is stopped once it is not to be said", (
+        # An alarm cancelled from another room as it rings: quiet at once.
+        hobo(Msg.SPEAK_START, rate=RATE), Speech(3.0),
+        Becomes("speaking"),
+        hobo(Msg.STOP, listen=False),
+        Becomes("idle"),
+    )),
     Case("a reply held and played on", (
         *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
         hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(2.0),

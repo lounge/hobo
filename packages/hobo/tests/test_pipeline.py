@@ -1100,6 +1100,34 @@ async def test_what_is_no_longer_wanted_is_not_said(unasked):
     assert _kinds(sent) == ["idle"]
 
 
+@pytest.mark.parametrize("sound, played", [
+    ("alarm", False),  # as it rings: sixty rings of a second
+    ("chime", False),  # all sent, as the bindle plays it out, as reckoned
+    ("chime", True),  # as told by a bindle that says how far it has come
+])
+async def test_what_is_no_longer_wanted_as_it_is_said_falls_quiet_at_once(
+        unasked, monkeypatch, sound, played):
+    # An alarm cancelled as it rang, from another bindle, rang on for `alarm_minutes`.
+    monkeypatch.setattr("hobo.pipeline.ring", lambda rate, sound, times: bytes(rate * 2))
+    session, sent, _ = _session("unused", "unused", ["timeout"], played=played)
+    session.engine.cfg.timers.alarm_minutes = 1.0
+    session.engine.tts.synthesize = lambda text: bytes(48000 * 2)  # two seconds of it
+    await session.on_wake(turn=3)  # nothing said: the bindle's last turn
+    await session.on_audio(b"a")
+    wanted = [True]
+    saying = asyncio.create_task(session.announce("This is your alarm.", lambda: wanted[0],
+                                                  sound=sound))
+    await _until(lambda: _kinds(sent)[-1] == ("audio" if sound == "alarm" else "speak_end"))
+    await asyncio.sleep(0.1)
+    wanted[0] = False
+    cancelled = time.monotonic()
+    assert await asyncio.wait_for(saying, 2)  # settled: not to be said again
+    assert time.monotonic() - cancelled < 0.6
+    # Quiet at once, as at "stop", with the turn of the bindle's last `wake`.
+    assert sent[-1] == {"type": "stop", "listen": False, "turn": 3}
+    assert sum(len(m) for m in sent if isinstance(m, bytes)) / 48000 < 5  # of the seconds
+    assert ("speak_end" in _kinds(sent)) is (sound == "chime")
+    assert session.phase is Phase.IDLE and not session.speaker.speaking()
 
 
 async def test_what_could_not_be_said_as_the_bindle_went_is_not_left_unlooked_at(

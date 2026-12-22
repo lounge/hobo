@@ -71,6 +71,9 @@ SAID_AGAIN_AT_MOST = 2
 # What is said unasked is sent at most this far ahead of the bindle's speaker. An alarm
 # rings for minutes, which sent at once is megabytes for the bindle to hold.
 AHEAD_SECONDS = 3.0
+# While it is said, whether it still is to be said is looked at this often at least: an
+# alarm cancelled as it rings falls quiet within this (`_say_unasked`).
+STILL_WANTED_EVERY_S = 0.5
 # And a reply at most this far: a long answer ("tell me about Africa") is made in seconds
 # and takes minutes to say, more than a board holds (firmware/main/audio.c). Further ahead
 # than what is said unasked, so that the next sentence is always made before the speaker
@@ -796,7 +799,8 @@ class Session:
 
         It waits until no command is being heard or answered, the bindle's speaker is
         quiet and it is not about to listen on, so it can take a while; `wanted` is asked
-        then whether it still is to be said. It can be cut off as a reply can. After
+        then whether it still is to be said, and again as it is said: one that no longer
+        is falls quiet at once (`_say_unasked`). It can be cut off as a reply can. After
         "stop" it has been heard, and after the wake word and "stop" too, if the bindle
         was playing it (`interrupted`). After the wake word and a command it may not
         have been, when that was said as it began, so it is said again once the command
@@ -821,7 +825,8 @@ class Session:
                 before = sound if cut is None else "chime"
                 saying = self._start(
                     Turn(None, unasked=True),
-                    lambda t, before=before: self._say_unasked(t, text, before, failed))
+                    lambda t, before=before: self._say_unasked(t, text, before, failed,
+                                                               wanted))
                 task = saying.task
                 try:
                     await asyncio.wait([task])
@@ -860,16 +865,17 @@ class Session:
             with suppress(TimeoutError):
                 await asyncio.wait_for(change.wait(), wait)
 
-    async def _played_out(self) -> bool:
+    async def _played_out(self, wanted: Callable[[], bool] = lambda: True) -> bool:
         """Wait until the bindle has played what it was sent: until it says so, if it says
         how far it has come, or as reckoned. False if one that says so has not, well after
-        it would have: what was said may not have been heard."""
+        it would have: what was said may not have been heard. False too once `wanted`
+        says it is no longer to be said, which is looked at every `STILL_WANTED_EVERY_S`."""
         speaker = self.speaker
-        while not self._closed:
+        while not self._closed and wanted():
             change = self._change
             if speaker.told and speaker.played_out:
                 return True
-            wait = None  # while it holds what it was sent, for someone who talks over it
+            wait = math.inf  # while it holds what it was sent, for someone who talks over it
             if not speaker.held:
                 wait = speaker.quiet_at - time.monotonic()
                 if speaker.told:
@@ -877,18 +883,25 @@ class Session:
                 if wait <= 0:
                     return not speaker.told
             with suppress(TimeoutError):
-                await asyncio.wait_for(change.wait(), wait)
+                await asyncio.wait_for(change.wait(), min(wait, STILL_WANTED_EVERY_S))
         return False
 
     async def _say_unasked(self, turn: Turn, text: str, sound: str = "chime",
-                           failed: bool = False) -> bool:
+                           failed: bool = False,
+                           wanted: Callable[[], bool] = lambda: True) -> bool:
         """Speak `text` as a reply is spoken, but with no `turn` on the messages: it
         answers no command. Runs as the turn, so that the wake word and "stop" cut it
         off as they do a reply, until the bindle has played all of it. False if a bindle
-        that says how far it has come did not say it had (`_played_out`)."""
+        that says how far it has come did not say it had (`_played_out`).
+
+        Once `wanted` says it is no longer to be said, the bindle is told to stop, as at
+        "stop", and it is over: an alarm cancelled as it rang (by `cancel_timer`, from
+        another bindle, or in any way the timers drop it) rang on for `alarm_minutes`."""
         e = self.engine
         turn.saying = text
         pcm = await exclusive(e.tts_lock, e.tts.synthesize, text)
+        if not wanted():
+            return True  # given up on while it was made: nothing of it has gone
         rate = e.tts.sample_rate
         before = self._sound(sound, rate)
         self._overhearing, self._overhear = True, None  # listen for "stop" over it
@@ -898,12 +911,29 @@ class Session:
         self.speaker.will_say(text, len(pcm) / 2 / rate, after=len(before) / 2 / rate)
         await self._tell(Msg.SPEAK_START, None, rate=rate)
         turn.begun = True
-        await self._send(before + pcm, rate, AHEAD_SECONDS)
-        self._failed = failed
-        await self._tell(Msg.SPEAK_END, None, listen=False, **_those_set(failed=failed))
-        # Sent in a moment, but it takes its length to play, and longer if it is held
-        # for someone who talks over it.
-        return await self._played_out()
+        await self._send(before + pcm, rate, AHEAD_SECONDS, wanted)
+        if wanted():
+            self._failed = failed
+            await self._tell(Msg.SPEAK_END, None, listen=False, **_those_set(failed=failed))
+            # Sent in a moment, but it takes its length to play, and longer if it is held
+            # for someone who talks over it.
+            played = await self._played_out(wanted)
+            if played or wanted():
+                return played
+        if self._closed:
+            return False
+        log.info("[%s] no longer to be said: %r", self.name, text)
+        await self._hush()
+        return True
+
+    async def _hush(self) -> None:
+        """Have the bindle fall quiet at once, as "stop" said over it does (`_make_out`):
+        what it is saying unasked is no longer to be said."""
+        self._overhearing, self._overhear = False, None
+        self._unwatch()
+        self.speaker.cut()  # the bindle drops what it had left to play
+        self._changes()
+        await self._tell(Msg.STOP, self._turn_no, listen=False)
 
     def _sound(self, sound: str, rate: int) -> bytes:
         """What goes before what is said unasked (see `announce`)."""
@@ -926,18 +956,20 @@ class Session:
         waited = 0.0
         step = rate * 2 * SPEAK_CHUNK_MS // 1000
         for i in range(0, len(pcm), step):
-            waited += await self._keep_ahead(ahead)
+            waited += await self._keep_ahead(ahead, wanted)
             if not wanted():
                 break
             await self._play(pcm[i:i + step], rate)
         return waited
 
-    async def _keep_ahead(self, seconds: float) -> float:
-        """Wait while the bindle has more than `seconds` of speech still to play, and say
-        how long that was."""
+    async def _keep_ahead(self, seconds: float,
+                          wanted: Callable[[], bool] = lambda: True) -> float:
+        """Wait while the bindle has more than `seconds` of speech still to play, and
+        `wanted` says more is, and say how long that was. Also while it holds what it was
+        sent, which does not play down."""
         start = time.monotonic()
-        while (ahead := self.speaker.ahead()) > seconds:
-            await asyncio.sleep(min(ahead - seconds, 0.5))
+        while (ahead := self.speaker.ahead()) > seconds and wanted():
+            await asyncio.sleep(min(ahead - seconds, STILL_WANTED_EVERY_S))
         return time.monotonic() - start
 
     async def _respond(self, turn: Turn, audio: bytes = b"", text: str | None = None) -> None:

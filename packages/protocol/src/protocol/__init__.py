@@ -75,15 +75,16 @@ asked in another room to be said in this one ("tell the kitchen dinner is ready"
 no command, and with `listen` unset (`failed` is set when it says what the timer was to
 do and could not). It does so only once no command is being heard or answered
 and the bindle has had time to play the last reply out, so a bindle waiting for the
-wake word plays it at once, and can be interrupted over it as over a reply. After a
-`speak_end` or `stop` with `listen` set, Hobo waits as well for the `wake` with
-`follow_up` that comes once the reply is played out, a few seconds at most. A bindle
-that is hearing a command when it arrives ignores it, as it does the rest of an
-earlier reply: the wake word was said just as it was sent. Hobo sees that from the
-`wake` and says it again when that command is over. The `pause`, `resume` and `stop`
-Hobo sends over what it says unasked carry the `turn` of the bindle's last `wake`, and
-none before its first: that is still the bindle's current turn, so they are not to be
-dropped as an earlier turn's.
+wake word plays it at once, and can be interrupted over it as over a reply. Hobo stops it
+itself with `stop` once it is no longer to be said: an alarm cancelled from another room
+as it rings. After a `speak_end` or `stop` with `listen` set, Hobo waits as well for the
+`wake` with `follow_up` that comes once the reply is played out, a few seconds at most. A
+bindle that is hearing a command when it arrives ignores it, as it does the rest of an
+earlier reply: the wake word was said just as it was sent. Hobo sees that from the `wake`
+and says it again when that command is over. The `pause`, `resume` and `stop` Hobo sends
+over what it says unasked carry the `turn` of the bindle's last `wake`, and none before
+its first: that is still the bindle's current turn, so they are not to be dropped as an
+earlier turn's.
 
 A bindle that says `played` in `hello` tells Hobo how its speaker is getting on with
 what it is sent to say: `played` with `left`, the seconds it still has to play of all it

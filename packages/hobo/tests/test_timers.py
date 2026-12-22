@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.fakes import fake_timers
-from hobo.pipeline import Engine
+from hobo.pipeline import Engine, Session
 from hobo.timer_words import (
     EVERY_DAY,
     WEEKDAYS,
@@ -274,6 +274,39 @@ async def test_a_timer_nobody_could_be_told_of_is_kept_until_a_bindle_is_there()
     await _until(lambda: not timers.timers)
     assert rang == ["egg timer", "egg timer"]
     running.cancel()
+
+
+async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(monkeypatch):
+    # "Cancel the alarm", said in the kitchen as the bedroom's rang: it rang on there for
+    # `alarm_minutes`. Rung by the real session, which says it unasked.
+    monkeypatch.setattr("hobo.pipeline.ring", lambda rate, sound, times: bytes(rate * 2))
+    monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: b"")
+    timers = Timers()
+    engine = Engine(cfg=Config(), stt=NS(), tts=NS(sample_rate=24000, synthesize=str.encode),
+                    new_endpointer=lambda: None, new_assistant=lambda: NS(room=""),
+                    timers=timers)
+    engine.cfg.timers.alarm_minutes = 1.0  # sixty rings of a second
+    sent = []
+
+    async def send(message):
+        sent.append(message if isinstance(message, bytes) else json.loads(message))
+
+    engine.sessions["bedroom"] = Session(engine, send, "bedroom")
+    timers.timers.append(Timer(time.time(), "bedroom", kind="alarm"))
+    running = asyncio.create_task(timers.run())
+    try:
+        await _until(lambda: any(isinstance(m, bytes) for m in sent))
+        asker.set("kitchen")
+        assert await timers.cancel_timer() == "OK: cancelled alarm"
+        cancelled = time.monotonic()
+        await _until(lambda: sent[-1:] == [{"type": "stop", "listen": False}])
+        assert time.monotonic() - cancelled < 0.6
+        rung = sum(len(m) for m in sent if isinstance(m, bytes)) / 48000
+        assert rung < 5  # seconds of it, of the minute it was to ring
+        assert not any(isinstance(m, dict) and m["type"] == "speak_end" for m in sent)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
