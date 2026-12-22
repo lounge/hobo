@@ -99,6 +99,7 @@ before.
 - A bot of Hobo's own (`telegram.py`): write to Hobo from the phone and get the reply there, a conversation of its own. By long polling, so no port is opened at home. It answers one Telegram id alone (`[telegram] user`); anyone else gets no answer and is logged once. Text, and pictures: one sent is looked at with its caption as the question (`shown`), and a question with it looks without the model deciding, as a plain "what do you see" does. It was "I can only read text for now". The last picture sent is kept in memory for an hour, for "what was in the photo I sent?" from any bindle (`asks_about_sent`, `Vision.keep_sent`). A message that came while Hobo was away for over a minute is not done, and it says so. Retried after a failure, said once; a refused token stops it, saying what to do. Its turns count for `Engine.idle`, so the model is not reloaded under one
 - "Send that to my phone" goes through the bot (`tools/phone.py`), pictures too, uploaded as they are, on any machine. The tool's name and description are as they were, so `hobo-eval`'s cases hold
 - "Take a picture and send it to me" is done by Hobo, a look and then the send, with what was seen as the picture's caption (`asks_for_a_picture`). The model called `look` alone, which ends the turn; or `send_to_phone` alone, which sent the picture before, the user's own photo from the phone; and after a few looks at that photo it said it had no camera, again each time. In two steps ("take a picture", then "send it to me") it worked. A new picture asked for is never one from before, and a photo sent from the phone is not the camera's to send
+- The chat's turns on the dashboard, as a bindle's are: in the Turns panel and `turns.jsonl`, with their tools and timings (from the message's coming to the reply sent; left out of the chart of time to the first spoken word), and the chat beside the bindles, with its conversation and what keeps it from Telegram (`Engine.chat`). They were in the log alone. Both kinds are made by one function (`turns.kept_turn`)
 - `hobo-telegram-setup` tries the token, finds the user from their pressing Start and asks whether it is them, sends a message to show it works, and takes out the old `[icloud] phone`. An `[icloud] phone` left in `secrets.toml` is warned of and passed over, not refused, so Hobo still starts after the update. The token is kept out of what is logged of a failure
 
 ### Camera
@@ -237,7 +238,6 @@ Most prompt rewordings that fixed one case broke another.
 ### Telegram
 
 - Voice messages, by Hobo's own speech-to-text
-- The bot's turns on the dashboard, as a bindle's are
 
 ### iCloud
 

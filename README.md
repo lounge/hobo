@@ -210,7 +210,8 @@ The log says so: `[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroo
 [Hobo on the network](#hobo-on-the-network). Live and read-only, it shows:
 
 - the models and uptime, and a warning if the model thinks before answering
-- a chart of each turn's time to its first word
+- a chart of each turn's time to its first word (a bindle's: the Telegram chat says
+  nothing aloud)
 - each bindle with its conversation, how long it has been connected, and its ring of
   lights as a board shows it
 - the bindles with a token of their own that are not connected, and the last hello as one
@@ -220,7 +221,9 @@ The log says so: `[kitchen-board] connected, in Kitchen ([rooms]: it says Bedroo
 - the rooms' lights and music, the timers, and the calendar's coming week (an event's
   place and notes when pointed at). Timers, Playing and Calendar show only while they have
   something in them
-- the last turns with their timings and tool calls, and the log
+- the Telegram chat beside the bindles, with its conversation, whether it is answering,
+  and what keeps it from Telegram, if anything
+- the last turns with their timings and tool calls, the chat's too, and the log
 
 `d` switches dark mode. The last 50 turns are kept in `config/turns.jsonl`; delete it to
 forget them. To change the page, see the

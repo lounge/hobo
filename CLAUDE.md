@@ -138,8 +138,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     texts of `[telegram] user` alone by long polling, no port opened, and answers each in
     a conversation of its own (`assistant_for(BINDLE)`, with `asker` set to it), not one
     that came while Hobo was away (`STALE_S`). `connect_home` makes the `Bot`
-    (`Home.telegram`, also for `phone.py`) and `serve` runs the `Chat` `supervised`, its
-    turns in `Engine.elsewhere` for `Engine.idle`. Text and pictures come in: a picture
+    (`Home.telegram`, also for `phone.py`) and `serve` runs the `Chat` `supervised`, as
+    `Engine.chat`: its turns count for `Engine.idle`, and go into `Engine.turns` for the
+    dashboard as a bindle's do (`Chat.record`, `turns.kept_turn`, which both make them
+    by), which shows the chat beside the bindles. Text and pictures come in: a picture
     sent is `shown` to `look` for that turn. A turn that looked through a camera sends its
     picture with the reply.
   - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
@@ -152,9 +154,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `dashboard.py`: the page at `[server] dashboard_port`, read only: `/state`, `/events`
     (server-sent events, changes only: made once a tick for all pages by `_produce`, and
     only while one is open; a page that falls behind skips to the latest, and one that
-    takes in nothing for `STUCK_S` is let go) and `/conversation/<bindle>`. Timers, Playing and
-    Calendar (`Home.calendar`'s copy, never asked for there) show only with something in
-    them. To this machine alone, or with `dashboard_host` beyond it over HTTPS, where those
+    takes in nothing for `STUCK_S` is let go) and `/conversation/<bindle>` (the Telegram
+    chat's too). Timers, Playing and Calendar (`Home.calendar`'s copy, never asked for
+    there) show only with something in them. To this machine alone, or with `dashboard_host` beyond it over HTTPS, where those
     need the token, given once at `/login` for a cookie of the browser's own
     (`src/login.tsx`), kept by `logins.py` as HMAC(cookie, token) in `config/logins.json`
     (`hobo-logins` lists and forgets them); `/login` takes JSON from its own page alone
@@ -170,7 +172,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     TLS, on an ESP32 bindle, cannot read.
     `vouches_for` is what `hobo-board-setup` checks Hobo's address by; `hobo-certificate`
     prints the authority's fingerprint.
-  - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
+  - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`; each made
+    by `kept_turn`, a bindle's and the Telegram chat's alike.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
     `id`, `room`, Hobo's address, token, `hobo-ca.pem` and `lights`) and its listening
     chime (from `protocol.sounds`) into its flash over USB, with `--firmware` the firmware
