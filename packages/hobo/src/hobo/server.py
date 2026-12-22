@@ -18,7 +18,7 @@ from websockets.exceptions import ConnectionClosed
 
 from . import tls
 from .config import Config, ServerConfig, bindle_rooms, bindle_tokens, config_dir, load_config
-from .devices import connect_home, fake_home
+from .devices import Home, connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
@@ -228,6 +228,16 @@ async def handle(ws, engine: Engine, door: Door | None = None,
         log.info("[%s] disconnected", name)
 
 
+def home_assistant(cfg: Config, home: Home, client, memory: Memory,
+                   thinking: Thinking) -> Assistant:
+    """An assistant as Hobo makes one, for a bindle or for a timer's command: the home's
+    tools, the conversation settings, and the memory and the `Thinking` they all share.
+    `hobo-eval` makes its own here too, so that what it scores is what runs in the home:
+    it had the default conversation settings, whatever config.toml said."""
+    return Assistant(cfg.llm, home.tools, home.description, client=client,
+                     conversation=cfg.conversation, memory=memory, thinking=thinking)
+
+
 async def build_engine(cfg: Config, dry_run: bool = False):
     from .intercom import Intercom
     from .stt import WhisperSTT
@@ -283,8 +293,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
     talking: weakref.WeakSet[Assistant] = weakref.WeakSet()
 
     def new_assistant() -> Assistant:
-        assistant = Assistant(cfg.llm, home.tools, home.description, client=llm,
-                              conversation=cfg.conversation, memory=memory, thinking=thinking)
+        assistant = home_assistant(cfg, home, llm, memory, thinking)
         talking.add(assistant)
         return assistant
 

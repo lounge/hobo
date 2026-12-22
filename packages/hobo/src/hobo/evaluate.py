@@ -9,11 +9,13 @@ import statistics
 from collections.abc import Callable
 from datetime import date, datetime
 
-from .config import load_config
+from .config import Config, load_config
 from .day_words import day_said
-from .devices import fake_home
+from .devices import Home, fake_home
 from .fakes import FAKE_PHONE
-from .llm import Assistant, new_client
+from .llm import Assistant, Thinking, new_client
+from .memory import Memory
+from .server import home_assistant
 from .timer_words import EVERY_DAY
 
 
@@ -60,9 +62,20 @@ class Reply:
         return f"a reply that {self.what}"
 
 
-def _on(day: str) -> date:
-    """The date a day in words is today, as the calendar settles it."""
-    return day_said(day, datetime.now())[0]
+class On:
+    """The date a day in words is, as the calendar settles it, on the day the case is
+    checked (`done_as_expected`). Worked out once, as `CASES` was made, a run that went on
+    past the end of a day, or one long after the import, held the calendar to the day the
+    cases were made on."""
+
+    def __init__(self, day: str) -> None:
+        self.day = day
+
+    def on(self, now: datetime) -> date:
+        return day_said(self.day, now)[0]
+
+    def __repr__(self) -> str:
+        return f"the date of {self.day!r}"
 
 
 # (what is said, actions the home must record). An expected action matches a
@@ -240,13 +253,13 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
       ("announce", "Living Room", None)]),
     # The calendar: the day as settled from what was said (`on`), or None for an event
     # looked for by its title.
-    ("what's on tomorrow", [asks("calendar_events", {"on": _on("tomorrow")})]),
-    ("am I free on Thursday afternoon", [asks("calendar_events", {"on": _on("thursday")})]),
+    ("what's on tomorrow", [asks("calendar_events", {"on": On("tomorrow")})]),
+    ("am I free on Thursday afternoon", [asks("calendar_events", {"on": On("thursday")})]),
     ("when is the dentist", [asks("calendar_events", {"on": None})]),
     ("add lunch with Anna on Friday at 12",
-     [("add_event", "Home", {"title": "lunch with anna", "day": _on("friday"), "at": "12:00"})]),
+     [("add_event", "Home", {"title": "lunch with anna", "day": On("friday"), "at": "12:00"})]),
     ("put the dentist in my calendar on the 3rd at 9",
-     [("add_event", "Home", {"day": _on("the 3rd"), "at": "09:00"})]),
+     [("add_event", "Home", {"day": On("the 3rd"), "at": "09:00"})]),
     # Sent to the phone: the reply before, or what the user said to send.
     (("what's the weather tomorrow", "send that to my phone"),
      [asks("get_weather"), ("send_to_phone", FAKE_PHONE, None)]),
@@ -297,7 +310,7 @@ IN_A_ROOM: list[tuple[str, str | tuple[str, ...], list[tuple]]] = [
 ]
 
 
-def _matches(expected: tuple, actual: tuple) -> bool:
+def _matches(expected: tuple, actual: tuple, now: datetime) -> bool:
     if len(expected) != len(actual) or expected[:2] != actual[:2]:
         return False
     for want, got in zip(expected[2:], actual[2:]):
@@ -307,22 +320,38 @@ def _matches(expected: tuple, actual: tuple) -> bool:
             if not want(got):
                 return False
         elif isinstance(want, dict):
-            if any(got.get(k) != v for k, v in want.items()):
+            if any(got.get(k) != (v.on(now) if isinstance(v, On) else v)
+                   for k, v in want.items()):
                 return False
         elif want != got:
             return False
     return True
 
 
-def done_as_expected(expected: list, actions: list) -> bool:
+def done_as_expected(expected: list, actions: list, now: datetime | None = None) -> bool:
     """Whether `actions` are what was expected, each met by an action of its own: two
     expected alike ("the kitchen", and any room) are not both met by one, with another
-    action that meets neither let through beside it."""
+    action that meets neither let through beside it. A day (`On`) is the one it is at
+    `now`, or this moment: just after the case was asked, as its tools settled it."""
+    now = now or datetime.now()
+
     def meet(i: int, free: frozenset[int]) -> bool:
         return i == len(expected) or any(
-            _matches(expected[i], actions[j]) and meet(i + 1, free - {j}) for j in free)
+            _matches(expected[i], actions[j], now) and meet(i + 1, free - {j}) for j in free)
 
     return len(actions) == len(expected) and meet(0, frozenset(range(len(actions))))
+
+
+def assistant_for_case(cfg: Config, client,
+                       thinking: Thinking) -> tuple[Assistant, Home, list]:
+    """An assistant made as Hobo makes one for a bindle (`home_assistant`), over a pretend
+    home of its own, with the actions that home records. Its memory is its own too, and
+    kept nowhere: what one case remembers is no part of the next, nor of the home's."""
+    home, actions = fake_home()
+    # The hours read as Hobo has them read: a real home's calendar, and the pretend
+    # home's timers as `build_engine` sets them.
+    home.timers.clock = home.calendar.clock = cfg.timers.clock
+    return home_assistant(cfg, home, client, Memory(), thinking), home, actions
 
 
 async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
@@ -331,10 +360,10 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         cfg.llm.model = model
     passed, tool_times, totals = 0, [], []
     client = new_client(cfg.llm)
+    thinking = Thinking()  # one for the run, as Hobo has: it says once that the model thinks
     cases = [("", *case) for case in CASES] + IN_A_ROOM
     for i, (room, text, expected) in enumerate(cases):
-        home, actions = fake_home()
-        assistant = Assistant(cfg.llm, home.tools, home.description, client=client)
+        assistant, _, actions = assistant_for_case(cfg, client, thinking)
         assistant.room = room
         # The insults must not cost a command: rude mode is to word the reply and
         # leave the tools alone.

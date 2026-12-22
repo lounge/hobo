@@ -1,6 +1,11 @@
 """How `hobo-eval` scores a command: what the model did against what was expected."""
 
-from hobo.evaluate import done_as_expected
+from datetime import date, datetime
+from types import SimpleNamespace as NS
+
+from hobo.config import Config
+from hobo.evaluate import CASES, IN_A_ROOM, On, asks, assistant_for_case, done_as_expected
+from hobo.llm import Thinking
 
 KITCHEN_OFF = ("set_state", "Kitchen", {"on": False})
 
@@ -19,3 +24,41 @@ def test_the_order_of_the_actions_does_not_count_nor_does_what_is_not_asked_abou
     actions = [("sonos_pause", "Kitchen"), ("set_state", "Kitchen", {"on": False, "x": 1})]
     assert done_as_expected(expected, actions)
     assert not done_as_expected(expected, actions[:1])
+
+
+def test_a_day_is_the_one_it_is_when_the_case_is_checked():
+    # Worked out as the cases were made, a run that went on past a day's end held the
+    # calendar to the day before's "tomorrow".
+    expected = [asks("calendar_events", {"on": On("tomorrow")})]
+    asked = [("info", "calendar_events", {"day": "tomorrow", "on": date(2026, 12, 23)})]
+    assert done_as_expected(expected, asked, now=datetime(2026, 12, 22, 12))
+    assert not done_as_expected(expected, asked, now=datetime(2026, 12, 23, 12))
+
+
+def test_no_case_holds_a_day_worked_out_before_it_is_checked():
+    def dates(held):
+        if isinstance(held, date):
+            yield held
+        elif isinstance(held, dict):
+            for value in held.values():
+                yield from dates(value)
+        elif isinstance(held, (tuple, list)):
+            for value in held:
+                yield from dates(value)
+
+    assert list(dates([*CASES, *IN_A_ROOM])) == []
+
+
+async def test_each_case_is_asked_of_an_assistant_made_as_the_homes_are():
+    cfg = Config()
+    cfg.conversation.max_messages, cfg.timers.clock = 6, 12
+    thinking = Thinking()
+    first, home, _ = assistant_for_case(cfg, NS(), thinking)
+    second, _, _ = assistant_for_case(cfg, NS(), thinking)
+    # The conversation settings are config.toml's, not the defaults, and the hours are read
+    # on the clock Hobo reads them on.
+    assert first.conversation is cfg.conversation and first.thinking is second.thinking
+    assert home.timers.clock == home.calendar.clock == 12
+    # The memory is the case's own, and kept nowhere.
+    await first.memory.remember("the spare key is in the blue bowl")
+    assert first.memory.path is None and second.memory.notes == []
