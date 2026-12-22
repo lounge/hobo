@@ -46,6 +46,7 @@ before.
 - The same music in several rooms in one breath plays in step: the rooms after the first join it
 - A room leading others that play: Spotify's first tracks are fetched while it leaves them, as Sonos takes 1 to 10 s to hand over
 - Move the music: it plays on in the new room, which joins first so it is never silent, and stops in every room it played in, or the one named. The answer waits for a leader to hand over (10.3 s measured). The model left the old room playing, or took the new one out
+- Plejd's connection, gone without a word when Bluetooth is reset under it over a sleep, is let go of once a ping goes unanswered for 10 s, and made again when the lights are back in range; a command waits 15 s at most for the mesh, and is refused at once while the keep-alive finds them out of reach, as Hue's are. bleak on macOS waited for ever: the lights showed as last reported, a command for them hung the turn, and nothing connected again until Hobo restarted. Out of reach and back are each logged once, not every minute
 - Hue and Sonos come back on their own: a bridge away at startup or lost later is connected to again every 30 s, by mDNS where it has moved, and its lights are refused at once while it is away, as Plejd's are; the speakers are looked for every 5 minutes, and for a room asked for with none known. The model's tools and the home's description follow, changed only when what is there has. With Hue paired, Hobo starts while the bridge is away
 
 ### Timers

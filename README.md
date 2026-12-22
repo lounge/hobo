@@ -30,7 +30,9 @@ The other docs:
    uv run hobo-icloud-setup     # the calendar, and the phone to send to
    ```
 
-   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Hue and Sonos
+   Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Out of range,
+   as a Mac carried out of the house is, its lights are said to be out of reach, and are
+   connected to again within a minute of being back. Hue and Sonos
    may come later: a bridge away as Hobo starts, or lost while it runs, is connected to
    again every 30 s (found by mDNS where its address changed, with `[hue] bridge_id`),
    its lights said to be out of reach meanwhile; Sonos speakers are looked for every 5
