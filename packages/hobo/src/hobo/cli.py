@@ -12,6 +12,7 @@ import sys
 import time
 from collections.abc import Callable
 
+from . import tls
 from .config import bindle_token, config_dir, load_config, save_secret
 from .devices import connect_home, fake_home
 from .llm import Assistant
@@ -322,6 +323,28 @@ def bindle_token_main(argv: list[str] | None = None) -> None:
     if not args.id.strip():
         sys.exit("The bindle needs a name.")
     print(bindle_token(args.id.strip(), new=args.new))
+
+
+def certificate_main(argv: list[str] | None = None) -> None:
+    """`hobo-certificate`: the certificate devices trust Hobo by, with its fingerprint to
+    compare. Printed on Hobo's machine, whenever it is asked for: the log says it once, as
+    Hobo starts, and a page that a device fetched before it trusted Hobo could be another
+    machine's, with that one's own."""
+    p = argparse.ArgumentParser(
+        prog="hobo-certificate",
+        description="Print where the certificate is that phones, computers and bindles trust "
+                    "Hobo by, with its SHA-256 fingerprint: before a device trusts it, see "
+                    "that the fingerprint among its details is this one.")
+    p.parse_args(argv)
+    path = config_dir() / tls.CA_FILE
+    try:
+        name, fingerprint = tls.described(config_dir())
+    except FileNotFoundError:
+        sys.exit(f"There is no {path} yet. Hobo makes it the first time it listens beyond "
+                 "this machine: see the README, Hobo on the network.")
+    except (OSError, ValueError) as e:
+        sys.exit(f"{path} cannot be read as a certificate: {e}")
+    print(f"{name}: {path}\nSHA-256 {fingerprint}")
 
 
 def logins_main(argv: list[str] | None = None) -> None:

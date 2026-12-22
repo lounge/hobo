@@ -142,6 +142,15 @@ def fingerprint(certificate: x509.Certificate) -> str:
     return certificate.fingerprint(hashes.SHA256()).hex(":").upper()
 
 
+def described(directory: Path) -> tuple[str, str]:
+    """The authority in `directory` by the name a device lists it under ("Hobo on
+    freds-mac, 2026-12-01"), and its fingerprint. Raises OSError, or ValueError if it is
+    no certificate."""
+    root = x509.load_pem_x509_certificate((directory / CA_FILE).read_bytes())
+    named = root.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    return (str(named[0].value) if named else "Hobo"), fingerprint(root)
+
+
 def _signer(directory: Path, names: list[str] | tuple[str, ...] = ()
             ) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
     """The signer, made with a new authority if there is none, or half of one, which may

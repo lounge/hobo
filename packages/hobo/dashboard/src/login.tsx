@@ -102,7 +102,10 @@ export function Login({ onIn }: { onIn: () => void }) {
                 Hobo's certificate
               </a>{" "}
               on this device once, and the browser knows it is Hobo it talks to.
-              The README says how.
+              Its SHA-256 fingerprint, among its details here, is to be the one{" "}
+              <code>hobo-certificate</code> prints on Hobo's machine: not one
+              shown on a page, which another machine could have sent. The README
+              says how.
             </p>
           )}
         </CardContent>

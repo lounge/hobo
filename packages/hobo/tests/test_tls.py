@@ -205,3 +205,19 @@ def test_the_authority_is_given_to_phones_as_they_take_it(tmp_path):
     root = x509.load_der_x509_certificate(tls.authority(tmp_path))
     assert root == x509.load_pem_x509_certificate((tmp_path / tls.CA_FILE).read_bytes())
     assert len(tls.fingerprint(root).split(":")) == 32
+
+
+def test_its_fingerprint_is_printed_on_hobos_machine_to_compare(tmp_path, monkeypatch, capsys):
+    # A device is to show the same among the certificate's details before it trusts it.
+    # The log has it once, as Hobo starts; a page a device fetched before it trusted Hobo
+    # could be another machine's, with that one's own.
+    from hobo.cli import certificate_main
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    with pytest.raises(SystemExit, match=f"There is no {tmp_path / tls.CA_FILE} yet"):
+        certificate_main([])
+    tls.server_context(tmp_path, ["localhost"])
+    certificate_main([])
+    root = x509.load_der_x509_certificate(tls.authority(tmp_path))
+    printed = capsys.readouterr().out
+    assert printed.startswith("Hobo on ") and str(tmp_path / tls.CA_FILE) in printed
+    assert f"\nSHA-256 {tls.fingerprint(root)}\n" in printed
