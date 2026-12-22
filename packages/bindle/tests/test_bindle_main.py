@@ -10,7 +10,7 @@ from bindle import main as bindle_main
 from bindle.client import Bindle, TurnedAway
 from bindle.config import BindleConfig
 from bindle.main import one_turn
-from bindle_rig import GONE, SPEECH, WAKE, FakeWake, Rig, command, greet, reply
+from bindle_rig import GONE, SPEECH, WAKE, FakeWake, Rig, command, greet, reply, until
 from protocol import MIC_FRAME_SAMPLES, Msg, encode
 
 
@@ -54,6 +54,37 @@ async def test_a_hobo_that_goes_quiet_fails_the_turn(monkeypatch):
 
     assert (await _outcome(Rig([WAKE, SPEECH], [hobo]))
             == "the turn failed: Hobo did not answer")
+
+
+async def test_what_is_said_unasked_is_not_the_recordings_turn():
+    # A timer that rings, or words from another room, before the recording's command: the
+    # run goes on to the reply to its command, and ends there.
+    async def hobo(link):
+        await greet(link)
+        link.say(encode(Msg.SPEAK_START, rate=24000), b"Ring.", encode(Msg.SPEAK_END))
+        await link.until(lambda item: item[0] is Msg.PLAYED and item[1].get("done"))
+        link.audio.say(WAKE, SPEECH)
+        await command(link)
+        link.say(*reply(turn=1))
+
+    rig = Rig(hobos=[hobo])
+    assert await _outcome(rig) is None
+    assert [pcm for pcm, _ in rig.audio.played] == [b"Ring.", b"Done."]
+
+
+async def test_what_goes_wrong_with_what_is_said_unasked_is_not_the_recordings_failure(
+        monkeypatch):
+    monkeypatch.setattr("bindle.client.STUCK_SECONDS", 0.05)
+
+    async def hobo(link):
+        await greet(link)
+        link.say(encode(Msg.SPEAK_START, rate=24000), b"Ri")  # and no more of it
+        await until(lambda: link.audio.drains)  # given up on
+        link.audio.say(WAKE, SPEECH)
+        await command(link)
+        link.say(*reply(turn=1))
+
+    assert await _outcome(Rig(hobos=[hobo])) is None
 
 
 async def turned_away(link):

@@ -117,6 +117,9 @@ class Bindle:
         self._ending: asyncio.Task | None = None  # waits for the reply to have played
         self._pieces = 0  # pieces of speech put in the speaker so far: see _end_reply
         self.woke = False  # the wake word has been heard at least once
+        # The turn under way is one the bindle began, by the wake word or by listening on:
+        # it counts for `turn_done`, and what Hobo says unasked does not.
+        self._own_turn = False
         self.trouble: str | None = None  # why the last turn went wrong, if it did
         self.last_error: str | None = None  # Hobo's last error message
         self._turned_away: str | None = None  # why Hobo would not take the bindle
@@ -220,6 +223,7 @@ class Bindle:
 
     def _start_turn(self) -> None:
         self.woke = True
+        self._own_turn = True
         self._turn += 1
         self._replied, self._error, self._heard = False, None, ""
         self._listening()
@@ -252,6 +256,7 @@ class Bindle:
         # A `pause` can still arrive in the moment before this, when the reply has played
         # out: Hobo takes the hold to be over once it is listened on, so it is.
         self._play_on()
+        self._own_turn = True  # also after what was said unasked: the person answers it
         self._turn += 1
         # Announced before the state changes, so no audio can reach Hobo first.
         await self._send(encode(Msg.WAKE, turn=self._turn, follow_up=True))
@@ -293,7 +298,12 @@ class Bindle:
 
     def _turn_over(self, trouble: str | None) -> None:
         """Note how the turn went. With a recording for a microphone, the bindle stops
-        after one turn and says what went wrong."""
+        after one turn and says what went wrong. Not after what Hobo said unasked, which
+        answers no command: a timer that rang as the recording began was taken for its
+        turn, and the run ended before its command was heard."""
+        if not self._own_turn:
+            return
+        self._own_turn = False
         if trouble is None and self._error:
             trouble = f"Hobo failed: {self._error}"
         if trouble is None and not self._replied:
