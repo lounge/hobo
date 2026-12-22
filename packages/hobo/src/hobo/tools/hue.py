@@ -20,6 +20,9 @@ AWAY_AFTER_S = 10.0
 ANSWER_WITHIN_S = 10.0
 AWAY = "The Hue bridge could NOT be reached, so its lights were not changed."
 NO_ANSWER = "The Hue bridge did NOT answer: its lights may not have changed."
+UNPAIRED = ("The Hue bridge no longer takes Hobo's key, so its lights were not changed: it "
+            "is to be paired again with hobo-hue-setup.")
+BUSY = "The Hue bridge was too busy to answer, so its lights were not changed."
 
 
 class AiohueClient:
@@ -86,16 +89,30 @@ class AiohueClient:
             await self._b.close()
 
     async def _send(self, request: Callable[[], Awaitable]) -> None:
-        """Send the bridge a command: refused at once while it is away, and said not to
-        have been answered if it fails or takes too long."""
-        from aiohttp import ClientConnectionError
+        """Send the bridge a command: refused at once while it is away, said not to have
+        been answered if it fails or takes too long, and, if the bridge says no, refused
+        with why. Each is final, as nothing the model tries next would do better. A no
+        from the bridge got to the model as a tool that broke, to be tried again: its key
+        not taken, or its asking too often (429, which aiohue tries again three times)."""
+        from aiohttp import ClientError, ClientResponseError
+        from aiohue.errors import AiohueException, BridgeBusy, Unauthorized
 
         if not self.reachable:
             raise ToolError(AWAY, final=True)
         try:
             async with asyncio.timeout(ANSWER_WITHIN_S):
                 await request()
-        except (ClientConnectionError, OSError, TimeoutError) as e:
+        except Unauthorized as e:
+            raise ToolError(UNPAIRED, final=True) from e
+        except BridgeBusy as e:
+            raise ToolError(BUSY, final=True) from e
+        except (AiohueException, ClientResponseError) as e:
+            # The bridge's own words, or its HTTP status: not the address, which aiohttp puts
+            # in what it says.
+            why = f"HTTP {e.status}" if isinstance(e, ClientResponseError) else str(e)
+            raise ToolError(f"The Hue bridge refused it ({why or type(e).__name__}): its "
+                            "lights were not changed.", final=True) from e
+        except (ClientError, OSError, TimeoutError) as e:
             raise ToolError(NO_ANSWER, final=True) from e
 
     def targets(self) -> list[Target]:

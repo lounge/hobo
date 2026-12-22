@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 import aiohttp
 import pytest
+from aiohue.errors import AiohueException, BridgeBusy, Unauthorized
 from aiohue.v2.controllers.events import EventType
 from hobo.config import Config
 from hobo.devices import connect_home
@@ -243,6 +244,33 @@ async def test_a_command_the_bridge_does_not_answer_is_said_so(monkeypatch):
         with pytest.raises(ToolError, match="did NOT answer") as e:
             await client.set_state(target, on=True)
         assert e.value.final
+
+
+@pytest.mark.parametrize("refusal, says", [
+    (Unauthorized(), "no longer takes Hobo's key"),
+    (BridgeBusy("3 requests to the bridge failed"), "too busy to answer"),
+    (AiohueException("device (light) is not reachable"),
+     r"refused it \(device \(light\) is not reachable\)"),
+    (aiohttp.ClientResponseError(NS(real_url="https://192.168.0.2/clip/v2"), (), status=500,
+                                 message="Internal Server Error"), r"refused it \(HTTP 500\)"),
+    (aiohttp.ClientPayloadError("cut off"), "did NOT answer"),
+])
+async def test_a_command_the_bridge_refuses_is_said_so_with_why(refusal, says):
+    # Each got to the model as a tool that broke, to be tried again, with a traceback in
+    # the log: one bridge asked too often (429) for every light put back at once.
+    bridge = _bridge()
+    client = AiohueClient(bridge)
+
+    async def refuse(id, **state):
+        raise refusal
+
+    bridge.lights.set_state = bridge.groups.grouped_light.set_state = refuse
+    for target in (Target("Spot", "light", "l3"), KITCHEN):
+        with pytest.raises(ToolError, match=says) as e:
+            await client.set_state(target, on=True)
+        assert e.value.final
+    with pytest.raises(ToolError, match=says):
+        await client.restore([("l1", {"on": True}), ("l2", {"on": False})])
 
 
 async def test_a_bridge_connected_to_again_takes_the_place_of_the_one_before(monkeypatch):
