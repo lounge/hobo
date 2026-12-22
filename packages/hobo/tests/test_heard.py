@@ -77,9 +77,23 @@ ROOMS = ["Bedroom", "Living Room", "Kitchen", "Hall"]
     ("take a picture in the hall", "Hall"), ("look at all of it", None),  # "all" is no hall
 ])
 def test_the_room_whose_camera_is_meant(text, room):
-    from hobo.heard import room_to_look_in
+    from hobo.heard import rooms_to_look_in
 
-    assert room_to_look_in(text, ROOMS) == room
+    assert rooms_to_look_in(text, ROOMS) == ([room] if room else [])
+
+
+@pytest.mark.parametrize("text, rooms", [
+    # Digits went from what was said, not from the names: each was Bedroom 2's camera.
+    ("what do you see in bedroom 1", ["Bedroom 1"]), ("look in bedroom 2", ["Bedroom 2"]),
+    ("look in bedroom one", ["Bedroom 1"]),
+    # Named alike, for the user to be asked which: it was the last of them, by its name.
+    ("what do you see in the bedroom", ["Bedroom 1", "Bedroom 2"]),
+    ("what do you see in the kök", ["Kök"]),  # as were letters not in English
+])
+def test_rooms_with_numbers_or_named_alike(text, rooms):
+    from hobo.heard import rooms_to_look_in
+
+    assert rooms_to_look_in(text, ["Bedroom 1", "Bedroom 2", "Kök", "Kitchen"]) == rooms
 
 
 @pytest.mark.parametrize("text, points", [

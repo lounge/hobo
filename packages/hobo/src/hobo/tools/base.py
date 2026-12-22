@@ -103,12 +103,13 @@ def squash(s: str) -> str:
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-_NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
-                 "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
+# A number in a name, as it may be said: "Bedroom 2" and "bedroom two" are one room.
+NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+                "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
 
 
 def _numbers(s: str) -> list[str]:
-    return sorted(_NUMBER_WORDS.get(w, w) for w in s.split() if w.isdigit() or w in _NUMBER_WORDS)
+    return sorted(NUMBER_WORDS.get(w, w) for w in s.split() if w.isdigit() or w in NUMBER_WORDS)
 
 
 def match_name[T](

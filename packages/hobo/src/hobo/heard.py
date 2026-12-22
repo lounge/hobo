@@ -13,6 +13,8 @@ import difflib
 import re
 from collections.abc import Iterable
 
+from .tools.base import NUMBER_WORDS
+
 
 def bare(text: str) -> str:
     """What was said as bare words and numbers: "Don't stop, Hobo!" is "dont stop hobo".
@@ -292,25 +294,40 @@ NAMED_CLOSE = 0.85
 NAMED_LONG = 5
 
 
-def room_to_look_in(text: str, rooms: Iterable[str]) -> str | None:
+def _as_named(text: str) -> list[str]:
+    """`text` as `bare` words, with a number said as a word in digits: "bedroom one" is as
+    near Bedroom 1 as it is Bedroom 2 by its letters."""
+    return [NUMBER_WORDS.get(word, word) for word in bare(text).split()]
+
+
+def rooms_to_look_in(text: str, rooms: Iterable[str]) -> list[str]:
     """The one of `rooms` named in what was said, as it is written there, for a look
     through its camera: "what do you see in the bedroom", "take a picture from the
-    bedrrom camera". None if none is."""
-    names = {re.sub(r"[^a-z0-9]", "", room.lower()): room for room in rooms if room}
+    bedrrom camera". More than one where what was said is as close to each ("the
+    bedroom", of Bedroom 1 and Bedroom 2), for the user to be asked which; none if none
+    is named.
+
+    What was said and the names are both taken alike (`_as_named`): with digits kept in
+    the names alone, "bedroom 1" was as close to Bedroom 2, and looked through its camera.
+    A name said as it is written goes before one said nearly so, wherever each is."""
+    names = {"".join(_as_named(room)): room for room in rooms if room}
     names.pop("", None)
-    parts = [plain(p) for p in PARTS_SAID.split(text.lower())]
-    parts = [p for p in parts if p]
-    for part in [p for p in parts if LOOK_WORDS.search(p)] or parts:
-        words = part.split()
-        for start in range(len(words)):
-            for length in (3, 2, 1):  # "living room" before "living"
-                said = "".join(words[start:start + length])
-                if said in names:
-                    return names[said]
-                if len(said) >= NAMED_LONG and (close := difflib.get_close_matches(
-                        said, [n for n in names if len(n) >= NAMED_LONG], 1, NAMED_CLOSE)):
-                    return names[close[0]]
-    return None
+    long = [n for n in names if len(n) >= NAMED_LONG]
+    parts = [words for p in PARTS_SAID.split(text.lower()) if (words := _as_named(p))]
+    for words in [w for w in parts if LOOK_WORDS.search(" ".join(w))] or parts:
+        # "living room" before "living"
+        said = ["".join(words[start:start + length])
+                for start in range(len(words)) for length in (3, 2, 1)]
+        if named := next((names[s] for s in said if s in names), None):
+            return [named]
+        for s in said:
+            if len(s) < NAMED_LONG:
+                continue
+            close = {n: difflib.SequenceMatcher(None, s, n).ratio() for n in long}
+            best = max(close.values(), default=0.0)
+            if best >= NAMED_CLOSE:
+                return sorted(names[n] for n, ratio in close.items() if ratio == best)
+    return []
 
 
 # "Send that to my phone", and nothing else: what to send is the reply before. First in a

@@ -279,6 +279,18 @@ async def test_the_camera_is_the_bindles_own_or_the_named_rooms(who, said, throu
     assert seen == [through]
 
 
+@pytest.mark.parametrize("two_has_one, said, through", [
+    (True, "what do you see in bedroom 1", "one"),  # it was Bedroom 2's
+    (True, "what do you see in bedroom 2", "two"),
+    (False, "what do you see in the bedroom", "one"),  # of the two, the one with a camera
+])
+async def test_a_room_with_a_number_is_looked_in(two_has_one, said, through):
+    vision, seen = _home(one=("Bedroom 1", True), two=("Bedroom 2", two_has_one),
+                         hall=("Hall", False))
+    await _looked(vision, "hall", said)
+    assert seen == [through]
+
+
 async def test_asked_from_no_bindle_the_one_camera_there_is_looks():
     # From the Telegram chat, which has no camera of its own: "the bindle is not connected".
     vision, seen = _home(bedroom=("Bedroom", True), hall=("Hall", False))
@@ -300,6 +312,10 @@ async def test_asked_from_no_bindle_the_one_camera_there_is_looks():
                                     "Bedroom.")),
     ({"hall": ("Hall", False)}, "telegram", "what do you see",
      "No bindle with a camera is connected."),
+    # Named alike: one was looked through at random, perhaps not the room meant to be seen.
+    ({"one": ("Bedroom 1", True), "two": ("Bedroom 2", True)}, "telegram",
+     "what do you see in the bedroom", ("Ask the user which room to look in: Bedroom 1 or "
+                                        "Bedroom 2.")),
 ])
 async def test_where_no_camera_is_meant_it_says_where_there_are(bindles, who, said, says):
     vision, seen = _home(**bindles)

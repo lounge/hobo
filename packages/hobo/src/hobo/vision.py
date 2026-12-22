@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING
 
 from .config import VisionConfig
-from .heard import asks_about_sent, room_to_look_in
+from .heard import asks_about_sent, rooms_to_look_in
 from .tools.base import Tool, ToolError, asker, say, shown, turn_number, utterance
 
 if TYPE_CHECKING:
@@ -155,15 +155,23 @@ class Vision:
     def _camera(self, who: str) -> str:
         """The bindle to look through for `who`, which asked: the one in the room named in
         what was said; or its own; or, for an asker that is no bindle (the Telegram chat),
-        the one camera there is. Raises ToolError, saying where the cameras are."""
+        the one camera there is. Raises ToolError, saying where the cameras are, or which
+        rooms were named alike ("the bedroom", of Bedroom 1 and Bedroom 2): one was taken
+        at random, and it may not be the one the user meant to be seen."""
         if self.bindles is None:
             return who
         bindles = self.bindles()
         cameras = {name: room for name, (room, camera) in bindles.items() if camera}
         where = (f" There are cameras in: {', '.join(sorted(set(cameras.values())))}."
                  if any(cameras.values()) else "")
-        room = room_to_look_in(utterance.get(), {room for room, _ in bindles.values()})
-        if room:
+        named = rooms_to_look_in(utterance.get(), {room for room, _ in bindles.values()})
+        if len(named) > 1:  # "the bedroom", of two: one of them with a camera is the one
+            named = [room for room in named if room in cameras.values()] or named
+        if len(named) > 1:
+            raise ToolError(f"Ask the user which room to look in: {' or '.join(named)}.",
+                            final=True)
+        if named:
+            room = named[0]
             if cameras.get(who) == room:  # its own, of two in that room
                 return who
             if there := [name for name, r in cameras.items() if r == room]:
