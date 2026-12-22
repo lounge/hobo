@@ -1,6 +1,7 @@
 """Speaker and microphone access, with a stand-in for the sounddevice module."""
 
 import asyncio
+import logging
 import sys
 import threading
 import time
@@ -9,7 +10,7 @@ from contextlib import suppress
 
 import pytest
 from bindle.audio import SoundDeviceAudio, WavAudio
-from bindle_rig import FakeAudio
+from bindle_rig import FakeAudio, until
 
 
 class PortAudioError(Exception):
@@ -20,6 +21,7 @@ class FakeOutput:
     def __init__(self, sd, samplerate, **_):
         self.sd, self.samplerate = sd, samplerate
         self.written, self.stopped, self.closed = [], False, False
+        self.latency = 0.01  # seconds from a write to the sound, which the canceller is told
 
     def start(self):
         pass
@@ -41,19 +43,18 @@ class FakeOutput:
 
 
 class FakeInput:
-    def __init__(self, sd, callback, **_):
-        self.sd, self.callback, self.closed = sd, callback, False
+    def __init__(self, sd, chunks, callback, **_):
+        self.sd, self.chunks, self.callback, self.closed = sd, chunks, callback, False
 
-    def __enter__(self):
+    def start(self):
         def hear():
-            for chunk in self.sd.heard:
+            for chunk in self.chunks:
                 self.callback(chunk, len(chunk) // 2, None, None)
 
         self.thread = threading.Thread(target=hear)
         self.thread.start()
-        return self
 
-    def __exit__(self, *exc):
+    def close(self):
         self.thread.join()
         self.closed = True
 
@@ -67,7 +68,15 @@ class FakeSoundDevice:
         self.failing_writes = 0  # this many writes fail
         self.hang = None  # writes wait for this event, if set
         self.write_seconds = 0.0  # how long each write takes to play
-        self.heard = []  # what the microphone hears
+        # What the microphone does each time it is opened, in turn: hears those chunks and
+        # then nothing, as one unplugged does, or fails to open with that error. Opened
+        # once more than that, it is not there.
+        self.openings = []
+        self.inputs = []
+        # PortAudio's own count, which sounddevice keeps: it lists the devices as it starts.
+        self._initialized = 1
+        self.renewals = 0  # times it was started anew, to list the devices again
+        self.renewed_while_open = 0  # and of those, with a stream still open: cut off
 
     def RawOutputStream(self, **kwargs):
         if self.refusals:
@@ -77,8 +86,23 @@ class FakeSoundDevice:
         return self.outputs[-1]
 
     def RawInputStream(self, **kwargs):
-        self.input = FakeInput(self, **kwargs)
-        return self.input
+        opening = self.openings.pop(0) if self.openings else GONE
+        if isinstance(opening, Exception):
+            raise opening
+        self.inputs.append(FakeInput(self, opening, **kwargs))
+        return self.inputs[-1]
+
+    def _terminate(self):
+        if any(not stream.closed for stream in self.outputs + self.inputs):
+            self.renewed_while_open += 1
+        self._initialized -= 1
+
+    def _initialize(self):
+        self._initialized += 1
+        self.renewals += 1
+
+
+GONE = PortAudioError("Error querying device -1")  # no microphone to open
 
 
 @pytest.fixture
@@ -159,11 +183,115 @@ def test_stopping_mid_reply_is_prompt(sd):
 
 
 async def test_microphone_audio_arrives_from_the_audio_thread_in_order(sd, speaker):
-    sd.heard = [bytes([i]) * 2560 for i in range(3)]
+    heard = [bytes([i]) * 2560 for i in range(3)]
+    sd.openings = [heard]
     frames = speaker.frames()
-    assert [await anext(frames) for _ in range(3)] == sd.heard
+    assert [await anext(frames) for _ in range(3)] == heard
     await frames.aclose()
-    assert sd.input.closed
+    assert sd.inputs[0].closed
+
+
+@pytest.fixture
+def mic_fails_fast(monkeypatch, caplog):
+    monkeypatch.setattr("bindle.audio.MIC_QUIET_SECONDS", 0.05)
+    monkeypatch.setattr("bindle.audio.MIC_RETRY_SECONDS", 0.01)
+    caplog.set_level(logging.INFO, "bindle")
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_a_microphone_that_stops_is_opened_again_until_it_is_back(
+        sd, speaker, mic_fails_fast, caplog):
+    # It hears a frame and is unplugged, is not there to open twice, and is plugged in.
+    first, back = bytes([1]) * 2560, bytes([2]) * 2560
+    sd.openings = [[first], GONE, GONE, [back]]
+    frames = speaker.frames()
+    async with asyncio.timeout(2):  # it did not stay deaf
+        assert [await anext(frames) for _ in range(2)] == [first, back]
+    await frames.aclose()
+    assert len(sd.inputs) == 2 and all(stream.closed for stream in sd.inputs)
+    # PortAudio lists the devices as it starts: one plugged in since is found only anew.
+    assert sd.renewals >= 1 and not sd.renewed_while_open
+    [stopped] = _warnings(caplog)  # said once, not at every try
+    assert "the microphone has stopped" in stopped
+    assert "the microphone is back" in caplog.text
+
+
+async def test_a_microphone_not_there_at_the_start_is_waited_for(sd, speaker, mic_fails_fast,
+                                                                caplog):
+    sd.openings = [GONE, GONE, [b"\x01\x00" * 1280]]
+    frames = speaker.frames()
+    async with asyncio.timeout(2):
+        assert await anext(frames) == b"\x01\x00" * 1280
+    await frames.aclose()
+    [said] = _warnings(caplog)
+    assert said == ("cannot open the microphone (Error querying device -1): trying again "
+                    "until it is there")
+
+
+async def test_the_devices_are_not_listed_anew_while_the_speaker_plays(sd, speaker,
+                                                                      mic_fails_fast):
+    # Starting PortAudio anew closes every stream it has: the reply's under the player.
+    sd.hang = threading.Event()
+    speaker.play(bytes(480), 24000)
+    await until(lambda: sd.outputs)
+    sd.openings = [[]]  # it hears nothing at all: it has stopped at once
+    frames = speaker.frames()
+    reading = asyncio.ensure_future(anext(frames))
+    await asyncio.sleep(0.2)  # tried again and again meanwhile
+    assert sd.renewals == 0 and len(sd.inputs) == 1
+    sd.hang.set()
+    await asyncio.wait_for(speaker.drain(), 1)
+    await until(lambda: sd.renewals)
+    sd.openings = [[bytes(2560)]]
+    assert await asyncio.wait_for(reading, 2) == bytes(2560)
+    await frames.aclose()
+    assert not sd.renewed_while_open
+
+
+class BrokenEcho:
+    """An echo canceller that fails, on the microphone's side or on the speaker's."""
+
+    def __init__(self, fails_on):
+        self.fails_on = fails_on
+
+    def clean(self, frame):
+        if self.fails_on == "clean":
+            raise RuntimeError("the canceller broke")
+        return frame
+
+    def played(self, pcm, rate):
+        if self.fails_on == "played":
+            raise RuntimeError("the canceller broke")
+
+    def delay(self, seconds):
+        pass
+
+
+@pytest.mark.parametrize("fails_on", ["clean", "played"])
+async def test_echo_cancelling_that_fails_is_said_once_and_done_without(sd, caplog, fails_on):
+    audio = SoundDeviceAudio(echo=BrokenEcho(fails_on))
+    try:
+        heard = [bytes([i]) * 2560 for i in range(3)]
+        sd.openings = [heard]
+        audio.play(STEP * 3, 24000)
+        await asyncio.wait_for(audio.drain(), 1)
+        frames = audio.frames()
+        async with asyncio.timeout(2):
+            assert [await anext(frames) for _ in range(3)] == heard  # as they were heard
+        await frames.aclose()
+        audio.play(STEP, 24000)
+        await asyncio.wait_for(audio.drain(), 1)
+    finally:
+        audio.close()
+    assert _written(sd) == len(STEP) * 4  # no reply lost to it
+    # The bindle no longer sends what it hears over a reply: Hobo would hear itself.
+    assert not audio.cancels_echo
+    [said] = _warnings(caplog)
+    assert said == ("echo cancelling failed (the canceller broke): going on without it, so "
+                    "only the wake word can interrupt a reply")
 
 
 def _wav(path, pcm, rate=16000):
