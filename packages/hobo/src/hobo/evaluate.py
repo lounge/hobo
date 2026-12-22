@@ -236,6 +236,8 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     # And kept as something to do: a command the model made up is dropped.
     ("turn the lights off in bedroom in one minute", [asks("set_timer", {"kind": "command"})]),
     ("turn off the lights in bedroom at 21:10", [asks("set_timer", {"kind": "command"})]),
+    # As it was said. It was done at once, by an earlier model.
+    ("In 10 seconds, turn on the lights in bedroom.", [asks("set_timer", {"kind": "command"})]),
     ("pause the music in half an hour",
      [asks("set_timer", {"minutes": 30, "kind": "command"})]),
     ("set an alarm for 7 and turn on the bedroom lights",
