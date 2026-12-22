@@ -554,15 +554,15 @@ def fake_calendars(log: list, now: datetime | None = None) -> tuple:
     return calendar, [asked(t) if t.name == "calendar_events" else t for t in calendar.tools()]
 
 
-FAKE_PHONE = "+46 70 000 00 00"
+FAKE_PHONE = 4242424242  # the user's Telegram id, as the pretend home has it
 
 
 def fake_phone(log: list, link=str) -> tuple:
     """The tool that sends to the user's phone, noting in `log` what it sent, a picture as
     "[picture]" before the text; and the phone, for the pictures to be given to."""
-    from .tools.messages import Phone
+    from .tools.phone import Phone
 
-    async def send(text: str, to: str, picture: bytes = b"") -> None:
+    async def send(text: str, to: int | str, picture: bytes = b"") -> None:
         log.append(("send_to_phone", to, f"[picture] {text}".strip() if picture else text))
 
     phone = Phone(FAKE_PHONE, send=send, link=link)

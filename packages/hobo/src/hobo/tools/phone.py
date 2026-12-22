@@ -1,8 +1,10 @@
 """Sending to the user's phone: "send that to my phone", "text me the door code 4411".
 
-An iMessage, through Messages on the Mac Hobo runs on: iCloud has no way in for messages
-from elsewhere. It goes to one address alone, [icloud] phone, so that nothing the model
-reads (a calendar invitation, a web page) can have it sent anywhere else.
+A message from Hobo's Telegram bot (`telegram.Bot`), to its one user alone, [telegram]
+user, so that nothing the model reads (a calendar invitation, a web page) can have it sent
+anywhere else. It was an iMessage through Messages on the Mac, which sent to the user from
+their own Apple ID, at times into another thread, and needed a script run on the Mac and
+pictures put in ~/Pictures for it.
 
 "That" is the reply before, as it was given (`answered`): copied by the model into an
 argument it took a second or more, and came out in its own words. With the address of the
@@ -15,36 +17,15 @@ seen or a picture is asked for by name.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
-import time
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 
+from ..telegram import BotAway, BotRefused, why
 from .base import Tool, ToolError, answered, called, utterance
 
 log = logging.getLogger(__name__)
 
-# The text and the address come in as arguments, never written into the script: a quote in
-# either would otherwise end the string, and what came after it would be run.
-# A picture is the file named third, sent before the text, which reads as its caption.
-SCRIPT = """on run argv
-    set thePicture to missing value
-    if (count of argv) > 2 then set thePicture to (item 3 of argv) as POSIX file
-    tell application "Messages"
-        set theService to 1st account whose service type = iMessage
-        set theBuddy to participant (item 2 of argv) of theService
-        if thePicture is not missing value then send thePicture to theBuddy
-        if (item 1 of argv) is not "" then send (item 1 of argv) to theBuddy
-    end tell
-end run"""
-WAIT_S = 20  # the first send waits for Messages to start
-# Where a picture is put for Messages to send. Messages has been known to give up on a file
-# sent by a script from elsewhere ("Not Delivered"), and to send one from the Pictures
-# folder. Deleted once Messages has had time to copy it to its own (`FORGET_S`).
-PICTURES = Path.home() / "Pictures" / "Hobo"
-FORGET_S = 120
 # A picture asked for by name: "send the picture to my phone".
 PICTURE_WORDS = re.compile(r"\b(picture|photo|photograph|pic|image|snapshot|selfie)s?\b",
                            re.IGNORECASE)
@@ -53,70 +34,14 @@ POINTING = {"that", "this", "it", "the answer", "your answer", "the last answer"
             "your last answer", "the reply", "the recipe", "the link", "the article"}
 
 
-class SendFailed(Exception):
-    """Messages would not send it: what osascript said."""
-
-
-def arguments(script: str, *argv: str) -> list[str]:
-    """osascript's command line for `script` run with `argv`. Its options end at `--`: a
-    text that began with "-" ("- milk", "-5 degrees") was otherwise taken for one, and
-    with "-e" for more script, which could run anything (`do shell script`)."""
-    return ["osascript", "-e", script, "--", *argv]
-
-
-async def osascript(text: str, to: str, picture: bytes = b"") -> None:
-    files = []
-    if picture:
-        files.append(_put(picture))
-    process = await asyncio.create_subprocess_exec(
-        *arguments(SCRIPT, text, to, *map(str, files)),
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-    try:
-        _, said = await asyncio.wait_for(process.communicate(), WAIT_S)
-    except TimeoutError:
-        process.kill()
-        raise
-    finally:
-        # Messages copies the file when it sends it, after the script has returned.
-        for file in files:
-            asyncio.get_running_loop().call_later(FORGET_S, file.unlink, True)
-    if process.returncode:
-        raise SendFailed(said.decode(errors="replace").strip())
-
-
-def _put(picture: bytes) -> Path:
-    """The picture, as a file of its own in `PICTURES`; and any left there by a Hobo that
-    stopped before it deleted them, deleted."""
-    from ..vision import picture_type
-
-    PICTURES.mkdir(parents=True, exist_ok=True)
-    for old in PICTURES.glob("hobo-*"):
-        if time.time() - old.stat().st_mtime > FORGET_S:
-            old.unlink(missing_ok=True)
-    suffix = ".png" if picture_type(picture) == "image/png" else ".jpg"
-    file = PICTURES / f"hobo-{time.time_ns()}{suffix}"
-    file.write_bytes(picture)
-    file.chmod(0o600)
-    return file
-
-
-def why(said: str) -> str:
-    """What osascript said, in words that say what to do."""
-    if "-1743" in said or "Not authorized" in said:
-        return ("Hobo may not use Messages yet. On the Mac, in System Settings, Privacy & "
-                "Security, Automation, let what runs Hobo control Messages.")
-    if "-1728" in said or "account" in said.lower():
-        return "Messages on the Mac is not signed in to iMessage."
-    return f"Messages could not send it ({said or 'no reason given'})."
-
-
 class Phone:
-    """`send` sends a text, and a picture if there is one, to an address: `osascript`, or a
-    stand-in. `link` gives the address of what the reply before was about, or "".
-    `pictures` gives the camera's last picture (`Vision.taken`); set where there is one."""
+    """`send` sends a text, and a picture if there is one, to an address: `Bot.send`, to
+    the user's chat with the bot, or a stand-in. `link` gives the address of what the reply
+    before was about, or "". `pictures` gives the camera's last picture (`Vision.taken`);
+    set where there is one."""
 
-    def __init__(self, address: str,
-                 send: Callable[[str, str, bytes], Awaitable[None]] = osascript,
+    def __init__(self, address: int | str,
+                 send: Callable[[str, int | str, bytes], Awaitable[None]],
                  link: Callable[[], str] = str) -> None:
         self.address = address
         self.send = send
@@ -159,11 +84,9 @@ class Phone:
                 message = f"{message}\n{link}"
         try:
             await self.send(message, self.address, picture)
-        except SendFailed as e:
-            log.warning("could not send to the phone: %s", e)
-            raise ToolError(why(str(e)), final=True) from e
-        except TimeoutError as e:
-            raise ToolError("Messages did not answer.", final=True) from e
+        except (BotAway, BotRefused, TimeoutError) as e:
+            log.warning("could not send to the phone: %s", e or "no answer")
+            raise ToolError(why(e), final=True) from e
         log.info("sent to the phone: %r%s", message,
                  f", with a picture ({len(picture) // 1000} kB)" if picture else "")
         if picture:

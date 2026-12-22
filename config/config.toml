@@ -138,12 +138,16 @@ clock = 24              # "at 7" is 07:00 and "at 19" 19:00. 12: "at 7" is which
                         # comes first. "7 pm" and "in the evening" are understood either way
 
 [icloud]
-# The calendar, and "send that to my phone". `uv run hobo-icloud-setup` asks for the Apple
-# ID, a password made for Hobo at account.apple.com (Sign-In and Security, App-Specific
-# Passwords) and the phone (sent to through Messages on this Mac), tries them, and keeps
-# them under [icloud] in secrets.toml with the two below, which win over these here.
+# The calendar. `uv run hobo-icloud-setup` asks for the Apple ID and a password made for
+# Hobo at account.apple.com (Sign-In and Security, App-Specific Passwords), tries them,
+# and keeps them under [icloud] in secrets.toml with the two below, which win over these.
 # calendars = ["Home", "Work"]   # the calendars read, by name; without, all of them
 # add_to = "Home"       # where an event said aloud is added; without, the first one read
+
+[telegram]
+# Hobo's own bot: write to Hobo from the phone, and "send that to my phone". `uv run
+# hobo-telegram-setup` asks for the bot's token from @BotFather, finds your Telegram id as
+# you press Start, and keeps both under [telegram] in secrets.toml: nothing goes here.
 
 [weather]
 # Where home is, for the forecast. Either here or, to keep it out of git, under

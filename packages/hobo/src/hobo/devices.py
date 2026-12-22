@@ -10,18 +10,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from .config import Config, config_dir
+from .telegram import Bot
 from .timers import Timers
 from .tools.base import Tool
 from .tools.calendars import WAIT_S, Calendars, ICloud
 from .tools.hue import AiohueClient, find_bridge
 from .tools.info import Info
 from .tools.lights import Combined, LightClient, Lights
-from .tools.messages import Phone
+from .tools.phone import Phone
 from .tools.plejd import PlejdClient, load_site
 from .tools.sonos import Sonos, discover
 
@@ -56,13 +56,16 @@ class Home:
     calendar: Calendars | None = None
     # "Send that to my phone", for Hobo to give the camera's pictures to (`build_engine`).
     phone: Phone | None = None
+    # Hobo's Telegram bot, which `phone` sends through, for Hobo to take the user's texts
+    # from too (`telegram.Chat`, run by `serve`). None without [telegram].
+    telegram: Bot | None = None
     # Told when the tools or the description have changed (`follow`): Hobo gives them
     # to the conversations it holds then.
     changed: Callable[[], None] | None = None
     # What keeps the systems that come and go, each with what it does: for Hobo to run
     # for as long as it does (`supervised`). `hobo-cli` is gone too soon to need them.
     jobs: list[tuple[str, Callable[[], Awaitable[None]]]] = field(default_factory=list)
-    _clients: list = field(default_factory=list)  # connections to close
+    _clients: list = field(default_factory=list)  # the light systems, to close
     # The light tools and the Sonos tools, made once and offered while there is something
     # for them (`follow`), and the speakers' rooms as they were last asked.
     _lighting: Lights | None = None
@@ -72,8 +75,10 @@ class Home:
     _offered: list[Tool] = field(default_factory=list)
 
     async def close(self) -> None:
-        # Each one, even if another fails to close.
-        await asyncio.gather(*(c.close() for c in self._clients), return_exceptions=True)
+        # Each one, even if another fails to close. The bot is not one of `_clients`:
+        # that list is the lights' own (`Combined`), which asked it for its lights.
+        closing = [*self._clients, *([self.telegram] if self.telegram else [])]
+        await asyncio.gather(*(c.close() for c in closing), return_exceptions=True)
 
     def note(self, system: str, text: str = "") -> bool:
         """Say what is wrong with `system`, in place of what was said of it before, or with
@@ -249,15 +254,15 @@ async def connect_home(cfg: Config) -> Home:
     home.tools += info.tools()
     if home.calendar:
         home.tools += home.calendar.tools()
-    if not cfg.icloud.configured and not cfg.icloud.phone:
-        home.notes.append("iCloud: run `uv run hobo-icloud-setup` for the calendar, and for "
-                          "sending to the phone.")
-    if cfg.icloud.phone:
-        if sys.platform == "darwin":
-            home.phone = Phone(cfg.icloud.phone, link=info.read_last)
-            home.tools += home.phone.tools()
-        else:
-            home.notes.append("Phone: sending to it takes Messages, on a Mac.")
+    if not cfg.icloud.configured:
+        home.notes.append("iCloud: run `uv run hobo-icloud-setup` for the calendar.")
+    if cfg.telegram.configured:
+        home.telegram = Bot(cfg.telegram.token)
+        home.phone = Phone(cfg.telegram.user, send=home.telegram.send, link=info.read_last)
+        home.tools += home.phone.tools()
+    else:
+        home.notes.append("Telegram: run `uv run hobo-telegram-setup` to write to Hobo from "
+                          "the phone, and for sending to it.")
     home.follow()  # the lights and the speakers that answered, in front
     return home
 

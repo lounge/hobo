@@ -166,6 +166,27 @@ def test_icloud_is_read_from_both_files(tmp_path, monkeypatch):
     assert icloud.configured and icloud.calendars == ["Home", "Work"] and icloud.add_to == "Home"
 
 
+def test_the_phone_messages_sent_to_is_passed_over_saying_what_took_its_place(
+        tmp_path, monkeypatch, caplog):
+    # In every secrets.toml that sent to the phone through Messages: refused as a setting
+    # spelt wrong, Hobo would not start after the update.
+    _files(tmp_path, monkeypatch, secrets='[icloud]\nuser = "me@example.com"\n'
+                                          'password = "abcd"\nphone = "+46700000000"\n')
+    with caplog.at_level(logging.WARNING):
+        icloud = load_config().icloud
+    assert icloud.configured
+    assert "[icloud] phone" in caplog.text and "hobo-telegram-setup" in caplog.text
+
+
+def test_telegram_is_its_bot_and_the_one_user(tmp_path, monkeypatch):
+    _files(tmp_path, monkeypatch, secrets='[telegram]\ntoken = "123:abc"\nuser = 4242\n')
+    telegram = load_config().telegram
+    assert telegram.configured and (telegram.token, telegram.user) == ("123:abc", 4242)
+    _files(tmp_path, monkeypatch, secrets='[telegram]\ntoken = "123:abc"\nuser = "@me"\n')
+    with pytest.raises(ConfigError, match=r"\[telegram\] user .* is to be a whole number"):
+        load_config()
+
+
 @pytest.mark.parametrize("line", ['calendars = "Home"', 'calendars = ["Home", 2]'])
 def test_calendars_are_a_list_of_names(tmp_path, monkeypatch, line):
     # A list's type was not looked at: "Home" alone was read as its letters.
@@ -175,8 +196,8 @@ def test_calendars_are_a_list_of_names(tmp_path, monkeypatch, line):
 
 
 # Each setting that is a key, a password or what leads to someone.
-SECRETS = {"hue": {"app_key"}, "llm": {"api_key"}, "icloud": {"user", "password", "phone"},
-           "server": {"token"}}
+SECRETS = {"hue": {"app_key"}, "llm": {"api_key"}, "icloud": {"user", "password"},
+           "telegram": {"token", "user"}, "server": {"token"}}
 
 
 def test_the_secrets_are_marked_as_such():

@@ -1,5 +1,5 @@
 """Hobo from the command line: `hobo-cli`, where a command is typed instead of
-spoken, and the one-time setup commands for Hue, Spotify, Plejd and iCloud."""
+spoken, and the one-time setup commands for Hue, Spotify, Plejd, iCloud and Telegram."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 
 from . import tls
-from .config import bindle_token, config_dir, load_config, save_secret
+from .config import bindle_token, config_dir, forget_secret, load_config, save_secret
 from .devices import connect_home, fake_home
 from .llm import Assistant
 from .logins import Logins
@@ -204,18 +204,13 @@ def _pick(ask: Callable[[str], str], question: str, most: int, several: bool) ->
 
 def icloud_setup(ask: Callable[[str], str] = input,
                  ask_secret: Callable[[str], str] = getpass.getpass,
-                 connect: Callable | None = None, send: Callable | None = None,
-                 mac: bool = sys.platform == "darwin") -> int:
+                 connect: Callable | None = None) -> int:
     """`hobo-icloud-setup`: the Apple ID and an app-specific password, tried on iCloud
-    before they are kept; the calendars read, and the one added to; and the phone's number,
-    for "send that to my phone", with a message there to try it, which also has macOS ask,
-    now and not at the first command, to let this terminal control Messages. Run again,
-    Enter keeps what was saved. `connect` and `send` stand in for iCloud and Messages in
-    the tests."""
+    before they are kept; the calendars read, and the one added to. Run again, Enter keeps
+    what was saved. `connect` stands in for iCloud in the tests."""
     from .tools.calendars import ICloud, LoginRefused, trouble
-    from .tools.messages import SendFailed, osascript, why
 
-    connect, send = connect or ICloud, send or osascript
+    connect = connect or ICloud
     saved = load_config().icloud
     print("Hobo reads and adds to your iCloud calendar with a password made for it alone, not\n"
           "your Apple ID's own. Make one at https://account.apple.com (Sign-In and Security,\n"
@@ -263,32 +258,6 @@ def icloud_setup(ask: Callable[[str], str] = input,
                        several=False)
         first = picked[0] if picked else first
     save_secret("icloud", "add_to", names[first - 1])
-    if not mac:
-        print("\nSending to the phone takes Messages, on a Mac: left out here.")
-    else:
-        # Not the Apple ID by default. Messages here is signed in to it, as a rule, and what
-        # it sent to itself came to the phone from its address or the phone's, as Messages
-        # chose: in two threads there.
-        phone = ask(f'\nYour phone\'s number, for "send that to my phone"'
-                    f"{f' [{saved.phone}]' if saved.phone else ''}: ").strip() or saved.phone
-        if not phone:
-            print("Without it nothing is sent to the phone.")
-        else:
-            save_secret("icloud", "phone", phone)
-            print("If Messages on this Mac is signed in to your own Apple ID, set its Settings,"
-                  "\niMessage, \"Start new conversations from\" to this number too: from your"
-                  "\nemail, what Hobo sends lands in another thread on the phone.")
-        if phone and ask("Send a message there now, to try it? macOS asks to let this "
-                         "terminal control Messages: allow it. [Y/n] "
-                         ).strip().lower() in ("", "y", "yes"):
-            try:
-                asyncio.run(send("Hobo can send to this phone.", phone))
-                print("Sent: it should be on the phone in a moment. Run Hobo from this "
-                      "terminal app, or allow the one that runs it too.")
-            except SendFailed as e:
-                print(why(str(e)), file=sys.stderr)
-            except TimeoutError:
-                print("Messages did not answer.", file=sys.stderr)
     print(f"\nSaved to {path}. Restart Hobo to use them.")
     return 0
 
@@ -297,12 +266,137 @@ def icloud_setup_main(argv: list[str] | None = None) -> None:
     argparse.ArgumentParser(
         prog="hobo-icloud-setup",
         description="Connect Hobo to iCloud: the Apple ID and an app-specific password, "
-                    "tried before they are kept in secrets.toml; the calendars it reads and "
-                    "adds to; and the phone that \"send that to my phone\" sends to. Run it "
-                    "again to change them: Enter keeps each answer saved before.",
+                    "tried before they are kept in secrets.toml, and the calendars it reads "
+                    "and adds to. Run it again to change them: Enter keeps each answer saved "
+                    "before.",
     ).parse_args(argv)
     try:
         sys.exit(icloud_setup())
+    except (KeyboardInterrupt, EOFError):
+        print()
+        sys.exit(130)
+
+
+# How long `hobo-telegram-setup` waits for the user to press Start; and how long before it
+# began a message to the bot may have come and still be taken as theirs.
+START_WITHIN_S = 120
+STARTED_BEFORE_S = 600
+
+
+def telegram_setup(ask: Callable[[str], str] = input,
+                   ask_secret: Callable[[str], str] = getpass.getpass,
+                   connect: Callable | None = None,
+                   now: Callable[[], float] = time.time) -> int:
+    """`hobo-telegram-setup`: the token of Hobo's own bot, tried on Telegram before it is
+    kept, and the one person the bot answers and sends to, found from the message their
+    pressing Start sends it, and asked whether it is theirs. Run again, Enter keeps what
+    was saved. `connect` stands in for the Bot API in the tests."""
+    from .telegram import Bot
+
+    return asyncio.run(_telegram_setup(ask, ask_secret, connect or Bot, now))
+
+
+async def _telegram_setup(ask, ask_secret, connect, now) -> int:
+    from .telegram import POLL_S, BotAway, BotRefused, why
+
+    saved = load_config().telegram
+    print("Hobo writes to you, and reads what you write to it, through a Telegram bot of its\n"
+          "own. In Telegram, write /newbot to @BotFather, give it a name and a username, and\n"
+          "paste the token it gives you here. It is kept in config/secrets.toml.\n"
+          "Bot chats are not end-to-end encrypted: Telegram keeps what passes through them.\n")
+    token = ask_secret(f"Bot token{' [the one saved]' if saved.token else ''}: ").strip()
+    token = token or saved.token
+    if not token:
+        print("Without a token there is nothing to set up.", file=sys.stderr)
+        return 1
+    bot = connect(token)
+    try:
+        try:
+            me = await bot.me()
+        except BotRefused as e:
+            if e.status in (401, 404):
+                print("Telegram refused that token: copy it again from @BotFather.",
+                      file=sys.stderr)
+            else:
+                print(why(e), file=sys.stderr)
+            return 1
+        except (BotAway, TimeoutError) as e:
+            print(f"{why(e)} ({e or 'no answer'})", file=sys.stderr)
+            return 1
+        name = me.get("username", "")
+        user = saved.user if token == saved.token else 0
+        if user and ask(f"Answer and send to the same Telegram user as before ({user})? "
+                        "[Y/n] ").strip().lower() not in ("", "y", "yes"):
+            user = 0
+        if not user:
+            print(f"\nOn your phone, open https://t.me/{name} and press Start, or write "
+                  "anything to it.\nWaiting for it...")
+            try:
+                user = await _whose_start(bot, ask, now, POLL_S)
+            except BotRefused as e:
+                if e.status == 409:
+                    print("Something else reads this bot's messages: stop Hobo while this "
+                          "runs, and run it again.", file=sys.stderr)
+                else:
+                    print(why(e), file=sys.stderr)
+                return 1
+            except (BotAway, TimeoutError) as e:
+                print(f"{why(e)} ({e or 'no answer'})", file=sys.stderr)
+                return 1
+            if not user:
+                print("Nothing came: run it again, and press Start on the phone while it "
+                      "waits.", file=sys.stderr)
+                return 1
+        save_secret("telegram", "token", token)
+        path = save_secret("telegram", "user", user)
+        # What sent to the phone before, through Messages on the Mac.
+        if forget_secret("icloud", "phone"):
+            print("The phone's number under [icloud] is not needed now: taken out.")
+        try:
+            await bot.send("Hobo is set up: write to me here, and \"send that to my phone\" "
+                           "comes here.", user)
+            print("Sent you a message there.")
+        except (BotAway, BotRefused, TimeoutError) as e:
+            print(f"Could not send you a message there: {why(e)}", file=sys.stderr)
+        print(f"\nSaved to {path}. Restart Hobo to use it.")
+        return 0
+    finally:
+        await bot.close()
+
+
+async def _whose_start(bot, ask, now, poll_s: float) -> int:
+    """The Telegram id of who pressed Start, or wrote to the bot, and says it is them; 0
+    if nobody has within `START_WITHIN_S`. What came before is let go of, also by Hobo."""
+    began = now()
+    offset = 0
+    while (left := began + START_WITHIN_S - now()) > 0:
+        for update in await bot.updates(offset, wait=min(poll_s, left)):
+            offset = max(offset, int(update.get("update_id", 0)) + 1)
+            message = update.get("message") or {}
+            sender = message.get("from") or {}
+            if ((message.get("chat") or {}).get("type") != "private" or not sender.get("id")
+                    or message.get("date", 0) < began - STARTED_BEFORE_S):
+                continue
+            who = " ".join(filter(None, (sender.get("first_name"), sender.get("last_name"))))
+            if sender.get("username"):
+                who = f"{who} (@{sender['username']})".strip()
+            if ask(f"A message from {who or sender['id']}: is that you? [Y/n] "
+                   ).strip().lower() in ("", "y", "yes"):
+                await bot.updates(offset, wait=0)  # taken: Hobo is not to answer it
+                return int(sender["id"])
+    return 0
+
+
+def telegram_setup_main(argv: list[str] | None = None) -> None:
+    argparse.ArgumentParser(
+        prog="hobo-telegram-setup",
+        description="Give Hobo a Telegram bot of its own: its token, tried before it is "
+                    "kept in secrets.toml, and you, the one person it answers and sends to "
+                    "(\"send that to my phone\"), found by your pressing Start. Run it "
+                    "again to change them: Enter keeps what was saved before.",
+    ).parse_args(argv)
+    try:
+        sys.exit(telegram_setup())
     except (KeyboardInterrupt, EOFError):
         print()
         sys.exit(130)

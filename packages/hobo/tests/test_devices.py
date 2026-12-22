@@ -72,3 +72,24 @@ async def test_what_the_home_has_now_reaches_each_conversation_hobo_holds(tmp_pa
         assert kitchen.system == prompt  # nothing changed: the same prompt, to the letter
     finally:
         await home.close()
+
+
+async def test_the_phone_is_sent_to_through_telegram_once_it_is_set_up(tmp_path, monkeypatch):
+    from hobo.config import TelegramConfig
+
+    _no_hue_nor_plejd(tmp_path, monkeypatch)
+    home = await connect_home(Config())
+    try:
+        assert home.phone is None and home.telegram is None
+        assert not any(t.name == "send_to_phone" for t in home.tools)
+        assert any(n.startswith("Telegram: run `uv run hobo-telegram-setup`") for n in home.notes)
+    finally:
+        await home.close()
+    home = await connect_home(Config(telegram=TelegramConfig(token="123:abc", user=4242)))
+    try:
+        assert home.telegram and home.phone and home.phone.address == 4242
+        assert home.phone.send == home.telegram.send  # on any machine, not the Mac alone
+        assert any(t.name == "send_to_phone" for t in home.tools)
+        assert not any(n.startswith("Telegram:") for n in home.notes)
+    finally:
+        await home.close()  # the bot's connections with the rest

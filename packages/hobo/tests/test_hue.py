@@ -290,11 +290,13 @@ def home_of(tmp_path, monkeypatch):
     monkeypatch.setattr("hobo.tools.sonos.discover", list)  # no speakers
     monkeypatch.setattr("hobo.devices.HUE_AGAIN_S", 0.01)
 
-    async def connect(*answering, **hue):
+    async def connect(*answering, telegram=False, **hue):
         bridges = Bridges(*answering)
         monkeypatch.setattr("aiohue.v2.HueBridgeV2", bridges)
         cfg = Config()
         cfg.hue.host, cfg.hue.app_key = "192.168.0.2", "key"
+        if telegram:
+            cfg.telegram.token, cfg.telegram.user = "123:abc", 4242
         for key, value in hue.items():
             setattr(cfg.hue, key, value)
         home = await connect_home(cfg)
@@ -324,6 +326,17 @@ async def _until(check, seconds=2.0):
 
 def _names(tools) -> list[str]:
     return [t.name for t in tools]
+
+
+async def test_the_lights_are_offered_beside_the_telegram_bot(home_of):
+    # The bot went in with the light systems, and was asked for its lights: Hobo would not
+    # start.
+    home, _ = await home_of("192.168.0.2", telegram=True)
+    try:
+        assert home.telegram and home.lights.targets()
+        assert {"set_lights", "send_to_phone"} <= set(_names(home.tools))
+    finally:
+        await home.close()
 
 
 async def test_a_bridge_that_fails_at_startup_is_tried_again_until_it_answers(home_of):

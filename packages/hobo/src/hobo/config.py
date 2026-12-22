@@ -25,7 +25,7 @@ def config_dir() -> Path:
     return Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
 
 
-def secret(default: str = ""):
+def secret(default: str | int = ""):
     """A setting that is a key, a password or what leads to someone: taken from
     secrets.toml alone (`load_config`), as config.toml is in git, and never shown where
     the settings are printed."""
@@ -147,13 +147,24 @@ class ICloudConfig:
     calendars: list[str] = field(default_factory=list)
     # The calendar an event said aloud is added to. Empty: the first one read.
     add_to: str = ""
-    # Where "send that to my phone" sends it, through Messages on this Mac: a phone number
-    # or an Apple ID's address. In secrets.toml. Empty: nothing is sent to a phone.
-    phone: str = secret()
 
     @property
     def configured(self) -> bool:
         return bool(self.user and self.password)
+
+
+@dataclass
+class TelegramConfig:
+    # Hobo's own bot, made with @BotFather: its token, and the Telegram user id of the one
+    # person it answers and sends to ("send that to my phone"). `hobo-telegram-setup`
+    # keeps both in secrets.toml. Without them there is no chat and nothing is sent to
+    # the phone.
+    token: str = secret()
+    user: int = secret(0)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.token and self.user)
 
 
 @dataclass
@@ -181,6 +192,7 @@ class Config:
     timers: TimersConfig = field(default_factory=TimersConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     icloud: ICloudConfig = field(default_factory=ICloudConfig)
+    telegram: TelegramConfig = field(default_factory=TelegramConfig)
     # Spoken name -> link to a playlist or album on a service linked in Sonos.
     music: dict[str, str] = field(default_factory=dict)
     # Name of a news source -> address of its RSS or Atom feed.
@@ -212,6 +224,13 @@ ROOMS = "rooms"
 # The sections the files may have beside Hobo's own: the bindle's, which reads the same
 # files on Hobo's machine, the bindles' own tokens, and their rooms.
 OTHERS = {"bindle", BINDLES, ROOMS}
+# Settings Hobo no longer has, by section, with what took their place. Passed over with a
+# warning, not refused as a word spelt wrong: Hobo was changed, not the file, and would
+# not start after an update until it was.
+GONE = {
+    ("icloud", "phone"): "sending to the phone is through Telegram now: run `uv run "
+                         "hobo-telegram-setup`, and delete this line",
+}
 
 
 def _fits(value, hint) -> bool:
@@ -279,8 +298,12 @@ def load_config() -> Config:
                               f"secret, and config.toml is in git: move it to [{name}] in "
                               f"{d / 'secrets.toml'}, and make a new one if it was ever "
                               "committed.")
-        for key, (value, file) in values.items():
+        for key, (value, file) in list(values.items()):
             where = f"[{name}] {key} in {d / file}"
+            if (name, key) in GONE:
+                log.warning("%s is no longer read: %s", where, GONE[name, key])
+                del values[key]
+                continue
             if key not in hints:
                 close = difflib.get_close_matches(key, hints, n=1)
                 raise ConfigError(f"{where} is no setting of Hobo's" + (
@@ -314,6 +337,7 @@ def load_config() -> Config:
         timers=section(TimersConfig, "timers"),
         vision=section(VisionConfig, "vision"),
         icloud=section(ICloudConfig, "icloud"),
+        telegram=section(TelegramConfig, "telegram"),
         music=links("music"),
         news=links("news"),
     )
@@ -441,7 +465,7 @@ def bindle_token(bindle: str, new: bool = False) -> str:
     return token
 
 
-def save_secret(section: str, key: str, value: str | list[str]) -> Path:
+def save_secret(section: str, key: str, value: str | int | list[str]) -> Path:
     """Set one value in secrets.toml, keeping every other value there. Not its comments
     or blank lines: the file is written anew from the values it holds.
 
@@ -449,12 +473,37 @@ def save_secret(section: str, key: str, value: str | list[str]) -> Path:
     as it was, if the result would not read back the same: a secrets.toml that no longer
     loads would stop Hobo from starting.
     """
+    def put(data: dict, table: dict) -> None:
+        table[key] = value
+
+    return _change_secrets(section, put)
+
+
+def forget_secret(section: str, key: str) -> bool:
+    """Take one value out of secrets.toml, as `save_secret` sets one, and the section with
+    it if it was the last there. False, and nothing written, if it was not there."""
+    table = _read(config_dir() / "secrets.toml").get(section)
+    if not isinstance(table, dict) or key not in table:
+        return False
+
+    def take(data: dict, table: dict) -> None:
+        del table[key]
+        if not table:
+            del data[section]
+
+    _change_secrets(section, take)
+    return True
+
+
+def _change_secrets(section: str, change) -> Path:
+    """Write secrets.toml anew with `change(data, table)` made to it: the whole file, and
+    `section`'s table in it. See `save_secret`."""
     path = config_dir() / "secrets.toml"
     data = _read(path)
     table = data.setdefault(section, {})
     if not isinstance(table, dict):
         raise TypeError(f"'{section}' in {path} is a value, not a [table]; it was left as it was.")
-    table[key] = value
+    change(data, table)
     text = _toml(data)
     if not _reads_back(text, data):
         raise ValueError(f"{path} could not be written back as TOML; it was left as it was.")

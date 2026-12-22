@@ -5,12 +5,12 @@ import stat
 import tomllib
 
 import pytest
-from hobo.cli import icloud_setup, spotify_setup_main
-from hobo.config import Config, load_config, save_secret, write_private
+from hobo.cli import icloud_setup, spotify_setup_main, telegram_setup
+from hobo.config import Config, forget_secret, load_config, save_secret, write_private
 from hobo.devices import connect_home
 from hobo.memory import Memory
+from hobo.telegram import BotRefused
 from hobo.tools.calendars import Calendar, LoginRefused
-from hobo.tools.messages import SendFailed
 from hobo.tools.plejd import SITE_FILE
 from hobo.tools.spotify import TOKENS_FILE
 
@@ -150,7 +150,7 @@ def test_a_bindle_on_another_machine_is_given_a_token_of_its_own(tmp_path, monke
 
 
 class Typed:
-    """Stands in for the person at hobo-icloud-setup's prompts: the answers in order."""
+    """Stands in for the person at a setup command's prompts: the answers in order."""
 
     def __init__(self, *answers: str):
         self.answers, self.asked = list(answers), []
@@ -173,52 +173,41 @@ class Account:
                 for name in ("Home", "Work", "Family")]
 
 
-def sender(sent, said=""):
-    async def send(text, to):
-        if said:
-            raise SendFailed(said)
-        sent.append((text, to))
-    return send
+def setup(typed, secret="abcd-efgh-ijkl-mnop"):
+    return icloud_setup(ask=typed, ask_secret=lambda prompt: secret, connect=Account)
 
 
-def setup(typed, secret="abcd-efgh-ijkl-mnop", sent=None, said="", mac=True):
-    return icloud_setup(ask=typed, ask_secret=lambda prompt: secret, connect=Account,
-                        send=sender([] if sent is None else sent, said), mac=mac)
-
-
-def test_icloud_setup_keeps_what_was_chosen_and_tries_the_phone(tmp_path, monkeypatch):
+def test_icloud_setup_keeps_what_was_chosen(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
-    sent = []
-    # The Apple ID; Home and Family read; added to Work; the phone's number.
-    assert setup(Typed("me@icloud.com", "1 3", "2", "+46700000000", "y"), sent=sent) == 0
+    # The Apple ID; Home and Family read; added to Work.
+    assert setup(Typed("me@icloud.com", "1 3", "2")) == 0
     assert tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"] == {
         "user": "me@icloud.com", "password": "abcd-efgh-ijkl-mnop",
-        "calendars": ["Home", "Family"], "add_to": "Work", "phone": "+46700000000"}
-    assert sent == [("Hobo can send to this phone.", "+46700000000")]
+        "calendars": ["Home", "Family"], "add_to": "Work"}
     assert load_config().icloud.configured
     assert stat.S_IMODE((tmp_path / "secrets.toml").stat().st_mode) == 0o600
 
 
 def test_icloud_setup_run_again_keeps_each_answer_left_empty(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
-    setup(Typed("me@icloud.com", "1 3", "2", "+46700000000", "n"))
-    typed = Typed("", "", "", "", "n")
+    setup(Typed("me@icloud.com", "1 3", "2"))
+    typed = Typed("", "", "")
     assert setup(typed, secret="") == 0
     assert tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"] == {
         "user": "me@icloud.com", "password": "abcd-efgh-ijkl-mnop",
-        "calendars": ["Home", "Family"], "add_to": "Work", "phone": "+46700000000"}
+        "calendars": ["Home", "Family"], "add_to": "Work"}
     assert typed.asked[0] == "Apple ID [me@icloud.com]: "
     assert "[1 3]" in typed.asked[1] and "[2]" in typed.asked[2]
 
 
 def test_icloud_setup_with_every_calendar_reads_them_all(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
-    setup(Typed("me@icloud.com", "1 2", ""), mac=False)  # off a Mac, no phone asked for
+    setup(Typed("me@icloud.com", "1 2", ""))
     # "all", or every one by number, is kept as none named: a calendar made later is read too.
     typed = Typed("", "7", "all", "9", "")
-    assert setup(typed, mac=False) == 0
+    assert setup(typed) == 0
     icloud = tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"]
-    assert icloud["calendars"] == [] and icloud["add_to"] == "Home" and "phone" not in icloud
+    assert icloud["calendars"] == [] and icloud["add_to"] == "Home"
     assert typed.asked[2] == "Numbers from 1 to 3, or all: "
     assert typed.asked[4] == "A number from 1 to 3: "
 
@@ -230,22 +219,115 @@ def test_icloud_setup_keeps_nothing_that_icloud_refused(tmp_path, monkeypatch, c
     assert not (tmp_path / "secrets.toml").exists()
 
 
-def test_icloud_setup_says_what_to_do_when_messages_may_not_be_used(tmp_path, monkeypatch,
-                                                                   capsys):
+def test_a_secret_forgotten_goes_and_its_section_with_the_last(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
-    said = "execution error: Not authorized to send Apple events to Messages. (-1743)"
-    assert setup(Typed("me@icloud.com", "", "", "+46700000000", ""), said=said) == 0
-    assert "Privacy & Security, Automation" in capsys.readouterr().err
-    assert load_config().icloud.phone == "+46700000000"  # kept, to be allowed later
+    save_secret("icloud", "user", "me@icloud.com")
+    save_secret("icloud", "phone", "+46700000000")
+    assert forget_secret("icloud", "phone")
+    assert tomllib.loads((tmp_path / "secrets.toml").read_text()) == {
+        "icloud": {"user": "me@icloud.com"}}
+    assert not forget_secret("icloud", "phone")  # not there: nothing written
+    assert forget_secret("icloud", "user")
+    assert tomllib.loads((tmp_path / "secrets.toml").read_text()) == {}
 
 
-def test_icloud_setup_does_not_take_the_apple_id_for_the_phone(tmp_path, monkeypatch):
-    # Messages here sends from the Apple ID, as a rule: sent to it, what Hobo sent came to
-    # the phone from one address of the user's or another, in two threads.
+TOKEN = "123456:ABC-hobos-own-bot"
+ME = 4242
+NOW = 1_800_000_000.0
+
+
+class Bot:
+    """Stands in for the Bot API at hobo-telegram-setup: one bot by `TOKEN`, and the
+    messages that come to it, in turn for each getUpdates."""
+
+    def __init__(self, token, coming=(), refusal=None):
+        self.token, self.coming, self.refusal = token, list(coming), refusal
+        self.sent, self.offsets, self.closed = [], [], False
+
+    def __call__(self, token):  # as `connect`: the bot by that token
+        self.token = token
+        return self
+
+    async def me(self):
+        if self.token != TOKEN:
+            raise BotRefused(401, "Unauthorized")
+        return {"id": 1, "is_bot": True, "username": "hobos_bot"}
+
+    async def updates(self, offset, wait=0):
+        self.offsets.append(offset)
+        if self.refusal:
+            raise self.refusal
+        return self.coming.pop(0) if self.coming else []
+
+    async def send(self, text, to, picture=b""):
+        self.sent.append((text, to))
+
+    async def close(self):
+        self.closed = True
+
+
+def start(update_id, sender=ME, date=NOW, chat="private", **who):
+    return {"update_id": update_id, "message": {
+        "message_id": update_id, "date": date, "text": "/start",
+        "from": {"id": sender, "is_bot": False, **who}, "chat": {"id": sender, "type": chat}}}
+
+
+def telegram(typed, bot, token=TOKEN, clock=None):
+    times = clock or iter(NOW + n for n in range(1000))
+    return telegram_setup(ask=typed, ask_secret=lambda prompt: token, connect=bot,
+                          now=lambda: next(times))
+
+
+def test_telegram_setup_keeps_the_token_and_who_pressed_start(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
-    sent = []
-    typed = Typed("me@icloud.com", "", "", "")
-    assert setup(typed, sent=sent) == 0
-    assert "me@icloud.com" not in typed.asked[-1]
-    assert "phone" not in tomllib.loads((tmp_path / "secrets.toml").read_text())["icloud"]
-    assert sent == []
+    save_secret("icloud", "phone", "+46700000000")  # where Messages sent to before
+    # In a group, from long before, and someone else said not to be: none of them is taken.
+    bot = Bot(TOKEN, [[start(7, chat="group")], [start(8, date=NOW - 3600)],
+                      [start(9, sender=999, first_name="Eve")],
+                      [start(10, first_name="Fred", username="fred")]])
+    typed = Typed("n", "y")
+    assert telegram(typed, bot) == 0
+    assert typed.asked == ["A message from Eve: is that you? [Y/n] ",
+                           "A message from Fred (@fred): is that you? [Y/n] "]
+    assert tomllib.loads((tmp_path / "secrets.toml").read_text()) == {
+        "telegram": {"token": TOKEN, "user": ME}}
+    assert bot.offsets == [0, 8, 9, 10, 11]  # the last one let go of, for Hobo
+    assert [to for _, to in bot.sent] == [ME] and bot.closed
+    cfg = load_config().telegram
+    assert cfg.configured and cfg.user == ME
+
+
+def test_telegram_setup_run_again_keeps_the_user(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    save_secret("telegram", "token", TOKEN)
+    save_secret("telegram", "user", ME)
+    bot = Bot(TOKEN)
+    typed = Typed("")
+    assert telegram(typed, bot, token="") == 0
+    assert typed.asked == [
+        f"Answer and send to the same Telegram user as before ({ME})? [Y/n] "]
+    assert bot.offsets == []  # nothing waited for
+    assert load_config().telegram.user == ME
+
+
+def test_telegram_setup_keeps_nothing_telegram_refused(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    assert telegram(Typed(), Bot(TOKEN), token="not-the-token") == 1
+    assert "copy it again from @BotFather" in capsys.readouterr().err
+    assert not (tmp_path / "secrets.toml").exists()
+
+
+def test_telegram_setup_with_nobody_pressing_start_keeps_nothing(tmp_path, monkeypatch,
+                                                                 capsys):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    clock = iter([NOW, NOW, NOW + 60, NOW + 121])
+    assert telegram(Typed(), Bot(TOKEN), clock=clock) == 1
+    assert "press Start on the phone while it waits" in capsys.readouterr().err
+    assert not (tmp_path / "secrets.toml").exists()
+
+
+def test_telegram_setup_says_to_stop_hobo_that_reads_the_bot(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    bot = Bot(TOKEN, refusal=BotRefused(409, "Conflict: terminated by other getUpdates"))
+    assert telegram(Typed(), bot) == 1
+    assert "stop Hobo while this runs" in capsys.readouterr().err
