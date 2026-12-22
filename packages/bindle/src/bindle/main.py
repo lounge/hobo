@@ -11,7 +11,13 @@ import sys
 
 from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
-from .client import Bindle, TurnedAway, encryption, in_the_clear_to_another_machine
+from .client import (
+    Bindle,
+    TurnedAway,
+    encryption,
+    in_the_clear_to_another_machine,
+    unreachable,
+)
 from .config import load_config
 from .wakeword import load, phrase
 
@@ -21,6 +27,13 @@ async def _run(args: argparse.Namespace) -> str | None:
     cfg = load_config()
     if args.hobo:
         cfg.hobo_url = args.hobo
+    if why := unreachable(cfg.hobo_url):
+        # Tried as a lost link, it was tried every two seconds for ever.
+        raise SystemExit(f"Hobo's address {cfg.hobo_url!r} (`hobo_url` under [bindle], or "
+                         f"--hobo) can never be reached: {why}. It is to be "
+                         "ws://127.0.0.1:8765 for Hobo on this machine, or "
+                         "wss://hobo.local:8765, by its machine's name or address, for Hobo "
+                         "on another.")
     if in_the_clear_to_another_machine(cfg.hobo_url):
         raise SystemExit(f"{cfg.hobo_url} would send the token unencrypted: Hobo on another "
                          "machine is reached over wss://, as in wss://hobo.local:8765")

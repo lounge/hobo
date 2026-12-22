@@ -150,6 +150,31 @@ async def test_it_will_not_send_the_token_unencrypted_to_another_machine(monkeyp
         await bindle_main._run(args)
 
 
+@pytest.mark.parametrize("url, why", [
+    ("http://hobo.local:8765", "scheme isn't ws or wss"),
+    ("hobo.local:8765", "scheme isn't ws or wss"),
+    ("wss://:8765", "hostname isn't provided"),
+    ("wss://hobo.local:87650", "Port out of range"),
+    ("wss://hobo.local:port", "Port could not be cast to integer"),
+    ("wss://[fe80::1:8765", "Invalid IPv6 URL"),
+])
+async def test_an_address_hobo_can_never_be_reached_at_is_refused_at_the_start(
+        monkeypatch, url, why):
+    # Not tried every two seconds for ever, as one where Hobo is not answering yet.
+    monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
+
+    def went_on(*_):
+        raise AssertionError("it went on to listen")
+
+    monkeypatch.setattr(bindle_main, "load", went_on)
+    args = argparse.Namespace(hobo=url, wav_in=None, wav_out=None, timeout=1)
+    with pytest.raises(SystemExit) as stopped:
+        await bindle_main._run(args)
+    assert str(stopped.value).startswith(f"Hobo's address {url!r} (`hobo_url` under [bindle], "
+                                         "or --hobo) can never be reached")
+    assert why in str(stopped.value) and "wss://hobo.local:8765" in str(stopped.value)
+
+
 async def test_a_certificate_authority_that_cannot_be_read_stops_it_and_says_what_to_do(
         tmp_path, monkeypatch):
     # Not tried every two seconds for ever, as a link to Hobo that was lost.

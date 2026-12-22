@@ -46,6 +46,21 @@ def encryption(cfg: BindleConfig) -> dict:
     return {"ssl": ssl.create_default_context(cafile=cfg.ca or None)}
 
 
+def unreachable(url: str) -> str | None:
+    """Why Hobo can never be reached at `url`, as websockets would find at every try; None
+    for an address that may answer, if not yet: Hobo may start later."""
+    from websockets.exceptions import InvalidURI
+    from websockets.uri import parse_uri
+
+    try:
+        parse_uri(url)
+    except InvalidURI as e:
+        return e.msg
+    except ValueError as e:  # a port that is no number, a bracket not closed
+        return str(e)
+    return None
+
+
 def in_the_clear_to_another_machine(url: str) -> bool:
     """Whether `url` would send the token and what is said unencrypted to another
     machine, which Hobo does not take anyway: beyond its own it listens over TLS."""
