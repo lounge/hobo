@@ -127,7 +127,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     (`Timer.at`): a repeating one goes by it, not by when it last rang.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`, through the
     bindles `reach` gives it), or from the room's named in what was said
-    (`heard.room_to_look_in`, `Vision._camera`), or at the picture last sent from the
+    (`heard.rooms_to_look_in`, `Vision._camera`), or at the picture last sent from the
     phone, for an hour, when what was said points at it (`asks_about_sent`,
     `Vision.keep_sent`), answered by
     `[vision] model`, which is now the model that talks. The last picture is kept in memory,
@@ -227,7 +227,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something
   to do said with an alarm by "and" alone, which is for now (`done_now`), genres
   (`genre_asked`), which room the music is in (`Sonos._speaker`), which room's camera to look
-  through (`room_to_look_in`), a picture sent from the phone, pointed at
+  through (`rooms_to_look_in`), a picture sent from the phone, pointed at
   (`asks_about_sent`), the rooms music moves from (`sonos_move_music`: the one the user
   named, or all), and a command said again, whose
   earlier exchange is left out of the conversation so the model does not answer from it

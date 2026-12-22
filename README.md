@@ -56,7 +56,7 @@ The other docs:
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now, through this bindle's camera. |
-| "What do you see in the bedroom?", "is anyone in the kitchen?" | Through the camera of the bindle in that room, from any bindle or the Telegram chat. |
+| "What do you see in the bedroom?", "is anyone in the kitchen?" | Through the camera of the bindle in that room, from any bindle or the Telegram chat. Of rooms named alike, "Bedroom 1" or "bedroom one" is that one, and "the bedroom" is asked which, unless one alone has a camera. |
 | "What was in the photo I sent?" | The last picture sent to the Telegram bot, within the hour, from any bindle. |
 | "What's on tomorrow?", "Am I free on Friday?", "What was on last week?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. Before 5 am "tomorrow" is the day about to begin, for alarms and the weather too. |
 | "When is the dentist?" | Found by its title in the coming 90 days, with where and its notes. |
