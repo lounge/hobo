@@ -328,6 +328,32 @@ def asks_to_send(text: str) -> bool:
     return bool(SENDS.fullmatch(plain(text)))
 
 
+# "Take a picture and send it to me": a new picture through the camera, on the user's phone.
+# Not the model's: it called `look` alone, which ends the turn with what was seen and sends
+# nothing; or `send_to_phone` alone, which sent the picture before; and after a few looks at
+# a picture sent from the phone, it said each time that it had no camera. Asked in two steps
+# it did both ("take a picture", then "send it to me"). In bare words, the whole of what was
+# said, with where in it or not ("from the bedroom"): never another "and" or "then", which
+# brings more to do, nor a time, which makes it a timer's ("at 7" is "at" in bare words).
+# "Send me the picture" is the one taken before (`asks_to_send`).
+PICTURE = r"(a|an|one|another|a new) (picture|photo|photograph|pic|snapshot|snap|selfie|image)"
+WHERE = (r"( (?!(and|then|to|at|after|before|every|when|tomorrow|tonight|later|minutes?"
+         r"|hours?|seconds?|oclock|morning|evening|night|noon|midnight)\b)\w+){0,5}")
+TO_PHONE = r"( over)? to (me|my (i ?phone|phone|mobile|cell))"
+ASKING = r"((please|hobo|now|ok|okay) )*((can|could|would|will) you )?"
+TAKES_AND_SENDS = re.compile(
+    rf"{ASKING}(take|snap|grab|get) (me )?{PICTURE}{WHERE} (and|then|and then) "
+    rf"(send|text|message|forward) (it|that|this|them)({TO_PHONE})?{WHERE}"
+    rf"|{ASKING}(send|text|message) me {PICTURE}{WHERE}"
+    rf"|{ASKING}(send|text|message) {PICTURE}{WHERE}{TO_PHONE}{WHERE}")
+
+
+def asks_for_a_picture(text: str) -> bool:
+    """Whether what was said asks for a picture to be taken and sent to the user's phone,
+    and nothing more."""
+    return bool(TAKES_AND_SENDS.fullmatch(plain(text)))
+
+
 # A reply whose last sentence is a question, whatever quote or emoji trails it.
 ASKS = re.compile(r"\?[^\w.!?]*$")
 # A last question that asks for a new command, not about the one it answers ("Which

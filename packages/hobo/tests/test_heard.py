@@ -94,3 +94,30 @@ def test_a_picture_sent_from_the_phone_pointed_at(text, points):
     from hobo.heard import asks_about_sent
 
     assert asks_about_sent(text) == points
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("Take a picture and send it to me.", True), ("take a picture and send it", True),
+    ("Take a picture from bedroom and send it to me.", True),
+    ("Take a photo in the kitchen and send it to my phone.", True),
+    ("Take a picture and send it to me from the bedroom.", True),
+    ("Can you snap a pic and text it to me?", True), ("Take a picture, then send it.", True),
+    ("Send me a picture from the bedroom.", True), ("send me a photo", True),
+    ("send a picture to my phone", True),
+    # The one taken before (`asks_to_send`), or one that is not to be sent.
+    ("send me the picture", False), ("send that to my phone", False), ("take a picture", False),
+    # Someone else's phone, or more to do, or later: the model's, or a timer's.
+    ("take a picture and send it to Anna", False), ("send a picture to Anna", False),
+    ("take a picture and turn off the lights and send it to me", False),
+    ("take a picture and send it to me and turn off the lights", False),
+    ("What do you see in the bedroom? Take a picture and send it to me.", False),
+    ("take a picture at 7 and send it to me", False),
+    ("take a picture in 5 minutes and send it to me", False),
+    ("send me a picture tomorrow morning", False),
+    ("take a picture and send it to me every hour", False),
+    ("what was in the photo I sent?", False),
+])
+def test_a_picture_asked_to_be_taken_and_sent(text, asks):
+    from hobo.heard import asks_for_a_picture
+
+    assert asks_for_a_picture(text) == asks

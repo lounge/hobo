@@ -16,6 +16,7 @@ from hobo.llm import (
     MAX_ROUNDS,
     NAMES,
     RUDE,
+    SENT_PICTURE,
     THINKING_SHOWS,
     Assistant,
     Thinking,
@@ -237,12 +238,14 @@ async def test_what_was_found_this_turn_is_sent_not_the_reply_before():
 
 
 async def test_a_picture_taken_in_the_turn_is_sent_to_the_phone():
+    # Asked in words of its own, which Hobo does not take for "take a picture and send it
+    # to me" (`asks_for_a_picture`): the model calls both side by side.
     client = ScriptedClient(
         [_chunk(tool_calls=[_tool(0, "look", "{}", "a"),
                             _tool(1, "send_to_phone", "{}", "b")])],
         [_chunk(content="Sent: a person at the door with a parcel.")])
     assistant, actions = _assistant(client)
-    await assistant.ask("take a picture and send it to my phone")
+    await assistant.ask("see who is at the door and send it to my phone")
     assert ("send_to_phone", FAKE_PHONE, "[picture]") in actions
 
 
@@ -994,6 +997,67 @@ async def test_a_picture_sent_before_pointed_at_is_looked_at_without_the_model()
     assistant, actions = _assistant(ScriptedClient())
     turn = await assistant.ask("what was in the photo I sent?", on_text=lambda text: None)
     assert turn.reply == SEEN and actions == [("info", "look", {})]
+
+
+@pytest.mark.parametrize("said", ["Take a picture and send it to me.",
+                                  "Send me a photo from the bedroom."])
+async def test_a_picture_taken_and_sent_is_done_without_the_model(said):
+    # The model called look alone, which ends the turn, or send_to_phone alone, which sent
+    # the picture before; and after a few looks at a picture sent from the phone it said it
+    # had no camera, and said it again each time it was asked.
+    assistant, actions = _assistant(ScriptedClient())  # the model has nothing to answer with
+    assistant.history += [{"role": "user", "content": "Use the bedroom camera."},
+                          {"role": "assistant", "content": "I don't have access to a camera."}]
+    spoken = []
+    turn = await assistant.ask(said, on_text=spoken.append)
+    # The picture with what it shows, said as it is made, and then that it was sent.
+    assert actions == [("info", "look", {}), ("send_to_phone", FAKE_PHONE, f"[picture] {SEEN}")]
+    assert spoken == [SEEN, f" {SENT_PICTURE}"] and turn.reply == f"{SEEN} {SENT_PICTURE}"
+    assert [c.name for c in turn.calls] == ["look", "send_to_phone"]
+    assert turn.first_tool_at <= turn.first_text_at
+    assert assistant.history[-1] == {"role": "assistant", "content": turn.reply}
+    assert not _unpaired(assistant.history)
+
+
+async def test_a_picture_that_cannot_be_taken_is_explained_and_nothing_sent():
+    client = ScriptedClient([_chunk("The bedroom bindle is not connected.")])
+    assistant, actions = _assistant(client)
+
+    async def away(**_):
+        raise ToolError("Could not look: the bindle is not connected.", final=True)
+
+    assistant.tools["look"].handler = away
+    turn = await assistant.ask("take a picture and send it to me", on_text=lambda text: None)
+    # Given tools, the model had sent the picture before in its place.
+    assert actions == [] and client.requests[-1]["tool_choice"] == "none"
+    assert turn.reply == "The bedroom bindle is not connected."
+
+
+async def test_a_picture_that_cannot_be_sent_is_explained_after_what_it_shows():
+    client = ScriptedClient([_chunk(" But Telegram did not answer, so it was not sent.")])
+    assistant, actions = _assistant(client)
+
+    async def unsent(**_):
+        raise ToolError("Telegram did not answer.", final=True)
+
+    assistant.tools["send_to_phone"].handler = unsent
+    spoken = []
+    await assistant.ask("take a picture and send it to me", on_text=spoken.append)
+    assert actions == [("info", "look", {})] and client.requests[-1]["tool_choice"] == "none"
+    assert spoken == [SEEN, " But Telegram did not answer, so it was not sent."]
+    assert not _unpaired(assistant.history)
+
+
+async def test_in_rude_mode_a_picture_taken_and_sent_is_worded_rudely():
+    client = ScriptedClient([_chunk("Sent it, numbnuts. A parcel at the door.")])
+    assistant, actions = _assistant(client, pick=lambda options: options[0])
+    assistant.rude = True
+    spoken = []
+    turn = await assistant.ask("take a picture and send it to me", on_text=spoken.append)
+    assert [a[0] for a in actions] == ["info", "send_to_phone"]
+    assert spoken == [GROANS[0] + " ", "Sent it, numbnuts. A parcel at the door."]
+    assert turn.kept == f"{SEEN} {SENT_PICTURE}"
+    assert assistant.history[-1] == {"role": "assistant", "content": turn.kept}
 
 
 async def test_asked_again_it_looks_again():

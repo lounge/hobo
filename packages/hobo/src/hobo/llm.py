@@ -20,6 +20,7 @@ from datetime import datetime
 from .config import ConversationConfig, LLMConfig
 from .heard import (
     asks_about_sent,
+    asks_for_a_picture,
     asks_one_thing,
     asks_to_look,
     asks_to_send,
@@ -107,6 +108,8 @@ GROANS = ("Ugh.", "Christ.", "Oh, for fuck's sake.", "Oh, great.", "Jesus.", "Fo
 MODES = ("normal", "rude")
 # What ends rude mode is not the model's to decide: see `heard.LEAVES_RUDE`.
 BACK_TO_NORMAL = "Okay, back to normal."
+# Said after what the picture shows, once it is on the phone (`Assistant._look_and_send`).
+SENT_PICTURE = "I've sent the picture to your phone."
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
 # Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
 GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
@@ -517,6 +520,10 @@ class Assistant:
             elif alone and "look" in self.tools and (
                     shown.get() or asks_to_look(text) or asks_about_sent(text)):
                 return await self._look(turn, start, on_text)
+            # An answer too: told which room to look in, "the bedroom".
+            elif {"look", "send_to_phone"} <= self.tools.keys() and (
+                    asks_for_a_picture(text) or asks_for_a_picture(self._said)):
+                return await self._look_and_send(turn, start, on_text)
             elif alone and "send_to_phone" in self.tools and asks_to_send(text):
                 return await self._send(turn, start, on_text)
             try:
@@ -634,6 +641,37 @@ class Assistant:
             return await self._answer(turn, start, on_text, allow_tools=not call.final,
                                       groan=groan)
         await self._found(turn, start, call, groan, hear)
+        turn.total = time.perf_counter() - start
+        return turn
+
+    async def _look_and_send(self, turn: Turn, start: float,
+                             on_text: Callable[[str], None] | None) -> Turn:
+        """Take a picture, say what it shows and send the two to the phone, without the
+        model (`heard.asks_for_a_picture`). What is seen is said while it is being made, as
+        `_look` says it, and the picture goes with it as its caption. A picture that cannot
+        be taken, or sent, is the model's to explain, without tools: with them, it sent the
+        picture before in place of one it could not take."""
+        hear = self._hearer(turn, start, on_text)
+        groan = self._groan(turn, hear) if self.rude and on_text else ""
+        look = await self._call(turn, start, "look", {}, _unheard if groan else on_text)
+        first_tool_at = turn.first_tool_at
+        found = speakable(look.result).strip()
+        if look.spoken and not groan and turn.first_text_at is None:
+            turn.first_text_at = time.perf_counter() - start
+        sent = await self._call(turn, start, "send_to_phone", {"text": found}) if look.ok else None
+        turn.first_tool_at = first_tool_at  # the look's, not the send's
+        if sent is None or not sent.ok:
+            return await self._answer(turn, start, on_text, allow_tools=False, groan=groan)
+        reply = f"{found} {SENT_PICTURE}"
+        self.history.append({"role": "assistant", "content": reply})
+        if groan:
+            turn.kept = reply
+            reply = await self._reword(reply, groan, hear)
+        elif look.spoken:
+            reply = hear(f" {SENT_PICTURE}", found)
+        else:
+            reply = hear(reply)
+        turn.reply = turn.partial = reply.strip()
         turn.total = time.perf_counter() - start
         return turn
 
