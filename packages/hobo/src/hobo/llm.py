@@ -237,6 +237,11 @@ def _level(call: ToolCall) -> int:
     return logging.INFO if call.ok else logging.WARNING
 
 
+def _then(said: str, more: str) -> str:
+    """What was said of a reply, then `more` of it."""
+    return " ".join(part for part in (said.strip(), more.strip()) if part)
+
+
 @dataclass
 class Turn:
     reply: str = ""
@@ -830,6 +835,10 @@ class Assistant:
     ) -> Turn:
         """`groan` is one said already, in rude mode."""
         hear = self._hearer(turn, start, on_text)
+        # What the rounds before this one said aloud, with their tool calls: "Let me check
+        # the kitchen." The reply is all that was said. It was the last round's alone, and
+        # the Telegram chat, the dashboard and the turns kept lost the rest.
+        said = ""
         for _ in range(MAX_ROUNDS):
             # In rude mode the model answers as it always does, unheard, and is then
             # asked to say it again rudely (`_reword`).
@@ -929,6 +938,8 @@ class Assistant:
                             result.arguments, result.result)
                 # In the conversation once all are done, and not before (`_keep_calls`).
                 self._keep_calls(content, pending.values())
+                if not unheard:  # in rude mode the reply is the rude wording of the last
+                    said = _then(said, content)
                 if turn.calls and turn.calls[-1].spoken:
                     await self._found(turn, start, turn.calls[-1], groan, hear)
                     break
@@ -952,5 +963,6 @@ class Assistant:
                 on_text(turn.reply)
             self.history.append({"role": "assistant", "content": turn.reply})
 
+        turn.reply = _then(said, turn.reply)
         turn.total = time.perf_counter() - start
         return turn

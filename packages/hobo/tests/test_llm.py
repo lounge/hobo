@@ -136,6 +136,25 @@ async def test_tool_call_split_across_chunks_then_reply():
         "role": "tool", "tool_call_id": "a", "content": "OK: Kitchen (room) on=False"}
 
 
+async def test_the_reply_is_all_that_was_said_and_not_its_last_round_alone():
+    # It was "Kitchen is off.": the Telegram chat, which sends the reply, the dashboard and
+    # the turns kept lost what was said before the tool was called.
+    client = ScriptedClient(
+        [_chunk("Let me check the kitchen. "),
+         _chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}',
+                                  "a")])],
+        [_chunk("Kitchen "), _chunk("is off.")],
+    )
+    assistant, _ = _assistant(client)
+    spoken = []
+    turn = await assistant.ask("kitchen off", on_text=spoken.append)
+    assert turn.reply == "Let me check the kitchen. Kitchen is off."
+    assert "".join(spoken) == "Let me check the kitchen. Kitchen is off."
+    # The conversation keeps each round as it was: the first with its call.
+    assert [m.get("content") for m in assistant.history if m["role"] == "assistant"] == [
+        "Let me check the kitchen. ", "Kitchen is off."]
+
+
 async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tools():
     seen = []
 
