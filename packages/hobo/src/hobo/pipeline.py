@@ -983,10 +983,16 @@ class Session:
             log.exception("[%s] turn failed", self.name)
             self._overhearing = False
             self._broke_until = time.monotonic() + TROUBLE_SECONDS
+            held = self.speaker.held
             self._let_go()  # also when the bindle cannot be told
             try:
                 await self._tell(Msg.ERROR, no, message=BROKE_OFF)
-                await self._idle(no)
+                if held:
+                    # Let go of there with `resume`: it plays what it held, and then that
+                    # the turn broke off. The `idle` that let go of it before ended the
+                    # turn without a word (see protocol).
+                    await self._tell(Msg.RESUME, no)
+                await self._say_broke_off(turn)
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
 
@@ -994,6 +1000,29 @@ class Session:
         """The speaking of a reply that nobody waited for has ended (`_respond_inner`)."""
         if not speaking.cancelled() and (err := speaking.exception()):
             log.warning("[%s] the reply broke off: %s", self.name, err)
+
+    async def _say_broke_off(self, turn: Turn) -> None:
+        """Say that the turn broke off, in Hobo's own voice, as the end of its reply: after
+        what had been said of it, if any had. A bindle only logs the `error`, so with the
+        model server down every command was met with silence; the voice is Hobo's own,
+        and still works then. Ended with `idle`, as before, if even that cannot be said."""
+        e, no = self.engine, turn.no
+        try:
+            pcm = await exclusive(e.tts_lock, e.tts.synthesize, BROKE_OFF)
+        except Exception as err:  # noqa: BLE001 - the turn still has to end
+            log.warning("[%s] could not say that the turn broke off: %s", self.name, err)
+            await self._idle(no)
+            return
+        rate = e.tts.sample_rate
+        if not turn.begun:
+            self.speaker.begin(no)
+            await self._tell(Msg.SPEAK_START, no, rate=rate)
+            turn.begun = True
+        turn.saying = BROKE_OFF
+        self.speaker.will_say(BROKE_OFF, len(pcm) / 2 / rate)
+        await self._send(pcm, rate, REPLY_AHEAD_SECONDS)
+        self._failed = True  # amber on a board, from its speak_end: as for a call that failed
+        await self._tell(Msg.SPEAK_END, no, listen=False, failed=True)
 
     async def _respond_inner(self, turn: Turn, audio: bytes, text: str | None) -> None:
         e = self.engine

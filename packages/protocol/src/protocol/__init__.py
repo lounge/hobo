@@ -16,6 +16,12 @@ is: it would be turned away every time.
 A turn:  bindle `wake` + audio  ->  Hobo `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 
+A turn that breaks off on Hobo's side (the model server is down) is told with `error`,
+and then said as a reply is, in Hobo's own voice ("Something went wrong."), with
+`failed` set on its `speak_end`: after what had been sent of the reply, with no
+`speak_start` of its own, if that had begun; after a `resume` if it was held. Only if
+Hobo cannot say even that does `idle` end the turn.
+
 Hobo sends the reply's audio sentence by sentence as it is made, but no more than 20
 seconds of it ahead of the bindle's speaker, as far as it can tell from what it sent and
 when: a long answer is made in seconds and takes minutes to say. A bindle must be able

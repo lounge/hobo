@@ -518,8 +518,9 @@ async def test_a_sentence_that_cannot_be_spoken_is_skipped():
     assert sent[-1] == {"type": "speak_end", "listen": False}
 
 
-async def test_a_turn_that_fails_says_so_and_goes_idle(caplog):
-    # Without the `idle` the bindle would wait for a reply that never comes.
+async def test_a_turn_that_fails_says_so_aloud(caplog):
+    # A bindle only logs the `error`: with the model server down, every command was met
+    # with silence. Hobo's own voice still works then.
     session, sent, assistant = _session("lights off", "unused", ["end"])
 
     async def broken(text, on_text=None):
@@ -527,13 +528,54 @@ async def test_a_turn_that_fails_says_so_and_goes_idle(caplog):
 
     assistant.ask = broken
     with caplog.at_level(logging.ERROR):
-        await session.on_wake()
+        await session.on_wake(turn=1)
         await session.on_audio(b"a")
         await session._turn.task
-    assert [m["type"] for m in sent] == ["listening_end", "transcript", "error", "idle"]
+    assert _kinds(sent) == ["listening_end", "transcript", "error", "speak_start", "audio",
+                            "speak_end"]
+    assert sent[2] == {"type": "error", "message": "Something went wrong.", "turn": 1}
+    assert [m for m in sent if isinstance(m, bytes)] == [b"Something went wrong."]
+    # Said not to have done what was asked, which a board's lights show.
+    assert sent[-1] == {"type": "speak_end", "listen": False, "failed": True, "turn": 1}
     assert "turn failed" in caplog.text
     session.assistant.status = dict  # the conversation's, for the dashboard: not here
     assert session.status()["light"] == "trouble"  # amber, as a board's lights would be
+
+
+async def test_a_turn_that_fails_and_cannot_say_so_goes_idle():
+    # Without the `idle` the bindle would wait for a reply that never comes.
+    session, sent, assistant = _session("lights off", "unused", ["end"])
+
+    async def broken(text, on_text=None):
+        raise RuntimeError("model server went away")
+
+    def voiceless(text):
+        raise RuntimeError("no voice either")
+
+    assistant.ask, session.engine.tts.synthesize = broken, voiceless
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await session._turn.task
+    assert [m["type"] for m in sent] == ["listening_end", "transcript", "error", "idle"]
+
+
+async def test_a_reply_that_breaks_off_half_way_ends_by_saying_so():
+    session, sent, assistant = _session("tell me about africa", "unused", ["end"])
+
+    async def breaks(text, on_text=None):
+        on_text("It is big. ")
+        await _until(lambda: b"It is big." in sent)
+        raise RuntimeError("model server went away")
+
+    assistant.ask = breaks
+    await session.on_wake(turn=1)
+    await session.on_audio(b"a")
+    await session._turn.task
+    # After what was said of it, as its end: not a reply of its own.
+    assert _kinds(sent) == ["listening_end", "transcript", "speak_start", "audio", "error",
+                            "audio", "speak_end"]
+    assert [m for m in sent if isinstance(m, bytes)] == [b"It is big.", b"Something went wrong."]
+    assert sent[-1] == {"type": "speak_end", "listen": False, "failed": True, "turn": 1}
 
 
 async def test_keep_listening_stops_after_so_many_commands_in_a_row():
@@ -1460,7 +1502,10 @@ async def test_a_turn_that_fails_while_its_reply_is_held_lets_the_hold_go(unaske
     assert session.speaker.held
     failing.set()
     await asyncio.gather(session._turn.task, return_exceptions=True)
-    assert [m["type"] for m in _dicts(sent)][-3:] == ["pause", "error", "idle"]
+    # Let go of with a `resume`, so that the bindle plays that it broke off: only an `idle`
+    # ends a hold there without a word.
+    assert [m["type"] for m in _dicts(sent)][-5:] == [
+        "pause", "error", "resume", "speak_start", "speak_end"]
     # The turn is over, and the hold with it: what is said unasked is not kept waiting.
     assert not session.speaker.held
     assert await asyncio.wait_for(session.announce("Time is up."), 2)

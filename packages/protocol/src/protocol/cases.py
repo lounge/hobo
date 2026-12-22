@@ -176,6 +176,17 @@ CASES = (
         hobo(Msg.IDLE, turn=TURN),
         Becomes("idle"),
     )),
+    Case("a turn that broke off says so", (
+        # The model server is down: Hobo says so in its own voice, after the `error`.
+        *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
+        hobo(Msg.TRANSCRIPT, text="lights off", turn=TURN),
+        hobo(Msg.ERROR, message="Something went wrong.", turn=TURN),
+        hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(0.3),
+        hobo(Msg.SPEAK_END, listen=False, failed=True, turn=TURN),
+        Becomes("waiting"), Becomes("speaking"), Shows("trouble"),
+        sends(Msg.PLAYED, done=True, turn=TURN),
+        Becomes("idle"),
+    )),
     Case("what is said unasked", (
         hobo(Msg.SPEAK_START, rate=RATE), Speech(0.5), hobo(Msg.SPEAK_END, listen=False),
         Becomes("speaking"),
