@@ -144,6 +144,26 @@ def _this_machine(request: web.Request) -> bool:
     return host in LOCAL and _loopback(request.remote)
 
 
+def _from_its_own_page(request: web.Request) -> bool:
+    """Whether a request is one the dashboard's own page may have sent, and not a page of
+    another site open in a browser at home: posting guesses of the token, it would tell a
+    right one by its being answered at once.
+
+    A form of another site can send the token as text, and its script can send anything a
+    form can without the browser asking Hobo first; JSON it cannot. And a browser says
+    where a request comes from: by `Sec-Fetch-Site`, or by `Origin` if it is older.
+    A request with neither comes from no browser. The page's name cannot be another
+    site's pointed here (DNS rebinding): beyond this machine it is served over HTTPS, by a
+    certificate for Hobo's names alone."""
+    if request.content_type != "application/json":
+        return False
+    site = request.headers.get("Sec-Fetch-Site")
+    if site is not None:
+        return site == "same-origin"
+    origin = request.headers.get("Origin")
+    return origin is None or origin == f"{request.scheme}://{request.host}"
+
+
 class Dashboard:
     """Serves the page and what it shows: all of it at `/state`, and at `/events` as a
     stream the page keeps open, down which goes each part when it changes. Any free
@@ -489,10 +509,13 @@ class Dashboard:
             raise web.HTTPUnauthorized(text="That is not Hobo's token.")
 
     async def _login(self, request: web.Request) -> web.Response:
-        """Takes Hobo's token from a browser on another machine, and gives it the cookie
-        that lets it see the rest. Changes nothing of Hobo's."""
+        """Takes Hobo's token from a browser on another machine, from the dashboard's own
+        page alone (`_from_its_own_page`), and gives it the cookie that lets it see the
+        rest. Changes nothing of Hobo's."""
         if not self.tls:
             raise web.HTTPNotFound  # this machine sees it without
+        if not _from_its_own_page(request):
+            raise web.HTTPForbidden(text="Hobo takes its token from its own page alone.")
         # Read before the turn is taken: one that sent its length and never the token
         # kept every other browser out for as long as it stayed connected.
         given = await self._given(request)

@@ -643,8 +643,8 @@ async def secured(shown, tmp_path):
         dashboard, _ = await shown(engine, tls=context, authority=tls.authority(tmp_path),
                                    logins=Logins(tmp_path / "logins.json"))
 
-        async def ask(path, method="GET", cookie=None, host="hobo.local", **more):
-            headers = {"Host": f"{host}:{dashboard.port}"}
+        async def ask(path, method="GET", cookie=None, host="hobo.local", headers=(), **more):
+            headers = {"Host": f"{host}:{dashboard.port}", **dict(headers)}
             if cookie:
                 headers["Cookie"] = f"{dashboard_module.COOKIE}={cookie}"
             # Cookies sent only as written here, as the browser would have kept them.
@@ -713,6 +713,32 @@ async def test_a_wrong_token_lets_nothing_in_and_is_answered_slowly(secured, mon
     assert (await ask("/login", "POST", json={"token": 7}))[0] == 401
 
 
+async def test_the_token_is_taken_from_hobos_own_page_alone(secured):
+    # A page of another site, open in a browser at home, could post guesses of the token,
+    # and tell a right one by its being answered at once. A form can send JSON as text,
+    # and a script anything a form can without the browser asking Hobo first.
+    dashboard, ask = await secured(_engine(FakeAssistant("")))
+    own = f"https://hobo.local:{dashboard.port}"
+    right = {"token": "not-for-a-screen"}
+    for headers, sent in [
+            ({"Sec-Fetch-Site": "cross-site", "Origin": "https://example.com"}, {"json": right}),
+            # Another machine of the home's, or another port of this one's.
+            ({"Sec-Fetch-Site": "same-site", "Origin": "https://tv.local"}, {"json": right}),
+            ({"Origin": "https://example.com"}, {"json": right}),  # an older browser
+            ({"Origin": "null"}, {"json": right}),  # a sandboxed frame, or a file
+            ({"Origin": f"http://hobo.local:{dashboard.port}"}, {"json": right}),
+            ({}, {"data": json.dumps(right)}),  # as text, the way a form sends it
+            ({}, {"data": right}),  # as a form's fields
+            ({"Sec-Fetch-Site": "same-origin", "Origin": own}, {"data": json.dumps(right)})]:
+        status, answer, _ = await ask("/login", "POST", headers=headers, **sent)
+        assert status == 403 and "Set-Cookie" not in answer, (headers, sent)
+    # As its own page sends it, in a browser that says where it comes from, in one that
+    # says it by Origin alone, and from what is no browser.
+    for headers in ({"Sec-Fetch-Site": "same-origin", "Origin": own}, {"Origin": own}, {}):
+        status, answer, _ = await ask("/login", "POST", headers=headers, json=right)
+        assert status == 204 and "Set-Cookie" in answer, headers
+
+
 async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secured,
                                                                             monkeypatch):
     # Each would otherwise be told at once whether it was right, and wait its turn for the
@@ -743,7 +769,8 @@ async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatc
     def login(token, address):
         async def json():
             return {"token": token}
-        return dashboard._login(NS(remote=address, json=json, headers={}))
+        return dashboard._login(NS(remote=address, json=json, headers={},
+                                   content_type="application/json"))
 
     with caplog.at_level(logging.WARNING):
         guessing = asyncio.create_task(login("guess", "10.0.0.66"))
