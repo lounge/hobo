@@ -72,7 +72,11 @@ static struct {
     int64_t quiet_at;  // when it had played out, µs; 0 before
     const char *trouble;
 } s_ending;
-// How the turn is going, from the wake word on, for what is said at its end.
+// How the turn is going, from the wake word on, for what is said at its end: of the bindle's
+// own turns, a command or an answer listened for, as the Python bindle's `_own_turn`, and
+// not of what Hobo says unasked, which answers none. After a turn that went wrong, a timer
+// that rang well was said to have failed too, and shown amber.
+static bool s_own_turn;
 static bool s_replied;
 static char s_error[128];
 static char s_heard[128];
@@ -249,6 +253,7 @@ static void listening(void) {
 
 static void start_turn(void) {
     s_turn++;
+    s_own_turn = true;
     s_replied = false;
     s_error[0] = s_heard[0] = '\0';
     s_answering = s_failed = false;
@@ -279,6 +284,7 @@ static void listen_on(bool asked) {
     play_on();
     s_answering = asked;
     s_failed = false;  // said, and shown as it was
+    s_own_turn = true;  // also after what was said unasked: the person answers it
     s_turn++;
     send_wake("follow_up");  // before the state changes, so no audio can reach Hobo first
     listening();
@@ -286,10 +292,17 @@ static void listen_on(bool asked) {
 
 // Say how the turn went, if it went wrong.
 static void turn_over(const char *trouble) {
-    // The lights say so too, if something was not done or the turn went wrong. Not for a
-    // turn with no command in it, as a false wake or a cough makes: that is no trouble.
-    if (trouble || s_error[0] || s_failed) {
+    bool own = s_own_turn;
+    s_own_turn = false;
+    // The lights say so too, if something was not done or the turn went wrong: also after
+    // what was said unasked, a timer's command that could not be done. Hobo's error is of
+    // the bindle's own turn alone. Not for a turn with no command in it, as a false wake or a
+    // cough makes: that is no trouble.
+    if (trouble || s_failed || (own && s_error[0])) {
         s_warn_until = now() + WARN_US;
+    }
+    if (!own) {
+        return;  // what it says of a turn is of its own, as the Python bindle's
     }
     if (!trouble && s_error[0]) {
         snprintf(s_trouble, sizeof(s_trouble), "Hobo failed: %s", s_error);

@@ -749,6 +749,11 @@ async def test_a_board_takes_the_turns_of_the_protocol(firmware, tmp_path, autho
                 await _what_hobo_does_not_send(on_board, ws)
             finally:
                 hearing.cancel()
+    # Each turn Hobo broke off on was said to have failed, once: not again at the end of what
+    # Hobo said after it unasked, which answers no command, as a board did, amber.
+    broke_off = sum(isinstance(step, Hobo) and step.kind is Msg.ERROR
+                    for case in CASES for step in case.steps)
+    assert on_board.log.count("Hobo failed: ") == broke_off, on_board.log
     # None of it overflowed a stack, or restarted the board, which went on to the end.
     assert "stack overflow" not in on_board.log and "Guru Meditation" not in on_board.log
     assert on_board.log.count("ESP-ROM:") == 1, on_board.log

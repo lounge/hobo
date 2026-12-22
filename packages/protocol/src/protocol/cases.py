@@ -150,6 +150,23 @@ def _replying(*, listen: bool = False, asked: bool = False, seconds: float = 0.3
 
 
 _HEARD = (Wake(), Becomes("listening"))
+# The model server is down: Hobo says so in its own voice, after the `error`.
+_BROKE_OFF = (
+    *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
+    hobo(Msg.TRANSCRIPT, text="lights off", turn=TURN),
+    hobo(Msg.ERROR, message="Something went wrong.", turn=TURN),
+    hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(0.3),
+    hobo(Msg.SPEAK_END, listen=False, failed=True, turn=TURN),
+    Becomes("waiting"), Becomes("speaking"), Shows("trouble"),
+    sends(Msg.PLAYED, done=True, turn=TURN),
+    Becomes("idle"),
+)
+_UNASKED = (
+    hobo(Msg.SPEAK_START, rate=RATE), Speech(0.5), hobo(Msg.SPEAK_END, listen=False),
+    Becomes("speaking"),
+    sends(Msg.PLAYED, done=True, turn=ABSENT),  # no turn: it answers none
+    Becomes("idle"),
+)
 
 CASES = (
     Case("a command answered", (
@@ -176,23 +193,11 @@ CASES = (
         hobo(Msg.IDLE, turn=TURN),
         Becomes("idle"),
     )),
-    Case("a turn that broke off says so", (
-        # The model server is down: Hobo says so in its own voice, after the `error`.
-        *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
-        hobo(Msg.TRANSCRIPT, text="lights off", turn=TURN),
-        hobo(Msg.ERROR, message="Something went wrong.", turn=TURN),
-        hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(0.3),
-        hobo(Msg.SPEAK_END, listen=False, failed=True, turn=TURN),
-        Becomes("waiting"), Becomes("speaking"), Shows("trouble"),
-        sends(Msg.PLAYED, done=True, turn=TURN),
-        Becomes("idle"),
-    )),
-    Case("what is said unasked", (
-        hobo(Msg.SPEAK_START, rate=RATE), Speech(0.5), hobo(Msg.SPEAK_END, listen=False),
-        Becomes("speaking"),
-        sends(Msg.PLAYED, done=True, turn=ABSENT),  # no turn: it answers none
-        Becomes("idle"),
-    )),
+    Case("a turn that broke off says so", _BROKE_OFF),
+    Case("what is said unasked", _UNASKED),
+    # Said to have failed once, not again at the end of what is said unasked after it, which
+    # answers no command: a board did, amber, after a timer that rang well.
+    Case("what is said unasked after a turn that broke off", (*_BROKE_OFF, *_UNASKED)),
     Case("what is said unasked is stopped once it is not to be said", (
         # An alarm cancelled from another room as it rings: quiet at once.
         hobo(Msg.SPEAK_START, rate=RATE), Speech(3.0),
