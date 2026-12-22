@@ -10,6 +10,7 @@ dependencies = [
     "zeroconf>=0.130",
     "hobo-protocol",
     "faster-whisper>=1.1",
+    "av>=14",  # Telegram's voice messages (opus.py); faster-whisper needs it too
     "kokoro-onnx>=0.4",
     "numpy>=1.26",
     "pyplejd>=0.22",

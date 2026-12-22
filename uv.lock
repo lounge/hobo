@@ -1012,6 +1012,7 @@ source = { editable = "packages/hobo" }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiohue" },
+    { name = "av" },
     { name = "bleak" },
     { name = "cryptography" },
     { name = "esp-idf-nvs-partition-gen" },
@@ -1036,6 +1037,7 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9" },
     { name = "aiohue", specifier = ">=4.7" },
+    { name = "av", specifier = ">=14" },
     { name = "bleak", specifier = ">=1.0" },
     { name = "cryptography", specifier = ">=42" },
     { name = "esp-idf-nvs-partition-gen", specifier = ">=0.4" },
