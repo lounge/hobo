@@ -250,6 +250,22 @@ def when_only(name: str) -> bool:
         word in WHEN or word in ("for", "midnight", "noon") for word in rest)
 
 
+def does_and_when(name: str, command: str) -> bool:
+    """Whether `name` says what it does and when, and nothing more: "set an alarm for
+    seven and turn on the bedroom lights" came named "alarm for 7 and turn on the lights",
+    which rang as the "for 7 and turn on the lights alarm", and the next alarm, said
+    otherwise, came with the same name. At least half of what it does is in it, and the
+    rest is when it rings: "bedroom", with the bedroom lights to turn on, is a name."""
+    def words(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9']+", text.lower())
+
+    does = set(words(command))
+    held = {w for w in words(name) if w in does}
+    rest = " ".join(w for w in words(name)
+                    if w not in does and w not in ("and", "then", "it", "should", "to"))
+    return bool(does) and 2 * len(held) >= len(does) and (not rest or when_only(rest))
+
+
 def bare_clock(at: str) -> str:
     """`at` as `CLOCK` reads it: "8 o'clock" is "8"."""
     return re.sub(r"o'?clock", "", at, flags=re.IGNORECASE).strip()
@@ -399,7 +415,7 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
     if (days or weekly) and not at:
         raise ToolError("To come back it needs `at`, the time of day, not how long: ask "
                         "the user what time.")
-    command = tidy(command).rstrip(".")
+    command = passed = tidy(command).rstrip(".")
     # Naming it is not something to do: "set an alarm for 7 and call it wake up" came
     # with "call it wake up" as the command, all of it said.
     unnamed = re.sub(r"^\W*(and|then)\b|\b(and|then)\W*$", "",
@@ -457,6 +473,8 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
         name = " ".join(TIMERS.sub(" ", name).split())  # "Kitchen timer" is "Kitchen"
     if not called:
         name = NEW.sub("", name).strip()
+        if does_and_when(name, passed):  # what it was passed to do, done with or not
+            name = ""
     if at and not called and when_only(name):
         name = ""  # its time is said with it already: "the for 12 midnight alarm"
     return Asked(kind, at, length, days, on, weekly, asked, name, reminder,

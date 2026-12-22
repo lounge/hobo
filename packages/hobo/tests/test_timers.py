@@ -1264,6 +1264,24 @@ async def test_when_it_rings_is_no_name(heard, at, name, label):
     utterance.set("")
 
 
+@pytest.mark.parametrize("heard, name, label", [
+    # As they came: the "for 7 and turn on the lights alarm", the second named as the first.
+    ("Set an alarm for seven and turn on the bedroom lights.",
+     "alarm for 7 and turn on the lights", "alarm"),
+    ("Set an alarm for 7 o'clock. It should turn on the bedroom lights.",
+     "alarm for 7 and turn on the lights", "alarm"),
+    ("set an alarm for 7 and turn on the bedroom lights", "turn on the bedroom lights", "alarm"),
+    # Part of what it does is a name all the same.
+    ("set a bedroom alarm for 7 and turn on the bedroom lights", "bedroom", "bedroom alarm"),
+])
+async def test_what_it_does_and_when_is_no_name(heard, name, label):
+    timers, _ = _timers()
+    utterance.set(heard)
+    await timers.set_timer(at="7:00", name=name, command="turn on the bedroom lights")
+    assert timers.timers[0].label() == label
+    utterance.set("")
+
+
 async def test_an_alarm_with_no_name_among_named_ones_is_the_alarm():
     # As it came: "cancel the alarm alarm" and "the one named Alarm" asked which, and
     # "the one at 8 o'clock" and "at 8 o'clock on weekends" came as `at` and were refused.
