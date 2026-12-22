@@ -18,7 +18,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .config import ConversationConfig, LLMConfig
-from .heard import asks_one_thing, asks_to_look, asks_to_send, awaits_answer, bare, leaves_rude
+from .heard import (
+    asks_about_sent,
+    asks_one_thing,
+    asks_to_look,
+    asks_to_send,
+    awaits_answer,
+    bare,
+    leaves_rude,
+)
 from .memory import Memory
 from .tools.base import (
     Tool,
@@ -504,8 +512,10 @@ class Assistant:
                 if alone:
                     return await self._back_to_normal(turn, start, on_text)
                 self.rude = False
-            # A picture sent with a question ("what is this?"), or alone, is what it is about.
-            elif alone and "look" in self.tools and (shown.get() or asks_to_look(text)):
+            # A picture sent with a question ("what is this?"), or alone, is what it is
+            # about; as one sent before is, pointed at ("what was in the photo I sent?").
+            elif alone and "look" in self.tools and (
+                    shown.get() or asks_to_look(text) or asks_about_sent(text)):
                 return await self._look(turn, start, on_text)
             elif alone and "send_to_phone" in self.tools and asks_to_send(text):
                 return await self._send(turn, start, on_text)

@@ -222,14 +222,15 @@ class Chat:
     it cannot be read. There is no room it is in, so "turn off the lights" is asked "which
     room?", and `look` takes the one camera there is, or the room's that is named. What it
     saw through a camera is sent with the picture (`pictures`, `Vision.taken`), unless
-    `send_to_phone` sent it already. `pictures` is None where Hobo cannot see."""
+    `send_to_phone` sent it already. `pictures` is None where Hobo cannot see. Each
+    picture sent is also kept (`keep`, `Vision.keep_sent`), for a bindle to ask about."""
 
     def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
                  now: Callable[[], float] = time.time,
-                 pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None
-                 ) -> None:
+                 pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None,
+                 keep: Callable[[bytes], None] = lambda picture: None) -> None:
         self.bot, self.user, self.assistant_for, self.now = bot, user, assistant_for, now
-        self.pictures = pictures
+        self.pictures, self.keep = pictures, keep
         self._offset = 0  # the first update not yet taken
         self._answering = False
         self._others: set[object] = set()  # those who wrote to the bot, said in the log
@@ -324,6 +325,7 @@ class Chat:
                 log.warning("[%s] could not get the picture sent: %s", BINDLE, e or "no answer")
                 await self._send(NO_PICTURE, to=to)
                 return
+            self.keep(picture)
         await self._send(*await self._answer(text or ABOUT_IT, to, picture), to=to)
 
     async def _answer(self, text: str, to: int, sent: bytes = b"") -> tuple[str, bytes]:

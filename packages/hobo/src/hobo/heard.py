@@ -261,6 +261,23 @@ def asks_to_look(text: str) -> bool:
     return bool(LOOKS.search(plain(text)))
 
 
+# A picture the user sent from the phone, pointed at: "what was in the photo I sent?",
+# "I sent you a picture, what is it?", "the image on Telegram". Looked at in place of a
+# camera's, from any bindle (`Vision.look`), and looked at without the model deciding when
+# that is all that was asked: told nothing of it, the model said it could not see pictures.
+# "I" sent it, so that "sent the picture to my phone", as "send" is heard at times, is not.
+SENT_PICTURE = r"(picture|photo|photograph|pic|image|screenshot|snapshot)s?"
+POINTS_AT_SENT = re.compile(
+    rf"\b{SENT_PICTURE}( that)? i( just)? (sent|texted|shared)\b"
+    rf"|\bi( just)? (sent|texted|shared)( you)?( a| the| this| that)? {SENT_PICTURE}\b"
+    rf"|\b{SENT_PICTURE} (from|on|in) (my phone|telegram|the chat)\b")
+
+
+def asks_about_sent(text: str) -> bool:
+    """Whether what was said points at a picture the user sent from the phone."""
+    return bool(POINTS_AT_SENT.search(plain(text)))
+
+
 # Which room's camera a look is through: a room named in what was said, and no other. Not
 # the model's to pass: the plain "what do you see in the bedroom" is looked for here, before
 # the model is asked (`asks_to_look`). In the part of what was said that asks for the look

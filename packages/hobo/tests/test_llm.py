@@ -989,6 +989,13 @@ async def test_a_picture_sent_with_a_question_is_looked_at_without_the_model(sai
     assert turn.reply == SEEN and actions == [("info", "look", {})]
 
 
+async def test_a_picture_sent_before_pointed_at_is_looked_at_without_the_model():
+    # Told nothing of it, the model said it could not see pictures.
+    assistant, actions = _assistant(ScriptedClient())
+    turn = await assistant.ask("what was in the photo I sent?", on_text=lambda text: None)
+    assert turn.reply == SEEN and actions == [("info", "look", {})]
+
+
 async def test_asked_again_it_looks_again():
     assistant, actions = _assistant(ScriptedClient())
     for _ in range(2):  # the model gave its first answer a second time, of an old picture

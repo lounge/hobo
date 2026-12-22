@@ -427,8 +427,9 @@ def fake_info(log: list) -> tuple:
 
 
 def fake_vision(log: list) -> tuple:
-    """The tool that looks, with a camera and a model that always see the same; and what
-    keeps its pictures, for the phone (`taken`)."""
+    """The tool that looks, with a camera and a model that always see the same, and a
+    picture sent from the phone a moment ago that never grows old; and what keeps its
+    pictures, for the phone (`taken`)."""
     from .config import VisionConfig
     from .vision import Vision
 
@@ -440,6 +441,8 @@ def fake_vision(log: list) -> tuple:
 
     vision = Vision(VisionConfig("pretend"), None, describe=describe)
     vision.see = see
+    vision.now = lambda: 0.0
+    vision.keep_sent(b"\xff\xd8 a picture sent")
     return vision, [_recorded(tool, log) for tool in vision.tools()]
 
 

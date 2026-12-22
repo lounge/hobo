@@ -321,3 +321,29 @@ async def test_a_picture_sent_is_looked_at_and_no_camera():
     assert text["text"] == "what is this?"
     assert image["image_url"]["url"].startswith("data:image/png;base64,")
 
+
+@pytest.mark.parametrize("said", ["what was in the photo I sent?",
+                                  "what's in the picture I sent of the bedroom"])
+async def test_a_picture_sent_from_the_phone_is_looked_at_from_any_bindle(said):
+    vision, seen = _home(kitchen=("Kitchen", True), bedroom=("Bedroom", True))
+    vision.now = lambda: 1000.0
+    vision.keep_sent(PNG)
+    vision.now = lambda: 1000.0 + 3599  # within the hour
+    await _looked(vision, "kitchen", said)
+    assert seen == []  # no camera's taken, not even the room's named
+    image = vision.client.asked[0]["messages"][1]["content"][1]
+    assert image["image_url"]["url"].startswith("data:image/png;base64,")
+    await _looked(vision, "kitchen", "what do you see")  # its own camera, then
+    assert seen == ["kitchen"]
+
+
+async def test_a_picture_sent_is_let_go_of_after_an_hour():
+    vision, seen = _home(kitchen=("Kitchen", True))
+    with pytest.raises(ToolError, match="No picture has been sent"):  # none yet
+        await _looked(vision, "kitchen", "what was in the photo I sent?")
+    vision.now = lambda: 1000.0
+    vision.keep_sent(PNG)
+    vision.now = lambda: 1000.0 + 3601
+    with pytest.raises(ToolError, match="in the last hour") as refused:
+        await _looked(vision, "kitchen", "what was in the photo I sent?")
+    assert refused.value.final and seen == [] and vision._sent is None

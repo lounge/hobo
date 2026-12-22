@@ -7,7 +7,9 @@ only its answer, as text, to the one that talks.
 It looks through the camera of the bindle that is asked, or of the room named in what
 was said ("what do you see in the bedroom"), from any bindle (`_camera`). Asked from no
 bindle, as the Telegram chat is, the one camera there is, or the room's that is named; or,
-with a picture sent from there (`shown`), at that.
+with a picture sent from there (`shown`), at that. The last picture sent is kept, in memory
+alone, for `KEEP_SENT_S` (`keep_sent`): "what was in the photo I sent?" looks at it, from
+any bindle.
 
 The last picture each asker had taken is kept in memory, never on disk, for "send it to
 my phone" (`taken`): in the command it was taken in, or the one after."""
@@ -17,11 +19,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING
 
 from .config import VisionConfig
-from .heard import room_to_look_in
+from .heard import asks_about_sent, room_to_look_in
 from .tools.base import Tool, ToolError, asker, say, shown, turn_number, utterance
 
 if TYPE_CHECKING:
@@ -35,6 +38,7 @@ SYSTEM = ("You are the eyes of a voice assistant in a home. You are shown a pict
           "and sending it on, is done for you: say only what it shows.")
 MAX_TOKENS = 200  # it is spoken, so it is short
 TAKING_S = 10  # the most a picture being taken is waited for, to send it
+KEEP_SENT_S = 3600  # how long a picture sent from the phone can be asked about
 
 
 class LookError(Exception):
@@ -68,6 +72,22 @@ class Vision:
         # side by side.
         self._taken: dict[str, tuple[int, bytes]] = {}
         self._taking: dict[str, asyncio.Event] = {}
+        # The last picture sent from the phone, with when (time.time(), which goes on while
+        # a Mac sleeps): see `keep_sent`.
+        self._sent: tuple[float, bytes] | None = None
+        self.now: Callable[[], float] = time.time
+
+    def keep_sent(self, picture: bytes) -> None:
+        """Keep `picture`, sent from the phone, for `KEEP_SENT_S`, for a look from anywhere
+        that points at it. In memory alone, and only the last one."""
+        self._sent = (self.now(), picture)
+
+    def _kept_sent(self) -> bytes:
+        """The picture last sent from the phone, if it is not too old; b"" if not."""
+        if self._sent and self.now() - self._sent[0] <= KEEP_SENT_S:
+            return self._sent[1]
+        self._sent = None  # let go of
+        return b""
 
     def reach(self, sessions: Mapping[str, Session]) -> None:
         """Look through the cameras of the bindles connected now, by their id, as whoever
@@ -164,6 +184,10 @@ class Vision:
             raise ToolError("There is no camera to look through here.", final=True)
         who = asker.get()
         sent = shown.get()
+        if (not sent and asks_about_sent(utterance.get())
+                and not (sent := self._kept_sent())):
+            raise ToolError("No picture has been sent from the phone in the last hour.",
+                            final=True)
         bindle = "the picture sent" if sent else self._camera(who)
         taking = self._taking[who] = asyncio.Event()
         try:

@@ -138,12 +138,15 @@ def message(update_id: int, text: str | None = "turn on the kitchen lights", sen
         "chat": {"id": sender if chat == "private" else -100, "type": chat}}}
 
 
-async def chatted(api, assistant: Assistant, *updates: dict, pictures=None) -> Telegram:
-    """Run the chat until the stand-in has handed out each of `updates`, in turn."""
+async def chatted(api, assistant: Assistant, *updates: dict, pictures=None,
+                  kept: list | None = None) -> Telegram:
+    """Run the chat until the stand-in has handed out each of `updates`, in turn; noting in
+    `kept` each picture sent that is kept for the bindles."""
     stand_in, address = api
     stand_in.coming += [[u] for u in updates]
     bot = Bot(TOKEN, address)
-    chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5, pictures=pictures)
+    chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5, pictures=pictures,
+                keep=(kept if kept is not None else []).append)
     assistant.chat = chat
     running = asyncio.create_task(chat.run())
     try:
@@ -317,10 +320,11 @@ PHOTO = [{"file_id": "tiny", "width": 90, "height": 68},
 async def test_a_picture_sent_is_looked_at_and_answered_in_words(api, caption, asked):
     # "I can only read text for now."
     assistant = Assistant("A Toyota's steering wheel, on a grey day.", calls=_looked("look"))
-    more = {"caption": caption} if caption else {}
+    more, kept = {"caption": caption} if caption else {}, []
     stand_in = await chatted(api, assistant, message(1, text=None, photo=PHOTO, **more),
-                             pictures=_taken(0))
+                             pictures=_taken(0), kept=kept)
     assert assistant.asked == [asked] and assistant.shown == [JPEG]
+    assert kept == [JPEG]  # for a bindle to ask about ("what was in the photo I sent?")
     assert ("getFile", {"file_id": "big"}) in stand_in.calls  # no larger than it needs
     # In words alone: their own picture is not sent back to them.
     assert [(m, f["text"]) for m, f in stand_in.sent()] == [

@@ -81,3 +81,16 @@ def test_the_room_whose_camera_is_meant(text, room):
 
     assert room_to_look_in(text, ROOMS) == room
 
+
+@pytest.mark.parametrize("text, points", [
+    ("What was in the photo I sent?", True), ("I sent you a picture, what is it?", True),
+    ("what is in the image on telegram", True), ("what's in the picture I just texted", True),
+    ("describe the photo from my phone", True),
+    # Not "send", as Whisper hears it at times: that is the shortcut to send, after this.
+    ("Sent the picture to my phone.", False), ("send the picture to my phone", False),
+    ("what do you see", False), ("take a photo", False),
+])
+def test_a_picture_sent_from_the_phone_pointed_at(text, points):
+    from hobo.heard import asks_about_sent
+
+    assert asks_about_sent(text) == points
