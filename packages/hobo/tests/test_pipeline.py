@@ -2,6 +2,7 @@
 is made of: sentences, what is said aloud, and what counts as "stop" or a command."""
 
 import asyncio
+import gc
 import json
 import logging
 import math
@@ -13,7 +14,7 @@ import pytest
 from hobo.config import Config
 from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in, may_take_an_object
 from hobo.llm import ToolCall, Turn
-from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker
+from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker, exclusive
 from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
 
@@ -443,6 +444,62 @@ async def test_a_model_runs_one_call_at_a_time_even_when_a_turn_is_abandoned(sta
     release.set()
     await asyncio.wait_for(b._turn.task, 5)
     assert a._turn.task.cancelled() and most[0] == 1
+
+
+async def test_a_model_call_given_up_on_that_fails_is_logged_once(caplog):
+    lock, release = asyncio.Lock(), threading.Event()
+
+    def broken(text):
+        release.wait(5)
+        raise RuntimeError("the voice broke")
+
+    caller = asyncio.create_task(exclusive(lock, broken, "Done."))
+    await asyncio.sleep(0.05)  # the thread is at work
+    caller.cancel()
+    await asyncio.sleep(0.01)
+    release.set()
+    try:
+        await caller
+    except asyncio.CancelledError:
+        pass
+    del caller
+    await asyncio.sleep(0)  # for what still holds the task to let go of it
+    gc.collect()
+    # Python said, as it let go of the thread's task, that what broke it was never
+    # retrieved: lost, but for that line.
+    assert "never retrieved" not in caplog.text
+    assert caplog.text.count("the voice broke") == 1
+
+
+@pytest.mark.parametrize("ends", ["the bindle goes", "the model fails"])
+async def test_a_reply_that_could_not_be_said_is_logged_once_however_the_turn_ends(
+        caplog, ends):
+    # The speaking broke while the model was still writing: nothing waited for it then.
+    session, _, assistant = _session("lights off", "unused", ["end"])
+    broke = asyncio.Event()
+
+    async def ask(text, on_text=None):
+        on_text("One. ")
+        await broke.wait()
+        if ends == "the model fails":
+            raise RuntimeError("model server went away")
+        await asyncio.Event().wait()
+
+    async def send(message):
+        if isinstance(message, str) and json.loads(message)["type"] == "speak_start":
+            broke.set()
+            raise ConnectionError("the bindle cannot be reached")
+
+    assistant.ask, session.send = ask, send
+    await session.on_wake()
+    await session.on_audio(b"a")
+    await broke.wait()
+    if ends == "the bindle goes":
+        await session.close()  # as the end of its connection does
+    await asyncio.gather(session._turn.task, return_exceptions=True)
+    await asyncio.sleep(0)  # for what is done as the speaking ends
+    # Taken from the task, and so not left in it: only once.
+    assert caplog.text.count("the bindle cannot be reached") == 1
 
 
 async def test_a_sentence_that_cannot_be_spoken_is_skipped():
@@ -1041,6 +1098,22 @@ async def test_what_is_no_longer_wanted_is_not_said(unasked):
     await session.on_audio(b"a")
     assert await saying  # settled: not to be tried again
     assert _kinds(sent) == ["idle"]
+
+
+
+
+async def test_what_could_not_be_said_as_the_bindle_went_is_not_left_unlooked_at(
+        unasked, caplog):
+    session, _, _ = _session("unused", "unused", [])
+
+    async def gone(message):
+        await session.close()  # as the connection's end does
+        raise ConnectionError("the bindle went away")
+
+    session.send = gone
+    assert await session.announce("Time is up.") is False
+    # Taken from the task, and so not left in it: only once.
+    assert caplog.text.count("the bindle went away") == 1
 
 
 async def test_what_could_not_be_said_before_the_bindle_left_is_reported_unsaid(unasked):

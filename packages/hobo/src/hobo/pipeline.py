@@ -106,6 +106,8 @@ async def exclusive(lock: asyncio.Lock, work: Callable, *args):
 
     A thread cannot be stopped. If the caller is cancelled, the lock is still held
     until the thread has finished, or the next call would run beside it on the model.
+    What went wrong in it then is logged here, as nobody is left to be given it: left
+    in the task, it was lost, and Python said at exit that it was never retrieved.
     """
     async with lock:
         running = asyncio.ensure_future(asyncio.to_thread(work, *args))
@@ -117,6 +119,9 @@ async def exclusive(lock: asyncio.Lock, work: Callable, *args):
                     await asyncio.wait([running])
                 except asyncio.CancelledError:
                     pass  # cancelled once more: the thread still has to finish first
+            if not running.cancelled() and (err := running.exception()):
+                log.warning("%s, given up on, failed: %s",
+                            getattr(work, "__qualname__", work), err)
             raise
 
 
@@ -822,13 +827,14 @@ class Session:
                     await asyncio.wait([task])
                 finally:
                     task.cancel()  # if this was cancelled itself: Hobo is shutting down
+                # What went wrong is taken first, also of a bindle that has gone since:
+                # left in the task, Python said at exit that it was never retrieved.
+                if not task.cancelled() and (err := task.exception()):
+                    log.warning("[%s] could not say %r: %s", self.name, text, err)
+                    return False
                 if self._closed:
                     return False
                 if not task.cancelled():
-                    if task.exception():
-                        log.warning("[%s] could not say %r: %s", self.name, text,
-                                    task.exception())
-                        return False
                     if task.result() or again >= SAID_AGAIN_AT_MOST:
                         return True
                     again += 1
@@ -952,6 +958,11 @@ class Session:
             except Exception:  # noqa: BLE001 - the connection is probably gone
                 log.debug("could not report the failure")
 
+    def _spoke(self, speaking: asyncio.Task) -> None:
+        """The speaking of a reply that nobody waited for has ended (`_respond_inner`)."""
+        if not speaking.cancelled() and (err := speaking.exception()):
+            log.warning("[%s] the reply broke off: %s", self.name, err)
+
     async def _respond_inner(self, turn: Turn, audio: bytes, text: str | None) -> None:
         e = self.engine
         no = turn.no
@@ -1032,16 +1043,23 @@ class Session:
             for sentence in splitter.feed(delta):
                 sentences.put_nowait(sentence)
 
+        waited = False  # the speaking is waited for: what breaks it then breaks the turn
         try:
             answered = await self.assistant.ask(text, on_text=on_text)
             for sentence in splitter.flush():
                 sentences.put_nowait(sentence)
             sentences.put_nowait(None)
+            waited = True
             await speaker
         finally:
             # If the turn failed or was cancelled (interrupted, or the bindle went
             # away), stop talking instead of synthesizing the rest for nobody.
             speaker.cancel()
+            if not waited:
+                # Nobody waits for it now: what broke it, if anything did, is logged as it
+                # ends. Left in the task, it was lost, and Python said at exit that it was
+                # never retrieved.
+                speaker.add_done_callback(self._spoke)
         if first_audio_ms is None:
             await self._idle(no)
         else:
