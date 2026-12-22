@@ -53,6 +53,12 @@ DAY_WORDS = re.compile(r"\b(week ?ends?|week ?days?|work ?days?"
 # came named "new alarm for seven tomorrow", which rang as the "new for seven tomorrow
 # alarm", and "cancel the new for seven alarm" was heard as "new 4-7" and found none.
 NEW = re.compile(r"^(?:new|another)\b", re.IGNORECASE)
+# What ties something to do to an alarm, to be done as it rings: "then you should start
+# the bedroom lights", "it should turn on the bedroom lights", "to turn on the lights",
+# "when it rings". Without it, "and" joins something to do now (`done_now`).
+TIED = re.compile(r"\b(?:then|it(?:'ll| (?:should|will|must|can|has to))|when it|as it|"
+                  r"have it|so it|that (?:will|would|should|turns?|switch(?:es)?|starts?)|"
+                  r"to (?:turn|switch|start|put|play|open|dim|set))\b", re.IGNORECASE)
 # What is said to cancel one, around what says which: "cancel the 8 o'clock alarm".
 CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|please)\b", re.IGNORECASE)
 # The name of all of them, or of all of one kind: "all", "both", "every alarm", "everything".
@@ -250,6 +256,23 @@ def when_only(name: str) -> bool:
         word in WHEN or word in ("for", "midnight", "noon") for word in rest)
 
 
+def done_now(heard: str) -> bool:
+    """Whether what an alarm was passed to do was said as something to do now: joined to
+    it by "and", with nothing that ties it to when it rings (`TIED`). "Set an alarm for
+    seven and turn on the bedroom lights" is the lights now, and the model put them on
+    the alarm as well: they were turned on now and again at 7. "Set an alarm for 7
+    o'clock. It should turn on the bedroom lights" is the alarm's to do. Naming it is
+    not something to do: "... and call it wake up"."""
+    said = CALLED.sub(" ", _NAMING.sub(" ", heard))
+    return bool(re.search(r"\band\b", said, re.IGNORECASE)) and not TIED.search(said)
+
+
+# The "and" before naming it, left behind once the name is taken out: "turn on the lights
+# and call it wake up" is the alarm's to do.
+_NAMING = re.compile(r"\band\s+(?=(?:call(?:ed)? it|name(?:d)? it|called|named)\b)",
+                     re.IGNORECASE)
+
+
 def does_and_when(name: str, command: str) -> bool:
     """Whether `name` says what it does and when, and nothing more: "set an alarm for
     seven and turn on the bedroom lights" came named "alarm for 7 and turn on the lights",
@@ -354,6 +377,9 @@ class Asked:
     # command to do when it runs out, and its coming back.
     no_command: bool = False
     not_again: bool = False
+    # What the model put on it that the user said as something to do now (`done_now`),
+    # which it is told to do now.
+    now: str = ""
 
 
 def number(value) -> float:
@@ -460,6 +486,9 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
             else "timer" if named_timer
             else "reminder" if reminder else "command" if command
             else "timer" if name or not at else "alarm")
+    now = ""
+    if kind == "alarm" and command and done_now(heard):
+        now, command = command, ""
     if called := CALLED.search(heard):
         # The name the user gave, not the model's version of it, nor none: "call it a
         # wake up alarm" came with no name, and the alarm was named after its command.
@@ -478,4 +507,4 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
     if at and not called and when_only(name):
         name = ""  # its time is said with it already: "the for 12 midnight alarm"
     return Asked(kind, at, length, days, on, weekly, asked, name, reminder,
-                 command, bool(called), no_command, not_again)
+                 command, bool(called), no_command, not_again, now)

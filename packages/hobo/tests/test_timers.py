@@ -19,7 +19,15 @@ from hobo.timer_words import (
     read_call,
     repeat_days,
 )
-from hobo.timers import NOT_AGAIN, NOTHING_TO_DO, Timer, Timers, _days_said, doing
+from hobo.timers import (
+    DO_IT_NOW,
+    NOT_AGAIN,
+    NOTHING_TO_DO,
+    Timer,
+    Timers,
+    _days_said,
+    doing,
+)
 from hobo.tools.base import ToolError, asker, utterance
 
 NOON = datetime(2026, 12, 17, 12, 0)
@@ -1032,8 +1040,9 @@ async def test_an_alarm_with_something_to_do_does_it_and_rings():
     ("Start a recurring alarm every Monday at 11 p.m. and call it wake up.",
      "start the bedroom lights", False),
     ("Slep alarm for tomorrow at 8.m.", "start the bedroom lights", False),
-    ("set an alarm for 7 and turn off the kitchen lights", "turn off the kitchen lights", True),
-    ("an alarm at 7, and switch the light on", "turn on the lights", True),  # put otherwise
+    ("set an alarm for 7 that turns off the kitchen lights", "turn off the kitchen lights",
+     True),
+    ("an alarm at 7, and then switch the light on", "turn on the lights", True),  # otherwise
     ("alarm at 7 and it should start all the lights", "start all the lights", True),
     # Naming it, put where the command goes: all of it said, and nothing to do.
     ("set an alarm for 7 every day and call it wake up", "call it wake up", False),
@@ -1062,7 +1071,7 @@ async def test_an_alarm_is_the_one_at_the_hour_said_with_it():
     await timers.set_timer(at="7")
     assert [(t.kind, t.command) for t in timers.timers] == [
         ("command", "turn off the lights"), ("alarm", "")]
-    utterance.set("wake me up in 20 minutes and turn on the bedroom lights")
+    utterance.set("wake me up in 20 minutes, and then turn on the bedroom lights")
     assert await timers.set_timer(minutes=20, command="turn on the bedroom lights") == (
         "OK: alarm set, rings in 20 minutes, and will turn on the bedroom lights then")
     utterance.set("")
@@ -1261,6 +1270,33 @@ async def test_when_it_rings_is_no_name(heard, at, name, label):
     utterance.set(heard)
     await timers.set_timer(at=at, name=name)
     assert timers.timers[0].label() == label
+    utterance.set("")
+
+
+SEVEN, EIGHT = {"at": "7:00"}, {"at": "8:00"}
+
+
+@pytest.mark.parametrize("heard, call, now", [
+    # As it came: the lights were turned on now, and put on the alarm to turn on again.
+    ("Set an alarm for seven and turn on the bedroom lights.", SEVEN, True),
+    ("wake me up in 20 minutes and turn on the bedroom lights", {"minutes": 20}, True),
+    (("Set a recurring alarm for 8 o'clock weekends and turn the bedroom lights on. "
+      "Call it wakna."), {**EIGHT, "repeat": "weekends"}, True),
+    # What ties them to the alarm: as it came, and as it was put otherwise.
+    ("Set an alarm for 7 o'clock. It should turn on the bedroom lights.", SEVEN, False),
+    (("Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom "
+      "lights and call it a wake up alarm."), {**EIGHT, "repeat": "daily"}, False),
+    ("set an alarm for 7 to turn on the bedroom lights", SEVEN, False),
+    ("set an alarm for 7 and have it turn on the bedroom lights", SEVEN, False),
+    ("set an alarm for 7, turn on the bedroom lights and call it wake up", SEVEN, False),
+])
+async def test_what_is_said_with_and_alone_is_to_be_done_now_not_as_it_rings(heard, call, now):
+    timers, _ = _timers()
+    utterance.set(heard)
+    said = await timers.set_timer(**call, command="turn on the bedroom lights")
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.command) == ("alarm", "" if now else "turn on the bedroom lights")
+    assert said.endswith(DO_IT_NOW.format("turn on the bedroom lights")) == now
     utterance.set("")
 
 
@@ -1475,7 +1511,7 @@ async def test_an_alarm_set_once_when_one_that_comes_back_rings_is_not_set_twice
     # It is set on a day that one does not ring, on another bindle, or to do more.
     utterance.set("wake me at 7 on Saturday")
     assert "set for 07:00 on Saturday" in await timers.set_timer(at="Saturday 7")
-    utterance.set("wake me at 7 tomorrow and turn on the lights")
+    utterance.set("wake me at 7 tomorrow and then turn on the lights")
     assert "set for 07:00 tomorrow" in await timers.set_timer(
         at="7", command="turn on the lights")
     asker.set("kitchen")

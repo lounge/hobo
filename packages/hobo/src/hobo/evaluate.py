@@ -240,7 +240,13 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("In 10 seconds, turn on the lights in bedroom.", [asks("set_timer", {"kind": "command"})]),
     ("pause the music in half an hour",
      [asks("set_timer", {"minutes": 30, "kind": "command"})]),
+    # "And" alone is the lights now, not the alarm's to do (`done_now`): the model turned
+    # them on now, and put them on the alarm as well.
     ("set an alarm for 7 and turn on the bedroom lights",
+     [asks("set_timer", {"kind": "alarm", "command": ""}),
+      ("set_state", "Bedroom", {"on": True})]),
+    # As it was said: the lights are the alarm's to turn on, and nothing is done now.
+    ("Set an alarm for 7 o'clock. It should turn on the bedroom lights.",
      [asks("set_timer", {"kind": "alarm", "command": "turn on the bedroom lights"})]),
     (("set a timer for 5 minutes", "how long is left on the timer"),
      [asks("set_timer", {"minutes": 5}), asks("list_timers")]),

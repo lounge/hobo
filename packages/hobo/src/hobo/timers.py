@@ -71,6 +71,10 @@ doing: ContextVar[bool] = ContextVar("doing", default=False)
 # Added to the result when the model gave a command the user did not (see `set_timer`).
 NOTHING_TO_DO = (". The user asked for nothing to be done when it runs out, and nothing "
                  "will be: say only that it is set")
+# And when it put on an alarm what the user said as something to do now (`done_now`):
+# the model mostly does that as well, and is not to do it twice.
+DO_IT_NOW = (". It will not {} as it rings: the user said that as something to do now. "
+             "Do it now with its own tool, unless it is done already")
 # And when it made one come back that the user did not ask to.
 NOT_AGAIN = ". The user did not ask for it to come back, and it will not: it is set once"
 
@@ -461,6 +465,7 @@ class Timers:
                                           asked.weekly)
         dropped = NOTHING_TO_DO if asked.no_command else ""
         not_again = NOT_AGAIN if asked.not_again else ""
+        do_now = DO_IT_NOW.format(asked.now) if asked.now else ""
         if at:
             due = clock_time(at, now, heard, days or asked.on,
                              morning=bool(days or weekly) and kind == "alarm", clock=self.clock)
@@ -515,7 +520,7 @@ class Timers:
                             final=True)
         self.timers = [t for t in self.timers if not any(t is r for r in replaced)] + [timer]
         self._save()
-        notes = f"{dropped}{not_again}"
+        notes = f"{dropped}{not_again}{do_now}"
         also = f", and will {timer.command} then" if timer.command else ""
         if not at:
             if kind == "command":
