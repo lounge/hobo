@@ -128,19 +128,25 @@ a frame. `qemu.py` remakes `build-qemu/sdkconfig` when the defaults change.
 ## The test
 
 `tests/test_firmware.py` runs boards side by side under QEMU, each against a Hobo of its
-own with stand-ins for the speech models and the LLM: the wake word (and not the command
-alone), turns, answers, "stop" and the wake word over a reply, holding, speaking unasked,
-a wrong token, another authority, a board started before Hobo, a reply longer than Hobo
-sends ahead, Hobo going away mid-reply (no memory kept, stacks with room to spare), and
-its way up stalling mid-reply (it keeps taking what Hobo sends, drops only its own audio,
-and comes back), each with its lights. One more board takes the protocol's shared cases
-(`packages/protocol/src/protocol/cases.py`) from a scripted Hobo, as the Python bindle
-does in `test_bindle_cases.py`: its states, lights and messages, step for step, among them
-the `played` reports of how far its speaker has come; then what no Hobo sends today, taken
-as the Python bindle takes it: a message and audio in fragments, keys in another case, and
-messages nested deeper than cJSON reads (`CMakeLists.txt`), with no stack overflowing. It
-also checks `main/features.c`, built for this machine (`tests/features_on_host.c`), against
-the Mac bindle's features value for value.
+own with stand-ins for the speech models and the LLM, each with its lights:
+
+- the wake word (and not the command alone), turns, answers, "stop" and the wake word over
+  a reply, holding, speaking unasked
+- a wrong token, another authority, a board started before Hobo
+- a reply longer than Hobo sends ahead
+- Hobo going away mid-reply: no memory kept, stacks with room to spare
+- its way up stalling mid-reply: it keeps taking what Hobo sends, drops only its own audio,
+  and comes back
+
+One more board takes the protocol's shared cases (`packages/protocol/src/protocol/cases.py`)
+from a scripted Hobo, as the Python bindle does in `test_bindle_cases.py`: its states,
+lights and messages, step for step, among them the `played` reports of how far its speaker
+has come. Then it takes what no Hobo sends today, as the Python bindle takes it: a message
+and audio in fragments, keys in another case, and messages nested deeper than cJSON reads
+(`CMakeLists.txt`), with no stack overflowing.
+
+The test also checks `main/features.c`, built for this machine (`tests/features_on_host.c`),
+against the Mac bindle's features value for value.
 
 `uv run pytest` runs it where ESP-IDF and its QEMU are installed, and skips it elsewhere.
 It builds the firmware first: minutes the first time, a second or two after. A change to
