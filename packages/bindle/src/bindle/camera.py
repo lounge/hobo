@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import Protocol
 
+import numpy as np
+
 log = logging.getLogger(__name__)
 
 MAX_SIDE = 768  # pixels on the longer side; at 1024 the vision model took 0.4 s longer to begin
@@ -75,25 +77,42 @@ class WebCamera:
                                    "covered or asleep, or another camera is the one meant")
         finally:
             camera.release()
-        height, width = frame.shape[:2]
-        scale = MAX_SIDE / max(height, width)
-        if scale < 1:
-            size = (round(width * scale), round(height * scale))
-            frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-        ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if not ok:
-            raise RuntimeError("the picture could not be made into a JPEG")
-        return jpeg.tobytes()
+        return _jpeg(frame)
 
 
 class FileCamera:
-    """A picture file in place of the camera, as a recording stands in for the microphone."""
+    """A picture file in place of the camera, as a recording stands in for the microphone.
+    Sent as the camera's pictures are: a photo as a phone takes it is larger than Hobo
+    takes in one message (4 MiB), which closed the connection, and Hobo reads JPEG or PNG
+    alone."""
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
 
     def snap(self) -> bytes:
-        return self.path.read_bytes()
+        import cv2
+
+        data = np.frombuffer(self.path.read_bytes(), np.uint8)
+        frame = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+        if frame is None:
+            raise RuntimeError(f"{self.path} is not a picture that can be read, as a JPEG or "
+                               "a PNG is")
+        return _jpeg(frame)
+
+
+def _jpeg(frame) -> bytes:
+    """A picture as Hobo is sent it: MAX_SIDE at most on its longer side, as a JPEG."""
+    import cv2
+
+    height, width = frame.shape[:2]
+    scale = MAX_SIDE / max(height, width)
+    if scale < 1:
+        size = (round(width * scale), round(height * scale))
+        frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if not ok:
+        raise RuntimeError("the picture could not be made into a JPEG")
+    return jpeg.tobytes()
 
 
 def open_camera(setting: int | str | bool | None) -> Camera | None:

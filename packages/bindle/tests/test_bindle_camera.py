@@ -97,7 +97,29 @@ def test_the_camera_is_what_the_config_names(tmp_path):
     assert open_camera(None) is None and open_camera("") is None
     assert isinstance(open_camera(0), WebCamera) and open_camera(2).index == 2
     assert open_camera(True).index == 0 and open_camera(False) is None  # "camera = true"
-    picture = tmp_path / "door.jpg"
-    picture.write_bytes(b"\xff\xd8 a file")
-    camera = open_camera(str(picture))
-    assert isinstance(camera, FileCamera) and camera.snap() == b"\xff\xd8 a file"
+    camera = open_camera(str(tmp_path / "door.jpg"))
+    assert isinstance(camera, FileCamera) and camera.path == tmp_path / "door.jpg"
+
+
+def test_a_picture_from_a_file_is_sent_as_the_cameras_are(tmp_path):
+    # With the real OpenCV. A photo as a phone takes it is larger than Hobo takes in one
+    # message (4 MiB), and Hobo closed the connection over it; and Hobo reads JPEG or PNG.
+    import cv2
+
+    noise = np.random.default_rng(0).integers(0, 256, (1500, 2000, 3), np.uint8)
+    path = tmp_path / "door.png"
+    cv2.imwrite(str(path), noise)
+    assert path.stat().st_size > 4 * 2**20
+    picture = FileCamera(str(path)).snap()
+    assert picture[:2] == b"\xff\xd8" and len(picture) < 2**20
+    assert cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR).shape == (576, 768, 3)
+
+
+@pytest.mark.parametrize("content, why", [(None, "No such file"),
+                                          (b"not a picture", "is not a picture")])
+def test_a_file_that_is_no_picture_says_so(tmp_path, content, why):
+    path = tmp_path / "door.jpg"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(OSError if content is None else RuntimeError, match=why):
+        FileCamera(str(path)).snap()
