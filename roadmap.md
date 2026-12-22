@@ -94,10 +94,17 @@ before.
 - "Take a picture and send it to my phone" was answered by the camera's model, given the whole sentence, that it could not. It is told the sending is done for it, and the picture goes, as with "send that" after "what do you see": from `~/Pictures`, where Messages sends a file from a script
 - In `hobo-eval`, 12 cases more, none lost, about as fast (482 ms to the tool call, 661 a turn, against 475 and 642). A hint in `look`'s description to call `send_to_phone` too cost 20 ms a command and was not needed; one example more in `send_to_phone`'s, 20 more
 
+### Telegram
+
+- A bot of Hobo's own (`telegram.py`): write to Hobo from the phone and get the reply there, a conversation of its own. By long polling, so no port is opened at home. It answers one Telegram id alone (`[telegram] user`); anyone else gets no answer and is logged once. Text, and pictures: one sent is looked at with its caption as the question (`shown`), and a question with it looks without the model deciding, as a plain "what do you see" does. It was "I can only read text for now". The last picture sent is kept in memory for an hour, for "what was in the photo I sent?" from any bindle (`asks_about_sent`, `Vision.keep_sent`). A message that came while Hobo was away for over a minute is not done, and it says so. Retried after a failure, said once; a refused token stops it, saying what to do. Its turns count for `Engine.idle`, so the model is not reloaded under one
+- "Send that to my phone" goes through the bot (`tools/phone.py`), pictures too, uploaded as they are, on any machine. The tool's name and description are as they were, so `hobo-eval`'s cases hold
+- `hobo-telegram-setup` tries the token, finds the user from their pressing Start and asks whether it is them, sends a message to show it works, and takes out the old `[icloud] phone`. An `[icloud] phone` left in `secrets.toml` is warned of and passed over, not refused, so Hobo still starts after the update. The token is kept out of what is logged of a failure
+
 ### Camera
 
 - "What do you see?": a picture from the bindle's camera, in about 3 s (was 11); a plain "what do you see?" looks without the model deciding
 - The model that talks also looks: it read a whole shopping list where `qwen3.5-9b` read half, and begins in 0.3 s, not 0.9
+- Another room's camera, named in what was said ("what do you see in the bedroom", "take a picture from the bedrrom camera" typed): from any bindle, and from the Telegram chat, which has none of its own, the one camera there is. Read from the words, not the model's (`heard.room_to_look_in`), so the tool is as it was. Asked from the chat, the picture comes back with what was seen. It was "the bindle is not connected", and the model offered to check the other devices
 
 ### Rude mode
 
@@ -187,6 +194,7 @@ Most prompt rewordings that fixed one case broke another.
 - **Rude mode, insults in the system prompt:** three music commands lost once a speaker was called Living Room, and each rewording that mended one broke another. `qwen3-14b` with them: 37 of 80
 - **Rude mode, other tries:** the rude request at the end of the conversation (read aloud one time in four), a higher temperature (two commands lost), a sigh made of noise
 - **`set_timer`'s command as "only if the user said something to do":** two other cases then failed 10 in 10
+- **Sending to the phone through Messages on the Mac** (an iMessage, by `osascript`): Messages, signed in to the user's own Apple ID, sent to them from it, at times into a second thread; it took the Automation permission, and pictures put in `~/Pictures` for its script; and it ran on a Mac alone. The Telegram bot does it on any machine, though not end-to-end encrypted
 - **Other models**, untuned: `qwen3.5-9b`, `qwen3-14b`, `gpt-oss-20b` and Qwen3 30B A3B 2507 all did worse than `qwen3-8b`, the last saying it had done things it had not. Qwen3.5 35B A3B as GGUF: 300 ms slower to each tool than MLX, as llama.cpp reuses less of its prompt cache
 
 ## To do
@@ -225,13 +233,16 @@ Most prompt rewordings that fixed one case broke another.
 - Choose the camera by name, not number
 - Act on a picture nobody asked for (motion, a doorbell); a door camera greeting
 
+### Telegram
+
+- Voice messages, by Hobo's own speech-to-text
+- The bot's turns on the dashboard, as a bindle's are
+
 ### iCloud
 
-- Send message to Hobo and get a response back. (Maybe start with "hobo:")
 - Move or remove an event by voice ("no, Saturday", "cancel the dentist")
 - Say what is coming unasked: a warning before an event, the day's events after the morning alarm
 - Emails: what is new, and from whom, said in brief first
-- If Messages, signed in to the user's own Apple ID, still sends from their email now and then (another thread on the phone), an Apple ID of Hobo's own for Messages on its Mac
 - Messages: read them, and say one that comes in the room ("Anna says ..."); Messages' database needs Full Disk Access
 - Reminders in Apple's lists ("add milk to the shopping list"): not over CalDAV since iOS 13, so through EventKit on the Mac
 - When the model is told to say a time as written, it still sometimes says "9:00 AM"

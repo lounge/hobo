@@ -5,8 +5,8 @@
 A local voice assistant. A **bindle** (microphone, wake word, speaker) sends what you say
 to **Hobo** (speech, LLM, home control), which answers: Hue and Plejd lights, Spotify on
 Sonos, weather, news, Wikipedia, sums, timers, alarms and reminders, the iCloud calendar,
-a camera ("what do you see?"), messages to other rooms and to your phone, and a
-conversation it remembers.
+a camera ("what do you see?"), messages to other rooms and to your phone, a chat with it
+from the phone through a Telegram bot of its own, and a conversation it remembers.
 
 The other docs:
 
@@ -27,7 +27,8 @@ The other docs:
    uv run hobo-hue-setup        # press the bridge button when asked
    uv run hobo-spotify-setup    # Spotify on Sonos
    uv run hobo-plejd-setup      # Plejd's mesh key; again after adding or renaming devices
-   uv run hobo-icloud-setup     # the calendar, and the phone to send to
+   uv run hobo-icloud-setup     # the calendar
+   uv run hobo-telegram-setup   # write to Hobo from the phone, and send to it
    ```
 
    Plejd is Bluetooth: Hobo's machine must be in range of a Plejd device. Out of range,
@@ -61,11 +62,13 @@ only the wake word cuts a reply off.
 | "Set an alarm for 7 and turn on the bedroom lights" | The alarm, and the lights now: "and" alone is for now. "... It should turn on the bedroom lights" ("then", "to turn on", "have it") is the alarm's to do as it rings. |
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
-| "What do you see?" | Answered from a picture taken now. |
+| "What do you see?" | Answered from a picture taken now, through this bindle's camera. |
+| "What do you see in the bedroom?", "is anyone in the kitchen?" | Through the camera of the bindle in that room, from any bindle or the Telegram chat. |
+| "What was in the photo I sent?" | The last picture sent to the Telegram bot, within the hour, from any bindle. |
 | "What's on tomorrow?", "Am I free on Friday?", "What was on last week?" | The calendar's events that day, times and titles; with nothing still to come, the next ones after it. Before 5 am "tomorrow" is the day about to begin, for alarms and the weather too. |
 | "When is the dentist?" | Found by its title in the coming 90 days, with where and its notes. |
 | "Add lunch with Anna on Friday at 12" | Added to the calendar, and the day, date and time said back. No time: all day. |
-| "Send that to my phone", "text me the door code 4411" | An iMessage to `[icloud] phone`: the reply before (with the page's address, if it was a page or article), or what you said. "Look up Africa and send it to my phone": what was found. |
+| "Send that to my phone", "text me the door code 4411" | A message from Hobo's Telegram bot: the reply before (with the page's address, if it was a page or article), or what you said. "Look up Africa and send it to my phone": what was found. |
 | "Take a picture and send it to my phone" | The picture, now. After "what do you see?", "send that to my phone" sends the picture and what was seen. |
 | "Tell the living room dinner is ready" | Said in the kitchen: the living room's bindle chimes and says "From the kitchen: dinner is ready" once nobody is talking to it. "Tell everyone": every other room. |
 | "Activate rude mode", "normal mode" | Same help, ruder words. Normal mode forgets what was said before. |
@@ -78,7 +81,8 @@ to move it, and Hobo warns of a `secrets.toml` others on the machine may read. A
 misspelt or of the wrong type (`port = "8765"`) stops Hobo, or the bindle, naming the file
 and what was meant; so does a bindle's token under `[bindles]` that is none (`kitchen =
 123`). The setup commands
-(`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-bindle-token`, `hobo-board-setup`) write
+(`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-telegram-setup`, `hobo-bindle-token`,
+`hobo-board-setup`) write
 `secrets.toml` anew: its values are kept, its comments and blank lines are not.
 
 ### The model
@@ -123,23 +127,16 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
   02:30 every day rings at 03:30 on the night the clocks skip 02:30, and at 02:30 after.
 - Cancelled from another room as it rings, an alarm falls quiet within half a second.
 
-### Calendar and phone
+### Calendar
 
-The calendar is iCloud's, over CalDAV. "Send that to my phone" is an iMessage from Messages
-on the Mac Hobo runs on, signed in to iMessage, and goes only to `[icloud] phone`.
+The calendar is iCloud's, over CalDAV.
 
 1. Make an app-specific password for Hobo at [account.apple.com](https://account.apple.com)
    (Sign-In and Security, App-Specific Passwords).
 2. Run `uv run hobo-icloud-setup`. It asks for the Apple ID and that password and tries
-   them on iCloud, then which calendars Hobo reads (all of them, unless you choose), which
-   one it adds to, and your phone's number. They are kept under `[icloud]` in
-   `secrets.toml`. Run it again to change any of them: Enter keeps each answer.
-3. Let it send the phone a message to try it. macOS asks then, once, to let the terminal
-   control Messages: allowed, that holds for Hobo run from the same terminal app. If it
-   was refused, allow it in System Settings, Privacy & Security, Automation.
-4. If Messages is signed in to your own Apple ID, it sends to you from you: set Messages,
-   Settings, iMessage, "Start new conversations from" to your number too, or what Hobo
-   sends also lands in the thread of your email.
+   them on iCloud, then which calendars Hobo reads (all of them, unless you choose) and
+   which one it adds to. They are kept under `[icloud]` in `secrets.toml`. Run it again to
+   change any of them: Enter keeps each answer.
 
 Hobo keeps the coming week, read every five minutes and just after an event is added:
 questions about it are answered at once, later days in about a second. Hobo works out the
@@ -150,6 +147,37 @@ again once it answers. Of a day it says times and titles;
 where and the notes only for an event asked about by name, as anyone in the room hears
 it. Moving or removing an event is done on the phone, for now.
 
+### Telegram
+
+Hobo has a Telegram bot of its own. Write to it from the phone as you would speak to a
+bindle ("turn off the kitchen lights", "what's on tomorrow?"), and it answers there; "send
+that to my phone" comes there too. It needs no port opened at home: Hobo asks Telegram
+for what has come, over HTTPS.
+
+1. In Telegram, write `/newbot` to @BotFather, give the bot a name and a username, and
+   copy the token it gives you.
+2. Run `uv run hobo-telegram-setup` with Hobo stopped. It tries the token, then asks you
+   to press Start in the bot's chat on the phone, and asks whether the message that came
+   is yours. The token and your Telegram id are kept under `[telegram]` in
+   `secrets.toml`, and the bot sends you a message to show it works. Run it again to
+   change them: Enter keeps each answer.
+
+The bot answers you alone, by your Telegram id, which nobody else can send as. Anyone
+else who finds it gets no answer, and is named once in the log. A chat is a conversation
+of its own, not a bindle's, and is in no room: "turn off the lights" is asked "which
+room?". "What do you see?" looks through the one bindle with a camera, or asks which room
+when there are more, and the picture comes with what was seen. A timer set from it rings
+on whichever bindle is there. A picture sent to it is looked at by the vision model, with
+its caption as the question ("what is this?", "translate it"); sent alone, it is asked what
+it is. The last picture sent is kept in memory for an hour, never on disk: "what was in
+the photo I sent?", said to any bindle, looks at it. A voice message or a sticker it cannot
+read yet. A message that came while Hobo was
+away for more than a minute is not done, and it says so: "turn on the lights", sent hours
+ago, is not meant now.
+
+Bot chats are not end-to-end encrypted, as iMessage is: Telegram keeps what passes
+through them, the camera's pictures sent to the phone too.
+
 ### Camera
 
 Needs `[bindle] camera` and `[vision] model` (the model that talks, unless it names
@@ -158,9 +186,8 @@ itself through Continuity Camera. The vision model must stay loaded, or a look t
 seconds: Hobo keeps it loaded in LM Studio; another server must do so itself.
 
 A picture is taken only when asked for. It goes only to Hobo and the model, and to your
-phone when you ask for that. It is not kept: the last one stays in memory for the command
-after ("send that to my phone"), and one sent waits in `~/Pictures/Hobo` for Messages,
-deleted two minutes later.
+phone through Telegram when you ask for that. Hobo does not keep it: the last one stays
+in memory for the command after ("send that to my phone").
 
 `camera` may be a picture's path instead, for trying it without one: it is sent as the
 camera's pictures are, a JPEG at most 768 pixels on its longer side.

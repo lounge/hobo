@@ -114,8 +114,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     settles the day from the words, and `Calendars.run` keeps the coming week for
     questions and the dashboard, less often while iCloud fails (`RETRY_S`). The client
     follows redirects itself (`ICloud._ask`), never `requests`, and sends the password
-    over HTTPS alone. `messages.py` is "send that to my phone", through Messages on the Mac
-    (`osascript`), to `[icloud] phone` alone, with the camera's picture when it is meant
+    over HTTPS alone. `phone.py` is "send that to my phone", through the Telegram bot
+    (`Bot.send`), to `[telegram] user` alone, with the camera's picture when it is meant
     (`Phone._picture`).
   - `timers.py`: timers, alarms, reminders and commands for later (`Timer.kind`), kept in
     `config/timers.json`; `run` rings each in its own task. Added by `build_engine`, not
@@ -125,9 +125,22 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     (`_ring_on_bindles`, `_do`). A timer keeps the clock time it was set for
     (`Timer.at`): a repeating one goes by it, not by when it last rang.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`, through the
-    bindles `reach` gives it), answered by
-    `[vision] model`, which is now the model that talks. The last picture is kept in memory
-    for the command after (`taken`), for `send_to_phone`, which `build_engine` hands it to.
+    bindles `reach` gives it), or from the room's named in what was said
+    (`heard.room_to_look_in`, `Vision._camera`), or at the picture last sent from the
+    phone, for an hour, when what was said points at it (`asks_about_sent`,
+    `Vision.keep_sent`), answered by
+    `[vision] model`, which is now the model that talks. The last picture is kept in memory,
+    by who asked, for the command after (`taken`), for `send_to_phone`, which `build_engine`
+    hands it to, and for the Telegram chat's reply.
+  - `telegram.py`: Hobo's own bot, on `aiohttp`. `Bot` is the few Bot API calls (it keeps
+    the token, which is in every address, out of what a failure says); `Chat` takes the
+    texts of `[telegram] user` alone by long polling, no port opened, and answers each in
+    a conversation of its own (`assistant_for(BINDLE)`, with `asker` set to it), not one
+    that came while Hobo was away (`STALE_S`). `connect_home` makes the `Bot`
+    (`Home.telegram`, also for `phone.py`) and `serve` runs the `Chat` `supervised`, its
+    turns in `Engine.elsewhere` for `Engine.idle`. Text and pictures come in: a picture
+    sent is `shown` to `look` for that turn. A turn that looked through a camera sends its
+    picture with the reply.
   - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
     bindles in that room (`Intercom._tell`, which waits up to `TELL_WITHIN_SECONDS` for a
     bindle that went away to come back), and does not wait for it. Like `look`, added by
@@ -206,7 +219,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
   do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), something
   to do said with an alarm by "and" alone, which is for now (`done_now`), genres
-  (`_genre`), which room the music is in (`Sonos._speaker`), the rooms music moves from
+  (`_genre`), which room the music is in (`Sonos._speaker`), which room's camera to look
+  through (`room_to_look_in`), a picture sent from the phone, pointed at
+  (`asks_about_sent`), the rooms music moves from
   (`sonos_move_music`: the one the user named, or all), and a command said again, whose
   earlier exchange is left out of the conversation so the model does not answer from it
   (`_forget_asked_before`).
@@ -215,7 +230,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   question it answers, but not after an offer of more, `awaits_answer`), `asker` (which
   bindle), `here` (its room), `say`, `answered` (the reply before, for "send that"),
   `called` (the turn's tools so far, so that "look it up and send it" is not sent the reply
-  before) and `turn_number` (to tell the turn before from earlier ones: `Info.read_last`).
+  before), `turn_number` (to tell the turn before from earlier ones: `Info.read_last`) and
+  `shown` (a picture sent from the Telegram chat, which `look` looks at in place of a
+  camera's).
 - **Speaking unasked.** `Session.announce` (timers, through `Timers._ring_on_bindles`, and
   messages from another room, through `Intercom._tell`) waits until the bindle is free and its
   speaker quiet (`Speaker.wait`), and after a reply that listens on, for the bindle's
@@ -272,7 +289,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 ## Configuration and files
 
 - `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
-  token, and `[icloud]`'s Apple ID, app-specific password and phone), `sonos_tokens.json`,
+  token, `[icloud]`'s Apple ID and app-specific password, and `[telegram]`'s bot token and
+  user), `sonos_tokens.json`,
   `plejd_site.json`, `memory.json`, `timers.json`, `turns.jsonl`, `logins.json`, `hobo-ca.pem`,
   `hobo-signer.pem`, `models/` and `rec/` are not.
   `HOBO_CONFIG_DIR` moves the folder, which is `config/` in the current directory: run
@@ -282,7 +300,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   password or leads to someone is a `secret()` field, which `config.toml` may not hold
   (the bindle's loader checks its keys and types the same way, and refuses its tokens
   there too). `[bindles]` is checked by `config._own_tokens`, at start and as it is read
-  again while Hobo runs.
+  again while Hobo runs. A setting taken away goes in `config.GONE`, with what took its
+  place: warned of and passed over, so that Hobo still starts after the update.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
   scripts that download about 28 GB and run for hours: do not run them casually.
 - Hobo refuses to listen beyond localhost without `[server] token`, and refuses WebSocket
