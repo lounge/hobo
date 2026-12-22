@@ -162,7 +162,11 @@ for what has come, over HTTPS.
 - A picture sent to it is looked at by the vision model, with its caption as the question
   ("what is this?", "translate it"); sent alone, it is asked what it is. The last picture
   sent is kept in memory for an hour, never on disk: "what was in the photo I sent?", said
-  to any bindle, looks at it. A voice message or a sticker it cannot read yet.
+  to any bindle, looks at it. A sticker it cannot read.
+- A voice message is heard by Hobo's own speech-to-text, the bindles' Whisper, and
+  answered in Hobo's voice, with what it heard ("Heard: turn off the kitchen lights") and
+  the reply written under it. A voice message is a command: one over a minute long is not
+  heard, for the bindles wait while it is.
 - A message that came while Hobo was away for more than a minute is not done, and it says
   so: "turn on the lights", sent hours ago, is not meant now.
 

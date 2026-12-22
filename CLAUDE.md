@@ -141,9 +141,11 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     (`Home.telegram`, also for `phone.py`) and `serve` runs the `Chat` `supervised`, as
     `Engine.chat`: its turns count for `Engine.idle`, and go into `Engine.turns` for the
     dashboard as a bindle's do (`Chat.record`, `turns.kept_turn`, which both make them
-    by), which shows the chat beside the bindles. Text and pictures come in: a picture
-    sent is `shown` to `look` for that turn. A turn that looked through a camera sends its
-    picture with the reply.
+    by), which shows the chat beside the bindles. Text, pictures and voice messages come
+    in: a picture sent is `shown` to `look` for that turn, and a voice message is heard by
+    the bindles' Whisper and answered in Hobo's voice (`Engine.transcribe`,
+    `Engine.synthesize`; `opus.py` reads and makes Telegram's Ogg Opus). A turn that looked
+    through a camera sends its picture with the reply.
   - `intercom.py`: the `announce` tool, "tell the kitchen dinner is ready": said on the
     bindles in that room (`Intercom._tell`, which waits up to `TELL_WITHIN_SECONDS` for a
     bindle that went away to come back), and does not wait for it. Like `look`, added by
