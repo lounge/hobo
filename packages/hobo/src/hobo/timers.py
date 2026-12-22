@@ -94,6 +94,10 @@ class Timer:
     # alarm nobody heard is rung again when a bindle is there, and does not do it twice.
     done_for: float | None = None
     failed: str = ""
+    # The time of day by the clock it was set for, "02:30"; "" if by how long, or if kept
+    # from before this was. Not always that of `due`: on the night the clocks go forward,
+    # 02:30 never comes and it rings at 03:30, and its next day is at 02:30 again.
+    at: str = ""
 
     def __post_init__(self) -> None:
         if not self.kind:
@@ -155,8 +159,11 @@ def _read(entry) -> Timer:
                for n in numbers):
         raise TypeError(f"not a time: {entry!r}")
     if not all(isinstance(text, str) for text in (timer.bindle, timer.name, timer.reminder,
-                                                  timer.command, timer.kind, timer.failed)):
+                                                  timer.command, timer.kind, timer.failed,
+                                                  timer.at)):
         raise TypeError(f"not words: {entry!r}")
+    if timer.at:
+        datetime.strptime(timer.at, "%H:%M")  # or `_again` fails on it, at every ring
     if not isinstance(timer.days, list) or not all(
             isinstance(d, int) and not isinstance(d, bool) and 0 <= d < 7 for d in timer.days):
         raise TypeError(f"not days of the week: {entry!r}")
@@ -187,8 +194,9 @@ def _day(when: datetime, now: datetime) -> str:
 
 
 def _clock(timer: Timer) -> str:
-    """The time of day it is set for: "07:00"."""
-    return f"{datetime.fromtimestamp(timer.due):%H:%M}"
+    """The time of day it is set for: "07:00". As it was set, where that is kept: one for
+    02:30 rings at 03:30 on the night the clocks go forward, and is not the one for 03:30."""
+    return timer.at or f"{datetime.fromtimestamp(timer.due):%H:%M}"
 
 
 def _date(timer: Timer):
@@ -422,8 +430,14 @@ class Timers:
                 self._save()
 
     def _again(self, timer: Timer) -> None:
-        """Set a repeating one for its next day, at the same time by the clock."""
+        """Set a repeating one for its next day, at the same time by the clock: the time it
+        was set for, not the one it last rang at. On the night the clocks go forward 02:30
+        never comes, and it rings at 03:30, as Python reads a time that does not exist;
+        taken from that, one at 02:30 every day rang at 03:30 every day after."""
         last = datetime.fromtimestamp(timer.due)
+        if timer.at:
+            hour, minute = map(int, timer.at.split(":"))
+            last = last.replace(hour=hour, minute=minute)
         timer.due = on_days(last, timer.days, max(last, self.now())).timestamp()
         self._save()
 
@@ -461,7 +475,8 @@ class Timers:
             raise ToolError("Ask the user how long, or for what time." if length <= 0
                             else "A timer can be at most a week long.")
         timer = Timer(due.timestamp(), asker.get(), asked.name, asked.reminder,
-                      0 if at else max(1, round(length)), asked.command, days, kind)
+                      0 if at else max(1, round(length)), asked.command, days, kind,
+                      at=f"{due:%H:%M}" if at else "")
         # One set for the time of day one of its kind is set for already takes its place:
         # "make it recurring" is the alarm just set, set again, and two alarms at one time
         # are one too many. Not one that comes back on other days: 7 on Mondays and 7 on

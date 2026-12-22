@@ -870,6 +870,29 @@ async def test_one_that_comes_back_keeps_its_time_by_the_clock_when_the_clocks_g
     utterance.set("")
 
 
+async def test_one_that_comes_back_keeps_its_time_after_the_clocks_skip_it(stockholm):
+    # On 28 March 2027 the clocks go from 02:00 to 03:00: that night 02:30 never comes.
+    timers, clock = _timers(now=datetime(2027, 3, 27, 12))
+    timers.ring = lambda timer: asyncio.sleep(0, True)
+    utterance.set("set an alarm for 2:30 every day")
+    await timers.set_timer(at="2:30", repeat="daily")
+    utterance.set("set an alarm for 3:30 every day")
+    await timers.set_timer(at="3:30", repeat="daily")
+    # Two alarms, though both ring at 03:30 that night: the first where 02:30 would have
+    # been had the clocks not gone forward, as Python reads a time that does not exist.
+    early, late = timers.timers
+    assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 28, 3, 30) == (
+        datetime.fromtimestamp(late.due))
+    clock.now = datetime(2027, 3, 28, 3, 30)
+    await timers._ring(early)
+    # And on the days after at 02:30 again, not 03:30 for good.
+    assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 29, 2, 30)
+    clock.now = datetime(2027, 3, 29, 2, 30)
+    await timers._ring(early)
+    assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 30, 2, 30)
+    utterance.set("")
+
+
 async def test_one_that_comes_back_and_was_missed_is_not_rung_late():
     timers, clock = _timers()
     rang = []
@@ -1466,6 +1489,7 @@ async def test_one_that_rings_once_on_another_day_is_listed_and_cancelled_by_its
     [{"due": 1000.0, "days": "daily"}],
     [{"due": 1000.0, "kind": "egg"}],
     [{"due": 1000.0, "colour": "red"}],
+    [{"due": 1000.0, "at": "half past two"}],
     {"due": 1000.0},
     ["egg"],
 ])
