@@ -284,3 +284,8 @@ All its items are done (above). What they left open:
 - Two bindles with one id: the older connection stays open, and can still start turns on its closed session. Only the log says so
 - `hobo-board-setup` takes a home name Hobo's signer allows but that is not this machine's (another `.local`), for which Hobo's certificate is not made either
 - An alarm the clocks skip rings at 03:30 that night, as Python reads a time that is not there; 03:00 would be as right
+
+### From the code review of 22 December 2026
+
+Its findings, each with an id and what has become of it, are in
+[docs/code-review-2026-12-22.md](docs/code-review-2026-12-22.md); those fixed are under Done.
