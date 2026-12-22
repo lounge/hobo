@@ -166,8 +166,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     trust), and signs a certificate for this machine at each start with
     `hobo-signer.pem`, limited to home names and the networks this machine was on when
     it was made (`_home_networks`; one made before December 2026, every private address).
-    The authority's own key is never kept. No
-    extension is marked critical that Mbed TLS, on an ESP32 bindle, cannot read.
+    The authority's own key is never kept. No extension is marked critical that Mbed
+    TLS, on an ESP32 bindle, cannot read.
     `vouches_for` is what `hobo-board-setup` checks Hobo's address by; `hobo-certificate`
     prints the authority's fingerprint.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`.
@@ -182,11 +182,11 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   sends what it says from a task of its own (`sender`), so that it never waits on the
   network. `settings.c` reads what `board.py` writes. `lights.c` draws the ring that
   `bindle.c` decides (`light_up`, from Hobo's `asked` and `failed` in `speak_end`; the
-  Python bindle has no lights). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`, built in from
-  `packages/bindle`, with the Mac's features (`features.c`). Until the board's microphone
-  and speaker are read, `stand_in.c` stands in (`sound.h`): under QEMU (`qemu.py`) it
-  hears `wake` and `say` typed on the console, and on a board it says both once Hobo is
-  ready.
+  Python bindle has no lights). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`,
+  built in from `packages/bindle`, with the Mac's features (`features.c`). Until the
+  board's microphone and speaker are read, `stand_in.c` stands in (`sound.h`): under QEMU
+  (`qemu.py`) it hears `wake` and `say` typed on the console, and on a board it says both
+  once Hobo is ready.
 
 ## Things that span files
 
@@ -223,8 +223,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   to do said with an alarm by "and" alone, which is for now (`done_now`), genres
   (`_genre`), which room the music is in (`Sonos._speaker`), which room's camera to look
   through (`room_to_look_in`), a picture sent from the phone, pointed at
-  (`asks_about_sent`), the rooms music moves from
-  (`sonos_move_music`: the one the user named, or all), and a command said again, whose
+  (`asks_about_sent`), the rooms music moves from (`sonos_move_music`: the one the user
+  named, or all), and a command said again, whose
   earlier exchange is left out of the conversation so the model does not answer from it
   (`_forget_asked_before`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
@@ -246,9 +246,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   says); else it is said again, as it is when the bindle never says it played it
   (`SAID_AGAIN_AT_MOST`). `wanted` is asked again as it is said (`STILL_WANTED_EVERY_S`):
   what is no longer to be said, an alarm cancelled as it rings, is stopped with `stop`
-  (`_hush`). A reply is sent at most
-  `REPLY_AHEAD_SECONDS` (20 s) ahead, so that a long one fits a board's queue (`audio.c`,
-  87 s); the turn's time on the dashboard leaves out that wait.
+  (`_hush`). A reply is sent at most `REPLY_AHEAD_SECONDS` (20 s) ahead, so that a long
+  one fits a board's queue (`audio.c`, 87 s); the turn's time on the dashboard leaves out
+  that wait.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
   a failure the LLM should explain (`final=True` stops further calls). A tool with
   `speaks=True` (`look`) speaks its own reply. `match_name` resolves spoken names.
@@ -272,8 +272,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan
   (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
   conversation keeps the reply as first given (`Turn.kept`), which is said when the
-  rewording fails, and starts afresh from the turn that ends rude mode. Insults in the system prompt cost commands: the roadmap has the
-  numbers.
+  rewording fails, and starts afresh from the turn that ends rude mode. Insults in the
+  system prompt cost commands: the roadmap has the numbers.
 - **The dashboard's page** keeps the rules in its README (read it before changing the
   page): `src/lib/state.ts` mirrors `Dashboard.state` (`test_dashboard.py` compares the
   two), shadcn's `src/components/ui/` is never edited by hand, what is shown goes in as
@@ -292,9 +292,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 
 - `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
   token, `[icloud]`'s Apple ID and app-specific password, and `[telegram]`'s bot token and
-  user), `sonos_tokens.json`,
-  `plejd_site.json`, `memory.json`, `timers.json`, `turns.jsonl`, `logins.json`, `hobo-ca.pem`,
-  `hobo-signer.pem`, `models/` and `rec/` are not.
+  user), `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`,
+  `turns.jsonl`, `logins.json`, `hobo-ca.pem`, `hobo-signer.pem`, `models/` and `rec/` are
+  not.
   `HOBO_CONFIG_DIR` moves the folder, which is `config/` in the current directory: run
   commands from the repo root.
 - `load_config` refuses a key that is not a field of its section's dataclass, or a value
