@@ -78,15 +78,23 @@ function Bar({ turn, longest }: { turn: Turn; longest: number }) {
   )
 }
 
-/** The bar's parts in figures. */
+/** The bar's parts in figures. A turn from the Telegram chat was not heard, and says
+ * no first word: its reply is sent whole. */
 function Timing({ turn }: { turn: Turn }) {
-  const steps = [
-    ["heard", turn.stt_ms],
-    ["first tool", turn.tool_ms],
-    ["carried out", turn.done_ms ?? null],
-    ["first word", turn.first_audio_ms],
-    ["all", turn.total_ms],
-  ] as const
+  const steps = turn.chat
+    ? ([
+        ["taken in", turn.stt_ms],
+        ["first tool", turn.tool_ms],
+        ["carried out", turn.done_ms ?? null],
+        ["replied", turn.total_ms],
+      ] as const)
+    : ([
+        ["heard", turn.stt_ms],
+        ["first tool", turn.tool_ms],
+        ["carried out", turn.done_ms ?? null],
+        ["first word", turn.first_audio_ms],
+        ["all", turn.total_ms],
+      ] as const)
   return (
     <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
       {steps.map(([what, n]) => (

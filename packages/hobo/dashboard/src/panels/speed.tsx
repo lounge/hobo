@@ -142,6 +142,8 @@ function Figure({ label, children }: { label: string; children: string }) {
 /** How long the last turns took from the end of what was said to the first spoken
  * word, oldest first, with its two parts under it: hearing the command, and the time
  * from there. The typical turn is drawn across. A turn that said nothing counts whole.
+ * The Telegram chat's are left out: they have no voice, and the whole reply is waited
+ * for before it is sent, so they would draw the typical turn as slower than it is.
  * A ring marks when the command was carried out: before the first word as a rule, but
  * after it when rude mode's groan is said at once to cover a look, and the ring stands
  * above the line. A phone shows the latest half of the turns, so that each still has
@@ -153,6 +155,7 @@ export const Speed = memo(function Speed({ turns }: { turns: Turn[] }) {
   // The page is drawn anew every second, for its clock. The chart is not (`memo`): only
   // when Hobo sends the turns anew, as one is added, or the screen turns narrow or wide.
   const points: Point[] = turns
+    .filter((t) => !t.chat)
     .slice(0, narrow ? ON_A_PHONE : undefined)
     .map((t) => {
       const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)

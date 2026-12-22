@@ -24,8 +24,10 @@ from hobo.llm import Assistant, ToolCall, Turn
 from hobo.logins import Logins
 from hobo.pipeline import Engine, Session
 from hobo.server import Door
+from hobo.telegram import Chat
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
+from hobo.turns import kept_turn
 from yarl import URL
 
 
@@ -536,6 +538,24 @@ async def test_a_bindles_conversation_is_shown_when_asked_for(shown):
     assert status == 403 and "hello" not in body
 
 
+async def test_the_telegram_chat_is_shown_beside_the_bindles(shown):
+    engine = _engine(FakeAssistant("Okay."))
+    dashboard, url = await shown(engine)
+    assert dashboard.state()["chat"] is None  # without [telegram]
+    status, _, _ = await _get(url + "/conversation/telegram")
+    assert status == 404
+    engine.chat = Chat(NS(), 1, engine.assistant_for)
+    engine.chat.trouble = "Telegram cannot be reached."
+    assert dashboard.state()["chat"] == {
+        "name": "telegram", "doing": "idle", "trouble": "Telegram cannot be reached.",
+        "talk": {"rude": False, "messages": 2}}
+    engine.chat._answering = True
+    assert dashboard.state()["chat"]["doing"] == "thinking"
+    # Its conversation opens as a bindle's does.
+    status, _, body = await _get(url + "/conversation/telegram")
+    assert status == 200 and json.loads(body)["messages"][0]["content"] == "hello"
+
+
 async def test_no_secret_is_shown(shown):
     engine = _engine(FakeAssistant(""))
     _, url = await shown(engine)
@@ -927,9 +947,13 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     dashboard = Dashboard(engine, home, 0, known=lambda: ["attic"])
     Door(engine.cfg.server, lambda: {"attic": "its own"}, engine.turned_away).lets_in(
         "attic", "a guess", "10.0.0.66")
+    engine.chat = Chat(NS(), 1, engine.assistant_for)
     try:
         session = await _say(engine)
         await session._turn.task
+        # And one from the Telegram chat, which says what a bindle's leaves out.
+        engine.turns.append(kept_turn("telegram", "hi", Turn(reply="Hello."), stt_ms=0.0,
+                                      first_audio_ms=None, total_ms=5.0, chat=True))
         dashboard.recent.handle(logging.makeLogRecord(
             {"msg": "a line for the log", "levelno": logging.WARNING, "levelname": "WARNING",
              "name": "hobo"}))
@@ -940,12 +964,15 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     finally:
         await dashboard.close()
     _same("State", state, types["State"])  # with its llm, home and calendar
-    assert all(state[part] for part in ("llm", "home", "calendar"))
+    assert all(state[part] for part in ("llm", "home", "calendar", "chat"))
+    _same("Chat", state["chat"], types["Chat"])
+    for turn in state["turns"]:  # a bindle's and the chat's
+        _same("Turn", turn, types["Turn"])
     _same("CalendarEvent", state["calendar"]["events"][0], types["CalendarEvent"])
     for key, kind in (("bindles", "Bindle"), ("away", "Away"), ("turns", "Turn"),
                       ("timers", "Timer"), ("log", "LogLine")):
         _same(kind, state[key][0], types[kind])
-    _same("Call", state["turns"][0]["tools"][0], types["Call"])
+    _same("Call", next(t for t in state["turns"] if t["tools"])["tools"][0], types["Call"])
     _same("refused", state["away"][0]["refused"], types["Away"]["refused"][1])
     rooms = state["home"]["rooms"]
     _same("Room", rooms[0], types["Room"])

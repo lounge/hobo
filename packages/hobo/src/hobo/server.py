@@ -452,8 +452,9 @@ async def serve(cfg: Config, dry_run: bool) -> None:
                 vision = engine.vision
                 chat = Chat(home.telegram, cfg.telegram.user, engine.assistant_for,
                             pictures=vision.taken if vision else None,
-                            keep=vision.keep_sent if vision else lambda picture: None)
-                engine.elsewhere.append(chat.busy)
+                            keep=vision.keep_sent if vision else lambda picture: None,
+                            record=engine.turns.append)
+                engine.chat = chat  # for `Engine.idle`, and the dashboard
                 chatting = asyncio.create_task(supervised("reading Telegram", chat.run))
             try:
                 await asyncio.Future()

@@ -305,6 +305,17 @@ class Dashboard:
                  "refused": asdict(hello) if (hello := e.turned_away.get(n)) else None}
                 for n in self._known if n not in e.sessions]
 
+    def _chat(self) -> dict | None:
+        """The Telegram chat, shown beside the bindles: whether it is answering, what keeps
+        it from Telegram if anything does, and its conversation's figures. None without
+        [telegram]. Its turns are among the bindles' (`Chat.record`)."""
+        chat = self.engine.chat
+        if chat is None:
+            return None
+        return {"name": chat.name, "doing": "thinking" if chat.busy() else "idle",
+                "trouble": chat.trouble,
+                "talk": self.engine.assistant_for(chat.name).status()}
+
     def _parts(self) -> dict:
         """All that is shown but the log and the time, each under its name: what the
         streams send one by one as they change."""
@@ -320,6 +331,7 @@ class Dashboard:
                     "thinks": e.thinking.thinks},
             "bindles": [s.status() for s in e.sessions.values()],
             "away": self._away(),
+            "chat": self._chat(),
             "turns": list(e.turns)[::-1],  # the latest first
             # Each by its kind, and set by how long (counted down) or for a time of day
             # (`length` 0), and when it comes back: an alarm looked like any timer. And
@@ -339,12 +351,17 @@ class Dashboard:
         }
 
     async def _conversation(self, request: web.Request) -> web.Response:
-        """What the model holds of one bindle's conversation, and the prompt before
-        it. Asked for when someone opens it: it is long, and not for every page."""
-        session = self.engine.sessions.get(request.match_info["bindle"])
-        if session is None:
+        """What the model holds of one bindle's conversation, or the Telegram chat's, and
+        the prompt before it. Asked for when someone opens it: it is long, and not for
+        every page."""
+        name, e = request.match_info["bindle"], self.engine
+        if session := e.sessions.get(name):
+            assistant = session.assistant
+        elif e.chat is not None and name == e.chat.name:
+            assistant = e.assistant_for(name)
+        else:
             raise web.HTTPNotFound(text="No such bindle is connected.")
-        return web.json_response(session.assistant.transcript())
+        return web.json_response(assistant.transcript())
 
     async def _produce(self) -> None:
         """Makes what is shown once a tick for all the pages' streams, and only while

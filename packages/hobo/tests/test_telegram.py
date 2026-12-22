@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from types import SimpleNamespace as NS
 
 import pytest
 from aiohttp import web
@@ -139,14 +140,16 @@ def message(update_id: int, text: str | None = "turn on the kitchen lights", sen
 
 
 async def chatted(api, assistant: Assistant, *updates: dict, pictures=None,
-                  kept: list | None = None) -> Telegram:
+                  kept: list | None = None, recorded: list | None = None) -> Telegram:
     """Run the chat until the stand-in has handed out each of `updates`, in turn; noting in
-    `kept` each picture sent that is kept for the bindles."""
+    `kept` each picture sent that is kept for the bindles, and in `recorded` each turn
+    for the dashboard."""
     stand_in, address = api
     stand_in.coming += [[u] for u in updates]
     bot = Bot(TOKEN, address)
     chat = Chat(bot, ME, lambda name: assistant, now=lambda: NOW + 5, pictures=pictures,
-                keep=(kept if kept is not None else []).append)
+                keep=(kept if kept is not None else []).append,
+                record=(recorded if recorded is not None else []).append)
     assistant.chat = chat
     running = asyncio.create_task(chat.run())
     try:
@@ -171,6 +174,22 @@ async def test_the_users_text_is_answered_in_their_chat(api):
     assert ("sendChatAction", {"chat_id": ME, "action": "typing"}) in stand_in.calls
 
 
+async def test_each_turn_answered_is_kept_for_the_dashboard(api):
+    # As a bindle's are: it was in the log alone.
+    recorded = []
+    assistant = Assistant(calls=[ToolCall("set_lights", {"target": "kitchen"}, "OK", True,
+                                          took=0.01)])
+    await chatted(api, assistant, message(1), recorded=recorded)
+    [turn] = recorded
+    assert (turn["bindle"], turn["chat"]) == ("telegram", True)
+    assert (turn["heard"], turn["reply"]) == (
+        "turn on the kitchen lights", "You said: turn on the kitchen lights")
+    assert [(c["name"], c["ok"]) for c in turn["tools"]] == [("set_lights", True)]
+    # Nothing spoken, and nothing to hear: from the message's coming to the reply sent.
+    assert turn["first_audio_ms"] is None and turn["stt_ms"] < 50
+    assert turn["total_ms"] >= 50  # the stand-in takes 0.05 s to answer
+
+
 async def test_someone_else_gets_no_answer(api, caplog):
     assistant = Assistant()
     with caplog.at_level(logging.WARNING, logger="hobo.telegram"):
@@ -191,16 +210,18 @@ async def test_someone_else_gets_no_answer(api, caplog):
     (message(1, text="/start"), HELLO),  # pressing Start
 ])
 async def test_what_is_not_a_command_now_is_answered_so(api, update, answer):
-    assistant = Assistant()
-    stand_in = await chatted(api, assistant, update)
-    assert assistant.asked == []
+    assistant, recorded = Assistant(), []
+    stand_in = await chatted(api, assistant, update, recorded=recorded)
+    assert assistant.asked == [] and recorded == []  # no turn of the model's
     assert [f["text"] for _, f in stand_in.sent()] == [answer]
 
 
 async def test_a_turn_that_breaks_off_says_so(api, caplog):
-    stand_in = await chatted(api, Assistant(fails=True), message(1))
+    recorded = []
+    stand_in = await chatted(api, Assistant(fails=True), message(1), recorded=recorded)
     assert [f["text"] for _, f in stand_in.sent()] == [BROKE_OFF]
-    assert "could not answer" in caplog.text
+    # In the log alone, as a bindle's turn that breaks is.
+    assert "could not answer" in caplog.text and recorded == []
 
 
 async def test_what_cannot_be_read_is_tried_again_and_said_once(api, caplog):
@@ -217,16 +238,24 @@ async def test_what_cannot_be_read_is_tried_again_and_said_once(api, caplog):
     said = [r.getMessage() for r in caplog.records]
     assert sum("trying again" in s for s in said) == 1
     assert any("reached again" in s for s in said)
+    assert assistant.chat.trouble == ""  # on the dashboard, while it lasted
+
+
+def test_what_keeps_the_chat_from_telegram_is_said_for_the_dashboard():
+    chat = Chat(NS(), ME, lambda name: Assistant())
+    chat._lost("telegram cannot be reached (no answer)", 5)
+    assert chat.trouble == "Telegram cannot be reached (no answer)."
 
 
 async def test_a_refused_token_stops_reading(api, caplog):
     _, address = api
     bot = Bot("654321:not-hobos", address)
+    chat = Chat(bot, ME, lambda name: Assistant())
     try:
-        await asyncio.wait_for(Chat(bot, ME, lambda name: Assistant()).run(), 5)
+        await asyncio.wait_for(chat.run(), 5)
     finally:
         await bot.close()
-    assert "hobo-telegram-setup" in caplog.text
+    assert "hobo-telegram-setup" in caplog.text and "hobo-telegram-setup" in chat.trouble
 
 
 async def test_a_picture_goes_with_its_caption_or_before_a_long_text(api):
@@ -320,11 +349,13 @@ PHOTO = [{"file_id": "tiny", "width": 90, "height": 68},
 async def test_a_picture_sent_is_looked_at_and_answered_in_words(api, caption, asked):
     # "I can only read text for now."
     assistant = Assistant("A Toyota's steering wheel, on a grey day.", calls=_looked("look"))
-    more, kept = {"caption": caption} if caption else {}, []
+    more, kept, recorded = {"caption": caption} if caption else {}, [], []
     stand_in = await chatted(api, assistant, message(1, text=None, photo=PHOTO, **more),
-                             pictures=_taken(0), kept=kept)
+                             pictures=_taken(0), kept=kept, recorded=recorded)
     assert assistant.asked == [asked] and assistant.shown == [JPEG]
     assert kept == [JPEG]  # for a bindle to ask about ("what was in the photo I sent?")
+    # On the dashboard, as what was sent: a picture, with its caption if it had one.
+    assert recorded[0]["heard"] == f"(a picture) {caption or ''}".strip()
     assert ("getFile", {"file_id": "big"}) in stand_in.calls  # no larger than it needs
     # In words alone: their own picture is not sent back to them.
     assert [(m, f["text"]) for m, f in stand_in.sent()] == [

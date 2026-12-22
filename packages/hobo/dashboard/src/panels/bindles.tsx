@@ -1,7 +1,7 @@
 import { Ring } from "@/components/ring"
 import { Badge } from "@/components/ui/badge"
 import { day, hhmm, span } from "@/lib/format"
-import type { Away, Bindle, Doing, Talk } from "@/lib/state"
+import type { Away, Bindle, Chat, Doing, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 import { Conversation } from "./conversation"
@@ -99,6 +99,34 @@ function One({ bindle, now }: { bindle: Bindle; now: number }) {
   )
 }
 
+/** The Telegram chat, as a bindle of its own: whether it is answering, its conversation,
+ * and what keeps it from Telegram. No ring: it has no lights. */
+function Typed({ chat }: { chat: Chat }) {
+  return (
+    <li className="py-4 first:pt-0 last:pb-0">
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{chat.name}</span>
+        <Badge variant="outline" className={cn(LOOKS[chat.doing])}>
+          {chat.doing}
+        </Badge>
+        {chat.talk.rude && (
+          <Badge variant="outline" className="border-warn/50 text-warn">
+            rude
+          </Badge>
+        )}
+        <Conversation bindle={chat} />
+      </div>
+      <div className="text-xs text-muted-foreground">
+        the Telegram chat · in no room
+      </div>
+      {chat.trouble && (
+        <div className="mt-1 text-xs text-warn">{chat.trouble}</div>
+      )}
+      <Fill talk={chat.talk} />
+    </li>
+  )
+}
+
 /** A bindle with a token of its own that is not connected, as its lights would be as far
  * as Hobo can tell, with the last hello as it that was turned away. Not said to be the
  * board's: anyone on the network may say hello as it. */
@@ -130,19 +158,22 @@ function Gone({ away, now }: { away: Away; now: number }) {
 export function Bindles({
   bindles,
   away,
+  chat,
   now,
 }: {
   bindles: Bindle[]
   away: Away[]
+  chat?: Chat | null
   now: number
 }) {
   return (
     <Panel title="Bindles">
-      {bindles.length || away.length ? (
+      {bindles.length || away.length || chat ? (
         <ul className="divide-y">
           {bindles.map((b) => (
             <One key={b.name} bindle={b} now={now} />
           ))}
+          {chat && <Typed chat={chat} />}
           {away.map((a) => (
             <Gone key={a.name} away={a} now={now} />
           ))}

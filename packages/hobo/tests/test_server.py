@@ -580,7 +580,8 @@ async def test_hobo_reads_its_telegram_bot_while_it_serves(monkeypatch):
     serving = asyncio.create_task(server.serve(cfg, dry_run=False))
     try:
         await asyncio.wait_for(polled.wait(), 2)
-        assert len(engine.elsewhere) == 1 and engine.idle()  # what it answers counts there
+        # What it answers counts for `Engine.idle`, and goes on the dashboard.
+        assert engine.chat is not None and engine.idle()
     finally:
         serving.cancel()
         await asyncio.gather(serving, return_exceptions=True)

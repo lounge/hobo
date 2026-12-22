@@ -28,9 +28,10 @@ import aiohttp
 
 from .llm import BROKE_OFF
 from .tools.base import asker, shown
+from .turns import kept_turn
 
 if TYPE_CHECKING:
-    from .llm import Assistant
+    from .llm import Assistant, Turn
 
 log = logging.getLogger(__name__)
 
@@ -223,18 +224,28 @@ class Chat:
     room?", and `look` takes the one camera there is, or the room's that is named. What it
     saw through a camera is sent with the picture (`pictures`, `Vision.taken`), unless
     `send_to_phone` sent it already. `pictures` is None where Hobo cannot see. Each
-    picture sent is also kept (`keep`, `Vision.keep_sent`), for a bindle to ask about."""
+    picture sent is also kept (`keep`, `Vision.keep_sent`), for a bindle to ask about.
+
+    Each turn answered goes to `record` (`Engine.turns`), as a bindle's does, for the
+    dashboard, which also shows the chat beside the bindles (`Engine.chat`), with
+    `trouble`."""
+
+    name = BINDLE
 
     def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
                  now: Callable[[], float] = time.time,
                  pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None,
-                 keep: Callable[[bytes], None] = lambda picture: None) -> None:
+                 keep: Callable[[bytes], None] = lambda picture: None,
+                 record: Callable[[dict], None] = lambda turn: None) -> None:
         self.bot, self.user, self.assistant_for, self.now = bot, user, assistant_for, now
-        self.pictures, self.keep = pictures, keep
+        self.pictures, self.keep, self.record = pictures, keep, record
         self._offset = 0  # the first update not yet taken
         self._answering = False
         self._others: set[object] = set()  # those who wrote to the bot, said in the log
         self._away = False  # Telegram could not be reached the last time, as said
+        # What keeps the chat from Telegram now, in words for the dashboard: "" while
+        # what comes is read.
+        self.trouble = ""
 
     def busy(self) -> bool:
         """A command from the chat is being answered: the models are in use."""
@@ -252,6 +263,8 @@ class Chat:
                 if e.status in (401, 404):  # 404 for what is no token at all
                     log.error("Telegram refuses Hobo's bot token (%s): run `uv run "
                               "hobo-telegram-setup` again, and start Hobo again", e)
+                    self.trouble = ("Telegram refuses the bot's token: run "
+                                    "hobo-telegram-setup again, and start Hobo again.")
                     return
                 failures += 1
                 if e.status == 409:
@@ -272,6 +285,7 @@ class Chat:
             if self._away:
                 self._away = False
                 log.info("Telegram is reached again")
+            self.trouble = ""
             failures = 0
             for update in updates if isinstance(updates, list) else []:
                 # Let go of before it is answered: one that breaks Hobo is not taken again,
@@ -285,7 +299,9 @@ class Chat:
         return min(MOST_RETRY_S, RETRY_S * 2 ** min(failures - 1, 16))
 
     def _lost(self, said: str, wait: float) -> None:
-        """Say once, of a run of failures, that what has come cannot be read."""
+        """Say once, of a run of failures, that what has come cannot be read; and on the
+        dashboard, for as long as it lasts."""
+        self.trouble = said[:1].upper() + said[1:] + "."
         if not self._away:
             self._away = True
             log.warning("%s; trying again, first in %.0f s", said, wait)
@@ -317,6 +333,7 @@ class Chat:
             log.info("[%s] %r came while Hobo was away: not done", BINDLE, text)
             await self._send(STALE, to=to)
             return
+        begun = time.perf_counter()
         picture = b""
         if photo:
             try:
@@ -326,11 +343,20 @@ class Chat:
                 await self._send(NO_PICTURE, to=to)
                 return
             self.keep(picture)
-        await self._send(*await self._answer(text or ABOUT_IT, to, picture), to=to)
+        asked = time.perf_counter()
+        reply, back, turn = await self._answer(text or ABOUT_IT, to, picture)
+        await self._send(reply, back, to=to)
+        if turn is not None:  # as a bindle's, one that broke is in the log alone
+            self.record(kept_turn(
+                BINDLE, f"(a picture) {text}".strip() if photo else text, turn, reply=reply,
+                stt_ms=(asked - begun) * 1000, first_audio_ms=None,
+                total_ms=(time.perf_counter() - begun) * 1000, chat=True))
 
-    async def _answer(self, text: str, to: int, sent: bytes = b"") -> tuple[str, bytes]:
+    async def _answer(self, text: str, to: int,
+                      sent: bytes = b"") -> tuple[str, bytes, Turn | None]:
         """The reply to `text`, and to the picture `sent` with it, if any, with "typing"
-        shown meanwhile; and the picture it looked at through a camera, or b"" for none."""
+        shown meanwhile; the picture it looked at through a camera, or b"" for none; and
+        the turn, or None where it broke."""
         self._answering = True
         typing = asyncio.create_task(self._typing(to))
         showing = shown.set(sent)  # for `look`, in the tools' tasks, which copy it
@@ -341,14 +367,14 @@ class Chat:
             picture = b"" if sent else await self._picture(turn)  # not theirs back to them
         except Exception:  # the model server is away, for one
             log.exception("[%s] could not answer %r", BINDLE, text)
-            return BROKE_OFF, b""
+            return BROKE_OFF, b"", None
         finally:
             shown.reset(showing)
             typing.cancel()
             self._answering = False
         log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())
         # Nothing said, and something done: the lights going out says it in the home.
-        return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF), picture
+        return turn.reply.strip() or ("Done." if turn.calls else BROKE_OFF), picture, turn
 
     async def _picture(self, turn) -> bytes:
         """The picture the turn looked at, to go with what was seen: not one sent already

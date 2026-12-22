@@ -11,6 +11,9 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import type { Bindle, Transcript } from "@/lib/state"
+
+/** A bindle, or the Telegram chat: what has a conversation to open. */
+type Talker = Pick<Bindle, "name" | "talk">
 import { cn } from "@/lib/utils"
 
 type Message = Transcript["messages"][number]
@@ -55,7 +58,7 @@ function One({ message }: { message: Message }) {
 
 /** Asks Hobo for the conversation while it is open, and again when a message has
  * been added to it. */
-function useTranscript(bindle: Bindle, open: boolean) {
+function useTranscript(bindle: Talker, open: boolean) {
   const [found, setFound] = useState<Transcript | null>(null)
   const [failed, setFailed] = useState(false)
   const { name } = bindle
@@ -87,7 +90,7 @@ function useTranscript(bindle: Bindle, open: boolean) {
 
 /** A button that opens what the model holds of the bindle's conversation: why it
  * answered as it did is usually in there. */
-export function Conversation({ bindle }: { bindle: Bindle }) {
+export function Conversation({ bindle }: { bindle: Talker }) {
   const [open, setOpen] = useState(false)
   const { found, failed } = useTranscript(bindle, open)
   return (

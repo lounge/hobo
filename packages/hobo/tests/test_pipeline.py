@@ -1557,7 +1557,7 @@ async def test_hobo_is_not_idle_while_the_telegram_chat_is_answered():
     session.engine.sessions["kitchen"] = session
     session.assistant.status = dict  # for the dashboard, which is not here
     answering = [False]
-    session.engine.elsewhere.append(lambda: answering[0])
+    session.engine.chat = NS(busy=lambda: answering[0])
     assert session.engine.idle()
     answering[0] = True
     assert not session.engine.idle()

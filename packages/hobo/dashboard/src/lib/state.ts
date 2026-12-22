@@ -50,6 +50,17 @@ export type Away = {
   } | null
 }
 
+/** The Telegram chat, shown beside the bindles (`Dashboard._chat` in `dashboard.py`):
+ * a conversation of its own, in no room, with no lights. */
+export type Chat = {
+  name: string
+  /** "thinking" while it answers a message, else "idle". */
+  doing: Doing
+  /** What keeps it from Telegram now, in words; "" while what comes is read. */
+  trouble: string
+  talk: Talk
+}
+
 /** The bindle's conversation: `Assistant.status` in `llm.py`. */
 export type Talk = {
   rude: boolean
@@ -89,6 +100,10 @@ export type Turn = {
   done_ms?: number | null
   first_audio_ms: number | null
   total_ms: number
+  /** A turn from the Telegram chat: written, not said. Its times count from the
+   * message's coming, `stt_ms` what taking it in took (a picture's download), and it
+   * has no first word, as nothing is spoken. Missing from a bindle's. */
+  chat?: boolean
 }
 
 export type Timer = {
@@ -178,6 +193,9 @@ export type State = {
   bindles: Bindle[]
   /** The bindles with a token of their own that are not connected. */
   away: Away[]
+  /** The Telegram chat; null without [telegram]. Missing from a Hobo started before it
+   * was sent. */
+  chat?: Chat | null
   turns: Turn[]
   timers: Timer[]
   /** The calendar's coming week as last read; null without [icloud]. */

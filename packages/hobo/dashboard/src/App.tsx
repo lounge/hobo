@@ -128,6 +128,7 @@ function Dashboard({ onRefused }: { onRefused: () => void }) {
                 <Bindles
                   bindles={state.bindles}
                   away={state.away}
+                  chat={state.chat}
                   now={state.now}
                 />
               </Guard>
