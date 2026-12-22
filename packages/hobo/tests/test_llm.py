@@ -465,6 +465,29 @@ async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():
     assert assistant.history[-1] == {"role": "assistant", "content": "Sure."}
 
 
+@pytest.mark.parametrize("worded, spoken", [
+    ([], ["Kitchen is off."]),  # nothing came of it
+    ([_chunk("Kitchen is ")], ["Kitchen is ", "Kitchen is off."]),  # it broke off part-way
+    ([_chunk("Kitchen is")], ["Kitchen is", " Kitchen is off."]),
+])
+async def test_a_rude_wording_that_fails_says_the_reply_as_it_was(worded, spoken, caplog):
+    # The command was done and the groan said, and then the turn failed: nothing more.
+    client = ScriptedClient(
+        [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}', "a")])],
+        [_chunk("Kitchen is off.")],
+        [*worded, ConnectionError("model server went away")],
+    )
+    assistant, actions = _assistant(client, pick=lambda options: options[0])
+    assistant.rude = True
+    said = []
+    turn = await assistant.ask("kitchen off", on_text=said.append)
+    assert actions == [("set_state", "Kitchen", {"on": False})]
+    assert said == [GROANS[0] + " ", *spoken] and turn.reply == "".join(said).strip()
+    assert turn.kept == "Kitchen is off."
+    assert assistant.history[-1] == {"role": "assistant", "content": "Kitchen is off."}
+    assert "could not word the reply rudely" in caplog.text
+
+
 async def test_a_rude_reply_cut_short_leaves_the_reply_in_the_conversation():
     waiting = asyncio.Event()
 

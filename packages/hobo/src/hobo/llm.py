@@ -739,20 +739,29 @@ class Assistant:
 
         Asked in a request of its own, with examples: asked at the end of the
         conversation, the model read the request back one time in four.
+
+        Should that request fail, the reply is said as it was first given, after what
+        had come of the rude wording, if anything had. Raised, it failed a turn that had
+        worked: the command was done, the groan said, and nothing after it.
         """
         shown = [{"role": role, "content": text} for example in RUDE_EXAMPLES
                  for role, text in zip(("user", "assistant"), example)]
         case = _rude_case(self._said, reply.strip(), self.pick(NAMES))
-        stream = await self.client.chat.completions.create(
-            model=self.cfg.model, temperature=self.cfg.temperature,
-            extra_body=self.cfg.extra_body or None,
-            messages=[{"role": "system", "content": RUDE}, *shown,
-                      {"role": "user", "content": case}],
-            stream=True)
         rude = groan
-        async for chunk in stream:
-            if chunk.choices and (text := speakable(chunk.choices[0].delta.content or "")):
-                rude = hear(text, rude)
+        try:
+            stream = await self.client.chat.completions.create(
+                model=self.cfg.model, temperature=self.cfg.temperature,
+                extra_body=self.cfg.extra_body or None,
+                messages=[{"role": "system", "content": RUDE}, *shown,
+                          {"role": "user", "content": case}],
+                stream=True)
+            async for chunk in stream:
+                if chunk.choices and (text := speakable(chunk.choices[0].delta.content or "")):
+                    rude = hear(text, rude)
+        except Exception as e:  # noqa: BLE001 - the reply is there to be said as it is
+            log.warning("could not word the reply rudely (%s): it is said as it was", e)
+            if rude != groan:
+                return hear(reply if rude[-1:].isspace() else f" {reply}", rude)
         # Nothing came of it: the reply as it was, rather than a groan and no more.
         return rude if rude != groan else hear(reply, rude)
 
