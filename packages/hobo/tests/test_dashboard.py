@@ -850,9 +850,17 @@ def _fields(source: str) -> dict:
 
 
 def _same(what: str, sent: dict, declared: dict) -> None:
+    """`sent` has the fields `declared` says, and those of each object in it whose type is
+    written out where it is declared (`messages: {...}[]`), each element of a list too.
+    One declared by name (`bindles: Bindle[]`) is compared by itself."""
     required = {k for k, (optional, _) in declared.items() if not optional}
     assert required <= sent.keys() <= declared.keys(), (
         f"{what}: Hobo sends {sorted(sent)}, state.ts has {sorted(declared)}")
+    for name, (_, nested) in declared.items():
+        value = sent.get(name)
+        for each in value if isinstance(value, list) else [value]:
+            if nested and isinstance(each, dict):
+                _same(f"{what}.{name}", each, nested)
 
 
 async def test_what_hobo_sends_is_what_the_page_reads():
@@ -879,9 +887,8 @@ async def test_what_hobo_sends_is_what_the_page_reads():
         state = dashboard.state()
     finally:
         await dashboard.close()
-    _same("State", state, types["State"])
-    for part in ("llm", "home", "calendar"):
-        _same(part, state[part], types["State"][part][1])
+    _same("State", state, types["State"])  # with its llm, home and calendar
+    assert all(state[part] for part in ("llm", "home", "calendar"))
     _same("CalendarEvent", state["calendar"]["events"][0], types["CalendarEvent"])
     for key, kind in (("bindles", "Bindle"), ("away", "Away"), ("turns", "Turn"),
                       ("timers", "Timer"), ("log", "LogLine")):
@@ -894,7 +901,13 @@ async def test_what_hobo_sends_is_what_the_page_reads():
     # The conversation's figures come from the assistant itself, not the stand-in here.
     real = Assistant(LLMConfig(model="m"), home.tools, home.description, client=NS())
     _same("Talk", real.status(), types["Talk"])
-    _same("Transcript", real.transcript(), types["Transcript"])
+    # With a message of each kind in it, and a call, so that their fields are compared.
+    real.history.append({"role": "user", "content": "turn on the lights"})
+    real._keep_calls("", [{"id": "c", "name": "set_light", "arguments": "{}", "result": "ok"}])
+    transcript = real.transcript()
+    assert [m["role"] for m in transcript["messages"]] == ["user", "assistant", "tool"]
+    assert transcript["messages"][1]["calls"]
+    _same("Transcript", transcript, types["Transcript"])
 
 
 async def test_bindles_with_a_token_of_their_own_are_shown_when_not_connected(monkeypatch):
