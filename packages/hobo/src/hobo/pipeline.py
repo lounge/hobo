@@ -369,6 +369,7 @@ class Session:
         # as Hobo sees it. A board that restarted, or lost its Wi-Fi, starts again from 0.
         self.connected = time.time()
         self._looking: asyncio.Future[bytes] | None = None  # waits for that picture
+        self._lookers = 0  # the looks that wait for it
         self.assistant = engine.assistant_for(name)
         # What is asked for with no room named is meant for there. Said by the bindle at
         # each connection: one that is moved, or set up again, says another.
@@ -781,16 +782,19 @@ class Session:
             self._looking = asyncio.get_running_loop().create_future()
             await self._tell(Msg.LOOK, self._turn_no)
         waiting = self._looking  # two looks at once share the one picture
+        self._lookers += 1
         try:
             return await asyncio.wait_for(asyncio.shield(waiting), LOOK_SECONDS)
-        except BaseException as e:
-            # Given up on, or the turn was cut off: the next look asks anew, and does
-            # not wait for a picture that may never come.
-            if self._looking is waiting:
+        except TimeoutError:
+            raise LookError("the camera did not answer") from None
+        finally:
+            # Given up on by all who waited, or the turn was cut off: the next look asks
+            # anew, and does not wait for a picture that may never come. Not while
+            # another still waits: let go as the first gave up, the picture came to
+            # nobody, and the second look failed too.
+            self._lookers -= 1
+            if self._lookers == 0 and self._looking is waiting:
                 self._looking = None
-            if isinstance(e, TimeoutError):
-                raise LookError("the camera did not answer") from None
-            raise
 
     def on_image(self, picture: bytes | None, failed: str = "") -> None:
         """The bindle has sent a picture, or said why it cannot."""

@@ -149,6 +149,21 @@ async def test_a_bindle_is_asked_for_a_picture_and_waited_for():
     assert await again == PNG and len(sent) == 2
 
 
+async def test_a_look_that_gives_up_leaves_the_picture_to_the_one_that_waits(monkeypatch):
+    # Two looks at once share one picture: as the first gave up, it was let go, and the
+    # second, still waiting, never had it.
+    session, sent = _session()
+    monkeypatch.setattr("hobo.pipeline.LOOK_SECONDS", 0.05)
+    first = asyncio.create_task(session.look())
+    await asyncio.sleep(0.02)
+    monkeypatch.setattr("hobo.pipeline.LOOK_SECONDS", 5)
+    second = asyncio.create_task(session.look())
+    with pytest.raises(LookError, match="did not answer"):
+        await first
+    session.on_image(JPEG)
+    assert await asyncio.wait_for(second, 1) == JPEG and len(sent) == 1
+
+
 async def test_a_bindle_that_goes_away_is_not_waited_for_to_send_a_picture(monkeypatch):
     monkeypatch.setattr("hobo.pipeline.LOOK_SECONDS", 5)
     session, _ = _session()
