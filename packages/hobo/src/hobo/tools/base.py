@@ -58,6 +58,19 @@ shown: ContextVar[bytes] = ContextVar("shown", default=b"")
 say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)
 
 
+def cap(text: str, limit: int) -> str:
+    """`text` cut to `limit` characters at most: at the end of a sentence past half of it,
+    so the model is not handed half of one, else at a word's end, with "..." to say it
+    goes on. The calendar's notes and what is read from the internet each had their own."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 4]
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    if end > limit // 2:
+        return cut[:end + 1]
+    return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip() + " ..."
+
+
 def reason(e: BaseException) -> str:
     """What a failure says of itself, or its kind where it says nothing: a timeout and many
     connection errors have no words, and "could not connect ()" said nothing."""

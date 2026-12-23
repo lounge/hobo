@@ -15,7 +15,7 @@ from hobo.fakes import (
     fake_sonos,
     fake_speakers,
 )
-from hobo.tools.base import ToolError, here, match_name, turn_number, utterance
+from hobo.tools.base import ToolError, cap, here, match_name, turn_number, utterance
 from hobo.tools.lights import Lights
 from hobo.tools.sonos import Sonos
 
@@ -1554,3 +1554,10 @@ async def test_the_same_words_in_another_turn_start_the_music_again():
     await _in_one_breath(s, "Play jazz in the kitchen.", ("jazz", None, "kitchen"), turn=1)
     await _in_one_breath(s, "Play jazz in the kitchen.", ("jazz", None, "kitchen"), turn=3)
     assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen", "Kitchen"]
+
+
+def test_text_cut_short_ends_at_a_sentence_or_a_word_and_says_it_goes_on():
+    assert cap("Short.", 10) == "Short."
+    assert cap("One sentence here. Two sentences there.", 30) == "One sentence here."
+    assert cap("a long run of words without any stop", 20) == "a long run of ..."
+    assert len(cap("x" * 50, 20)) <= 20

@@ -474,7 +474,7 @@ def server():
 @pytest.fixture
 def fetching(monkeypatch):
     """The real fetch, with this machine let through as if it were on the internet."""
-    from hobo.tools import info as module
+    from hobo.tools import web as module
 
     monkeypatch.setattr(module, "_is_public", lambda address: True)
     return module
@@ -488,13 +488,13 @@ def fetching(monkeypatch):
     ("0.0.0.0", False),
 ])
 def test_only_addresses_on_the_internet_are_public(address, public):
-    from hobo.tools import info as module
+    from hobo.tools import web as module
 
     assert module._is_public(address) is public
 
 
 async def test_a_link_into_this_network_is_not_fetched(server):
-    from hobo.tools import info as module
+    from hobo.tools import web as module
 
     with pytest.raises(module.FetchError, match="not on the internet"):
         await module.http_get(server.url("/page"))
@@ -502,7 +502,7 @@ async def test_a_link_into_this_network_is_not_fetched(server):
 
 
 async def test_a_name_that_answers_otherwise_when_fetched_is_not_fetched(server, monkeypatch):
-    from hobo.tools import info as module
+    from hobo.tools import web as module
 
     # Looked up, the name was on the internet; looked up again to connect, it is this
     # machine (DNS rebinding). The address connected to is what counts.

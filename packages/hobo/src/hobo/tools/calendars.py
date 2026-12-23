@@ -4,7 +4,7 @@ on Friday at 12". And a copy of the coming week, for the dashboard.
 Over CalDAV, with an app-specific password (`hobo-icloud-setup`), by a client of its
 own on `requests`. Not the `caldav` package: its HTTP library, urllib3-future, puts itself in
 the place of urllib3 for every package at each start, `requests` and the check of the
-addresses `info.py` fetches from among them.
+addresses `web.http_get` fetches from among them.
 
 iCloud is asked for the events in a span of time, each as written, with its rule; repeating
 ones are expanded here (`recurring_ical_events`).
@@ -35,7 +35,8 @@ import requests
 from ..config import ICloudConfig
 from ..day_words import day_name, day_said
 from ..timer_words import hours_meant, tidy
-from .base import Tool, ToolError, match_name, squash, utterance, whole_number
+from .base import Tool, ToolError, cap, match_name, reason, squash, utterance, whole_number
+from .web import TooManyRedirects, follow
 
 log = logging.getLogger(__name__)
 
@@ -218,14 +219,19 @@ class ICloud:
         # PROPFIND a GET on a 302. So the password goes wherever iCloud's answers lead,
         # redirects and the addresses in its answers alike, and only over https: one to
         # http:// would have had it sent in the clear.
-        for _ in range(3):
-            if (parts := urlsplit(url)).scheme != "https" or not parts.hostname:
-                raise CalDAVError(f"{method} {url} refused: the password goes over https alone")
-            answer = self.request(method, url, data=body.encode(), headers=headers,
-                                  auth=self.auth, timeout=(5, WAIT_S), allow_redirects=False)
-            if answer.status_code not in (301, 302, 307, 308) or "location" not in answer.headers:
-                break
-            url = urljoin(url, answer.headers["location"])
+        def https_alone(address: str) -> None:
+            if (parts := urlsplit(address)).scheme != "https" or not parts.hostname:
+                raise CalDAVError(f"{method} {address} refused: the password goes over https "
+                                  "alone")
+
+        try:
+            url, answer = follow(
+                url, lambda address: self.request(
+                    method, address, data=body.encode(), headers=headers, auth=self.auth,
+                    timeout=(5, WAIT_S), allow_redirects=False),
+                https_alone, most=2)
+        except TooManyRedirects:
+            raise CalDAVError(f"{method} {url} was redirected too many times") from None
         if answer.status_code in (401, 403):
             raise LoginRefused(f"{method} {url} answered {answer.status_code}")
         if answer.status_code >= 300:
@@ -311,12 +317,7 @@ def trouble(error: BaseException) -> str:
         return "iCloud's calendar did not answer in time."
     if isinstance(error, requests.ConnectionError):
         return "iCloud's calendar could not be reached."
-    return f"iCloud's calendar could not be read ({str(error) or type(error).__name__})."
-
-
-def _cap(text: str, limit: int) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+    return f"iCloud's calendar could not be read ({reason(error)})."
 
 
 def _matching(find: str, events: list[Event]) -> list[Event]:
@@ -517,7 +518,7 @@ class Calendars:
         if event.attendees:
             line += f". With {', '.join(event.attendees)}"
         if event.notes:
-            line += f". Notes: {_cap(event.notes, NOTES)}"
+            line += f". Notes: {cap(' '.join(event.notes.split()), NOTES)}"
         return f"{line}."
 
     async def calendar_events(self, day: str = "today", days=1, find: str = "") -> str:

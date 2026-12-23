@@ -8,34 +8,28 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import ipaddress
 import json
 import logging
 import math
 import operator
 import re
-import socket
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from html.parser import HTMLParser
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote
 
 from ..config import WeatherConfig
 from ..day_words import tomorrow
-from .base import DAYS, Tool, ToolError, asker, match_name, turn_number
+from .base import DAYS, Tool, ToolError, asker, cap, match_name, turn_number
+from .web import http_get
 
 log = logging.getLogger(__name__)
 
 Fetch = Callable[[str, dict | None], Awaitable[bytes]]
 
-USER_AGENT = "hobo/0.1"
-TIMEOUT_S = 5  # the longest wait for the next part of an answer
-FETCH_SECONDS = 10  # the longest one fetch may take, however the answer trickles in
-MAX_BYTES = 5_000_000  # a feed or a news page is far smaller; a bigger answer is refused
-MAX_REDIRECTS = 5
 TITLE_CHARS = 200  # a headline is a line, not an article
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -72,129 +66,8 @@ SKY = {
 }
 
 
-class FetchError(Exception):
-    """An answer that was refused: from this network, too big or too slow."""
-
-
-def _is_public(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])  # an IPv6 address may name its link
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
-
-
-def _check_public(url: str) -> None:
-    """Refuse an address on this network or this machine.
-
-    Feeds and the pages they link to are written by others: a link or a redirect to the
-    router, the Hue bridge or the LLM server must not make Hobo fetch from it.
-    """
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise FetchError(f"not a web address: {url}")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    for *_, sockaddr in socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM):
-        if not _is_public(sockaddr[0]):
-            raise FetchError(f"{parts.hostname} is not on the internet")
-
-
-def _public_only(session) -> None:
-    """Have `session` refuse to talk to an address that is not on the internet, once it
-    has connected to it.
-
-    `_check_public` looks the name up, and the fetch looks it up again: a name that
-    answers with an address on the internet the first time and the router's the second
-    (DNS rebinding) got through. The address the socket is connected to is the one that
-    counts. Through a proxy that is the proxy's, and the proxy looks the name up: then
-    `_check_public` is what there is."""
-    from requests.adapters import HTTPAdapter
-    from urllib3.connection import HTTPConnection, HTTPSConnection
-    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
-
-    def checked(connection: type) -> type:
-        class Checked(connection):
-            def _new_conn(self):
-                sock = super()._new_conn()
-                if not _is_public(sock.getpeername()[0]):
-                    sock.close()
-                    raise FetchError(f"{self.host} is not on the internet")
-                return sock
-
-        return Checked
-
-    class Http(HTTPConnectionPool):
-        ConnectionCls = checked(HTTPConnection)
-
-    class Https(HTTPSConnectionPool):
-        ConnectionCls = checked(HTTPSConnection)
-
-    class Adapter(HTTPAdapter):
-        def init_poolmanager(self, *args, **kwargs) -> None:
-            super().init_poolmanager(*args, **kwargs)
-            self.poolmanager.pool_classes_by_scheme = {"http": Http, "https": Https}
-
-    for scheme in ("http://", "https://"):
-        session.mount(scheme, Adapter())
-
-
-def _read(response, deadline: float) -> bytes:
-    """The body, stopped at MAX_BYTES or at the deadline, whichever comes first."""
-    if int(response.headers.get("content-length") or 0) > MAX_BYTES:
-        raise FetchError("the answer is too large")
-    if response.headers.get("content-encoding", "identity").lower() not in ("identity", ""):
-        # Asked for as it is: unpacking could make a small answer huge, and slowly.
-        raise FetchError("the answer came compressed")
-    body = bytearray()
-    # read1 returns what has arrived, so a slow trickle still meets the deadline.
-    while chunk := response.raw.read1(65536, decode_content=False):
-        body += chunk
-        if len(body) > MAX_BYTES:
-            raise FetchError("the answer is too large")
-        if time.monotonic() > deadline:
-            raise FetchError("the answer is too slow")
-    return bytes(body)
-
-
-async def http_get(url: str, params: dict | None = None) -> bytes:
-    """The body as bytes: a feed names its own encoding, which a guess could get wrong."""
-    import requests
-
-    deadline = time.monotonic() + FETCH_SECONDS
-
-    def get() -> bytes:
-        address, query = url, params
-        with requests.Session() as session:
-            _public_only(session)
-            for _ in range(MAX_REDIRECTS + 1):
-                if time.monotonic() > deadline:
-                    raise FetchError("the answer is too slow")
-                _check_public(address)
-                with session.get(address, params=query, timeout=TIMEOUT_S, stream=True,
-                                 allow_redirects=False,
-                                 headers={"User-Agent": USER_AGENT,
-                                          "Accept-Encoding": "identity"}) as r:
-                    if r.is_redirect:  # each hop is checked like the first
-                        address, query = urljoin(r.url, r.headers["location"]), None
-                        continue
-                    r.raise_for_status()
-                    return _read(r, deadline)
-        raise FetchError("too many redirects")
-
-    # The thread also stops by itself, at its next read after the deadline.
-    return await asyncio.wait_for(asyncio.to_thread(get), FETCH_SECONDS)
-
-
 def _wikipedia(title: str) -> str:
     return WIKIPEDIA_PAGE + quote(title.replace(" ", "_"))
-
-
-def _cap(text: str, limit: int) -> str:
-    """Cut at the end of a sentence, so the LLM is not handed half of one."""
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    end = max(cut.rfind(". "), cut.rfind(".\n"))
-    return cut[: end + 1] if end > limit // 2 else cut.rstrip() + "..."
 
 
 # --- weather -----------------------------------------------------------------
@@ -346,7 +219,7 @@ def parse_feed(body: bytes, source: str) -> list[Story]:
         for child in entry:
             name, text = _local(child.tag), (child.text or "").strip()
             if name == "title":
-                title = _cap(plain_text(text), TITLE_CHARS)
+                title = cap(plain_text(text), TITLE_CHARS)
             elif name == "link":
                 # RSS has the address as text; Atom as an attribute, one link per purpose.
                 if text:
@@ -576,7 +449,7 @@ class Info:
         # The best match last, where `read_more` looks first.
         kept = [t for t in self._pages if t not in titles]
         self._pages = [*kept, *reversed(titles)][-PAGES_KEPT:]
-        return "\n".join(_cap(f"{p['title']}: {' '.join(p['extract'].split())}", SHORT // 2)
+        return "\n".join(cap(f"{p['title']}: {' '.join(p['extract'].split())}", SHORT // 2)
                          for p in found)
 
     def _find(self, item: str) -> Story | str:
@@ -615,7 +488,7 @@ class Info:
             if not text:
                 raise ToolError(f"Wikipedia has no more on '{found}'.", final=True)
             self._note_read(_wikipedia(found))
-            return _cap(f"{found}:\n{text}", LONG)
+            return cap(f"{found}:\n{text}", LONG)
         text = ""
         if found.link.startswith(("http://", "https://")):
             try:
@@ -629,7 +502,7 @@ class Info:
             raise ToolError("Could not read that article.", final=True)
         if found.link.startswith(("http://", "https://")):
             self._note_read(found.link)
-        return _cap(f"{found.title} ({found.source}):\n{text}", LONG)
+        return cap(f"{found.title} ({found.source}):\n{text}", LONG)
 
     async def calculate(self, expression: str) -> str:
         return f"{expression.strip()} = {work_out(expression)}"
