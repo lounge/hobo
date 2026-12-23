@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import pytest
 import websockets
 from hobo import server, tls
-from hobo.config import Config, bindle_token, bindle_tokens
+from hobo.config import Config, ConfigError, bindle_token, bindle_tokens
 from hobo.devices import fake_home
 from hobo.llm import Assistant
 from hobo.pipeline import Engine
@@ -581,8 +581,10 @@ async def test_a_job_that_fails_is_started_again_and_said(monkeypatch, caplog):
 
     async def ring():
         runs.append(len(runs))
-        if len(runs) < 3:
+        if len(runs) == 1:
             raise ValueError("a date it could not work out")
+        if len(runs) == 2:  # a SystemExit: it stopped Hobo
+            raise ConfigError("secrets.toml is not TOML that can be read")
 
     await asyncio.wait_for(server.supervised("ringing the timers", ring), 1)
     assert runs == [0, 1, 2]

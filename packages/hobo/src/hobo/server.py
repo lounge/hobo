@@ -16,7 +16,15 @@ from protocol import Msg, decode, encode
 from websockets.exceptions import ConnectionClosed
 
 from . import tls
-from .config import Config, ServerConfig, bindle_rooms, bindle_tokens, config_dir, load_config
+from .config import (
+    Config,
+    ConfigError,
+    ServerConfig,
+    bindle_rooms,
+    bindle_tokens,
+    config_dir,
+    load_config,
+)
 from .devices import Home, connect_home, fake_home
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
@@ -353,7 +361,7 @@ async def supervised(what: str, job: Callable[[], Awaitable[None]]) -> None:
         try:
             await job()
             return  # it has done all it had to: as `Keeper.keep` with another server
-        except Exception:
+        except (Exception, ConfigError):  # a SystemExit: let through, it would stop Hobo
             log.exception("%s failed; starting it again in %.0f s", what, RESTART_S)
         await asyncio.sleep(RESTART_S)
 

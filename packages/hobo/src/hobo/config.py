@@ -203,7 +203,11 @@ class Config:
 
 class ConfigError(SystemExit):
     """A setting Hobo cannot go by: said with where it is and what to write instead, and
-    not as a traceback from far away, or, for a name spelt wrong, not at all."""
+    not as a traceback from far away, or, for a name spelt wrong, not at all.
+
+    A SystemExit, so that it stops Hobo with that message as it starts. It passes every
+    `except Exception`: what reads the settings while Hobo runs catches it by name, as
+    `bindle_tokens` and `server.supervised` do."""
 
 
 def _read(path: Path) -> dict:
