@@ -176,7 +176,9 @@ async def _plejd_setup() -> int:
 
     print("Plejd has no local pairing, so the mesh key is fetched once from your Plejd\n"
           "account. The password is used for this one request and is not stored.\n")
-    email = input("Plejd account email: ").strip()
+    # Asked on the event loop, which has nothing else to do meanwhile: in a thread, Ctrl-C
+    # would leave the setup waiting for Enter.
+    email = input("Plejd account email: ").strip()  # noqa: ASYNC250
     password = getpass.getpass("Plejd password: ")
     try:
         sites = await get_sites(email, password)
@@ -190,9 +192,9 @@ async def _plejd_setup() -> int:
     if len(sites) > 1:
         for i, s in enumerate(sites, 1):
             print(f"  {i}. {s['title']} ({s['deviceCount']} devices)")
-        choice = input("Which site? ").strip()
+        choice = input("Which site? ").strip()  # noqa: ASYNC250 - as above
         while not (choice.isdecimal() and 1 <= int(choice) <= len(sites)):
-            choice = input(f"A number from 1 to {len(sites)}: ").strip()
+            choice = input(f"A number from 1 to {len(sites)}: ").strip()  # noqa: ASYNC250
         site = sites[int(choice) - 1]
     data = await PlejdManager(email, password, site["siteId"]).get_raw_sitedata()
     if not data:

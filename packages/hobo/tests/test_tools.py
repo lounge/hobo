@@ -68,7 +68,7 @@ async def test_a_light_named_with_a_long_room_name_is_that_light_not_the_room():
 
 async def test_a_light_the_room_does_not_have_is_asked_about_not_the_whole_room():
     hue = _home({"Guest Bedroom": ["Ceiling", "Reading Lamp"]})
-    with pytest.raises(ToolError, match="no light called 'spot' in Guest Bedroom. Its lights: "
+    with pytest.raises(ToolError, match=r"no light called 'spot' in Guest Bedroom\. Its lights: "
                                         "Ceiling, Reading Lamp"):
         await hue.set_lights("guest bedroom spot", on=False)
     assert hue.client.log == []
@@ -78,7 +78,8 @@ async def test_a_light_the_room_does_not_have_is_asked_about_not_the_whole_room(
 
 
 async def test_a_scene_in_several_rooms_asks_which_room(hue):
-    with pytest.raises(ToolError, match="'Relax' in each of Bedroom, Living Room. Which room") as e:
+    with pytest.raises(ToolError,
+                       match=r"'Relax' in each of Bedroom, Living Room\. Which room") as e:
         await hue.activate_scene("relax")
     assert e.value.final and hue.client.log == []
     await hue.activate_scene("nightlight")  # only the bedroom has it

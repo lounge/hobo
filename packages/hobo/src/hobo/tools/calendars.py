@@ -403,7 +403,7 @@ class Calendars:
         events: list[Event] = []
         failed: list[str] = []
         errors: list[BaseException] = []
-        for calendar, result in zip(calendars, results):
+        for calendar, result in zip(calendars, results, strict=True):
             if isinstance(result, BaseException):
                 log.warning("could not read the calendar %s: %s", calendar.name, result)
                 failed.append(calendar.name)

@@ -900,7 +900,7 @@ async def test_what_is_said_unasked_waits_for_the_command_and_its_reply_to_be_ov
                             "speak_start", "audio", "speak_end"]
     # Not into the reply the bindle was still playing: Hobo sent it in an instant. Timed
     # by when it began, as its own end comes after its own length whenever it began.
-    began = next(t for t, m in zip(when, sent)
+    began = next(t for t, m in zip(when, sent, strict=True)
                  if isinstance(m, dict) and m["type"] == "speak_start" and "turn" not in m)
     assert began - ended >= 0.18
     marked = ["turn" in m for m in sent if isinstance(m, dict)]

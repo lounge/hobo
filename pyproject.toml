@@ -26,7 +26,17 @@ line-length = 100
 
 [tool.ruff.lint]
 # The rules ruff runs unasked do not check the length of a line, nor a lambda given a name.
-extend-select = ["E501", "E731"]
+# Nor an `except Exception` with no reason given (BLE: each has one, in its noqa), a zip
+# that would drop what is left over of the longer (B905), a `match=` whose dots match any
+# letter (RUF043), or what blocks the event loop (ASYNC).
+extend-select = ["E501", "E731", "BLE", "B905", "RUF043", "ASYNC"]
+# A `timeout` given to an async function is how Hobo waits for the network, not a mistake.
+ignore = ["ASYNC109"]
+
+[tool.ruff.lint.per-file-ignores]
+# A test waits for what it drives to come about by looking again and again: it has no
+# Event of the code's own to wait on.
+"**/tests/**" = ["ASYNC110", "ASYNC240"]
 
 [tool.uv]
 # openwakeword asks for tflite-runtime on Linux, which has no wheels for Python 3.12.

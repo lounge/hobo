@@ -136,7 +136,7 @@ class Combined:
         plain = {k: v for k, v in state.items() if k not in COLOUR_KEYS}
         if errors and "brightness" in plain:
             again = await asyncio.gather(
-                *(c.set_state(t, **plain) for (c, t), r in zip(parts, results)
+                *(c.set_state(t, **plain) for (c, t), r in zip(parts, results, strict=True)
                   if isinstance(r, Unsupported)), return_exceptions=True)
             real += [r for r in again if isinstance(r, BaseException)]
         if real:

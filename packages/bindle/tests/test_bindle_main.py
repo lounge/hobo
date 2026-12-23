@@ -179,7 +179,7 @@ async def test_it_will_not_send_the_token_unencrypted_to_another_machine(monkeyp
     monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
     args = argparse.Namespace(hobo="ws://192.168.0.20:8765", wav_in=None, wav_out=None,
                               timeout=1)
-    with pytest.raises(SystemExit, match="unencrypted.*wss://"):
+    with pytest.raises(SystemExit, match=r"unencrypted.*wss://"):
         await bindle_main._run(args)
 
 
@@ -257,5 +257,5 @@ async def test_a_certificate_authority_that_cannot_be_read_stops_it_and_says_wha
                         lambda: BindleConfig(ca=str(tmp_path / "hobo-ca.pem")))
     args = argparse.Namespace(hobo="wss://hobo.local:8765", wav_in=None, wav_out=None,
                               timeout=1)
-    with pytest.raises(SystemExit, match="hobo-ca.pem cannot be read.*`ca` under"):
+    with pytest.raises(SystemExit, match=r"hobo-ca\.pem cannot be read.*`ca` under"):
         await bindle_main._run(args)

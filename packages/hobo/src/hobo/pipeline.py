@@ -1011,7 +1011,9 @@ class Session:
         `wanted` says more is, and say how long that was. Also while it holds what it was
         sent, which does not play down."""
         start = time.monotonic()
-        while (ahead := self.speaker.ahead()) > seconds and wanted():
+        # Looked at again and again: what the bindle has still to play goes down by the
+        # clock, with nothing to wait on that would say so.
+        while (ahead := self.speaker.ahead()) > seconds and wanted():  # noqa: ASYNC110
             await asyncio.sleep(min(ahead - seconds, STILL_WANTED_EVERY_S))
         return time.monotonic() - start
 

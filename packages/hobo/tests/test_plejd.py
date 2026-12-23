@@ -316,7 +316,7 @@ async def test_lights_with_the_same_name_are_told_apart_by_room():
 
 async def test_a_name_shared_by_two_rooms_asks_which_room():
     lights, lamps = _two_taklampor()
-    with pytest.raises(ToolError, match="Hallway, Kitchen. Which room") as e:
+    with pytest.raises(ToolError, match=r"Hallway, Kitchen\. Which room") as e:
         await lights.set_lights("taklampa", on=False)
     assert e.value.final and all(lamp._state["state"] for lamp in lamps)
 

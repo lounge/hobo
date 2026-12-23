@@ -825,7 +825,7 @@ class Assistant:
         worked: the command was done, the groan said, and nothing after it.
         """
         shown = [{"role": role, "content": text} for example in RUDE_EXAMPLES
-                 for role, text in zip(("user", "assistant"), example)]
+                 for role, text in zip(("user", "assistant"), example, strict=True)]
         case = _rude_case(self._said, reply.strip(), self.pick(NAMES))
         rude = groan
         try:

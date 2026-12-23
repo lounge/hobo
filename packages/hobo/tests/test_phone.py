@@ -41,7 +41,7 @@ async def sent_with(said: str, text: str = "", ago: int | None = None,
         phone.pictures = camera(ago)
         await phone.send_to_phone(text)
     finally:
-        for var, token in zip((utterance, answered, called), reset):
+        for var, token in zip((utterance, answered, called), reset, strict=True):
             var.reset(token)
     return sent.sent
 

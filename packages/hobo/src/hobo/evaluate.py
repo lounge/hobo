@@ -343,7 +343,7 @@ IN_A_ROOM: list[tuple[str, str | tuple[str, ...], list[tuple]]] = [
 def _matches(expected: tuple, actual: tuple, now: datetime) -> bool:
     if len(expected) != len(actual) or expected[:2] != actual[:2]:
         return False
-    for want, got in zip(expected[2:], actual[2:]):
+    for want, got in zip(expected[2:], actual[2:], strict=True):  # of one length, above
         if want is None:
             continue
         if isinstance(want, Mentions):

@@ -79,7 +79,7 @@ def test_a_token_with_spaces_round_it_is_refused(tmp_path, monkeypatch, token):
 
 def test_a_file_that_is_no_toml_is_said(tmp_path, monkeypatch):
     _files(tmp_path, monkeypatch, "[server\nport = 1\n")
-    with pytest.raises(ConfigError, match="config.toml is not TOML"):
+    with pytest.raises(ConfigError, match=r"config\.toml is not TOML"):
         load_config()
 
 
@@ -104,7 +104,7 @@ def test_a_secrets_file_broken_while_hobo_runs_keeps_the_tokens_and_stops_nothin
     (tmp_path / "secrets.toml").write_bytes(b'[bindles]\nkitchen = "K\xe4k"\n')
     assert bindle_tokens() == {"kitchen": "a new one"}
     assert bindle_rooms() == {}
-    with pytest.raises(ConfigError, match="secrets.toml is not TOML"):
+    with pytest.raises(ConfigError, match=r"secrets\.toml is not TOML"):
         load_config()
 
 

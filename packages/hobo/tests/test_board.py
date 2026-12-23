@@ -265,7 +265,7 @@ def test_a_chime_too_long_for_the_board_is_refused(hobo, monkeypatch, tmp_path):
     before = bytes(usb.flash)
     monkeypatch.setattr(board, "_esptool", usb.esptool)
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "")
-    with pytest.raises(SystemExit, match="room for 0.1 s"):
+    with pytest.raises(SystemExit, match=r"room for 0\.1 s"):
         board.main(["kitchen", "--wifi", "Home"])
     assert usb.flash == before  # nothing written
 

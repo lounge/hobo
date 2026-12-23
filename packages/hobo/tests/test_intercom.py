@@ -48,7 +48,7 @@ async def test_a_message_for_everyone_is_said_in_every_room_but_the_one_it_was_s
 
 
 async def test_a_room_with_no_bindle_is_named_with_those_that_have_one():
-    with pytest.raises(ToolError, match="no bindle in the garage.*Bedroom, Kitchen, Living Room"):
+    with pytest.raises(ToolError, match=r"no bindle in the garage.*Bedroom, Kitchen, Living Room"):
         await _said_in("", room="the garage", message="Dinner is ready")
 
 
@@ -173,5 +173,5 @@ async def test_the_bindles_are_those_connected_now():
     engine, intercom, _ = _bindles("Kitchen", "Bedroom")
     assert intercom.bindles() == {"kitchen-pi": "Kitchen", "bedroom-pi": "Bedroom"}
     del engine.sessions["bedroom-pi"]
-    with pytest.raises(ToolError, match="no bindle in bedroom. There is one in: Kitchen"):
+    with pytest.raises(ToolError, match=r"no bindle in bedroom\. There is one in: Kitchen"):
         await intercom.announce("hello", "bedroom")

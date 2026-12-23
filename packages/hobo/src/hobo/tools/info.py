@@ -136,7 +136,7 @@ class Info:
             *(self._fetch(url, None) for url in self.feeds.values()), return_exceptions=True
         )
         per_feed: list[list[Story]] = []
-        for (source, url), body in zip(self.feeds.items(), bodies):
+        for (source, url), body in zip(self.feeds.items(), bodies, strict=True):
             try:
                 if isinstance(body, BaseException):
                     raise body

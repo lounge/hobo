@@ -97,7 +97,7 @@ async def test_play_that_does_not_start_is_reported(sonos, monkeypatch):
     speaker = sonos.speakers[2]
     speaker.can_resume = False
     speaker.track_uri = "x-sonos-vli:RINCON_1:2,spotify:abc"
-    with pytest.raises(ToolError, match="did NOT start in Living Room.*Spotify"):
+    with pytest.raises(ToolError, match=r"did NOT start in Living Room.*Spotify"):
         await sonos.sonos_control("play", room="living room")
     speaker.track_uri = ""
     with pytest.raises(ToolError, match="nothing is queued"):
