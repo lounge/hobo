@@ -190,20 +190,33 @@ class Bot:
                    voice: bytes = b"", seconds: float = 0) -> None:
         """Send `text` to the chat `to`, and before it the picture and the voice message
         (Ogg Opus, `seconds` long), if there are, the text as the caption of the last of
-        them when it fits. A text too long for one message goes as more than one."""
-        caption = text if len(text) <= MOST_CAPTION else ""
-        if picture:
-            from .vision import picture_type
+        them when it fits. A text too long for one message goes as more than one.
 
-            png = picture_type(picture) == "image/png"
-            await self._upload("sendPhoto", to, "" if voice else caption, "photo", picture,
-                               "hobo.png" if png else "hobo.jpg",
-                               "image/png" if png else "image/jpeg")
-        if voice:
-            # Its length as Telegram shows it, which it may not read from the file.
-            await self._upload("sendVoice", to, caption, "voice", voice, "hobo.ogg",
-                               "audio/ogg", duration=str(max(1, round(seconds))))
-        if (picture or voice) and caption:
+        A picture or voice message Telegram refuses (too large, a format it will not take)
+        is logged, and the text goes as a message of its own: the written reply was lost
+        with it. Raises BotRefused for the text alone, and BotAway or TimeoutError for
+        any: what cannot reach Telegram reaches it for nothing else."""
+        caption = text if len(text) <= MOST_CAPTION else ""
+        captioned, sending = False, "picture"
+        try:
+            if picture:
+                from .vision import picture_type
+
+                png = picture_type(picture) == "image/png"
+                await self._upload("sendPhoto", to, "" if voice else caption, "photo",
+                                   picture, "hobo.png" if png else "hobo.jpg",
+                                   "image/png" if png else "image/jpeg")
+                captioned = bool(caption) and not voice
+            if voice:
+                sending = "voice message"
+                # Its length as Telegram shows it, which it may not read from the file.
+                await self._upload("sendVoice", to, caption, "voice", voice, "hobo.ogg",
+                                   "audio/ogg", duration=str(max(1, round(seconds))))
+                captioned = bool(caption)
+        except BotRefused as e:
+            log.warning("[%s] Telegram refused the %s (%s): the reply goes as text", BINDLE,
+                        sending, e)
+        if captioned:
             return
         for piece in _pieces(text):
             await self._call("sendMessage", chat_id=to, text=piece,

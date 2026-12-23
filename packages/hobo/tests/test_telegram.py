@@ -48,6 +48,8 @@ class Telegram:
         self.drained = asyncio.Event()
         # What was sent to the bot, by its file id.
         self.files = {"big": JPEG, "said": SAID, "junk": b"no sound in it"}
+        # The methods refused, with what Telegram says of each.
+        self.refused: dict[str, str] = {}
 
     async def file(self, request: web.Request) -> web.Response:
         if request.match_info["token"] != TOKEN:
@@ -68,6 +70,9 @@ class Telegram:
         else:
             fields = await request.json()
         self.calls.append((method, fields))
+        if method in self.refused:
+            return web.json_response({"ok": False, "error_code": 400,
+                                      "description": self.refused[method]}, status=400)
         if method == "getFile":
             if fields["file_id"] not in self.files:
                 return web.json_response({"ok": False, "error_code": 400,
@@ -351,6 +356,33 @@ async def test_a_voice_message_goes_with_its_caption_or_before_a_long_text(api):
         "sendPhoto", False, "sendVoice", False, "sendMessage")
     assert second["duration"] == "1"  # Telegram shows no voice message 0 s long
     assert after["text"] == ("x " * 600).strip()
+
+
+@pytest.mark.parametrize("refused", ["sendPhoto", "sendVoice"])
+async def test_the_reply_goes_as_text_when_its_picture_or_voice_is_refused(api, refused, caplog):
+    # The text went as the refused upload's caption, and was lost with it.
+    stand_in, address = api
+    stand_in.refused[refused] = "Bad Request: wrong file"
+    bot = Bot(TOKEN, address)
+    try:
+        await bot.send("A red mug.", ME, JPEG if refused == "sendPhoto" else b"",
+                       voice=SAID if refused == "sendVoice" else b"")
+    finally:
+        await bot.close()
+    assert [m for m, _ in stand_in.sent()] == [refused, "sendMessage"]
+    assert stand_in.sent()[-1][1]["text"] == "A red mug."
+    assert "Telegram refused the" in caplog.text and "wrong file" in caplog.text
+
+
+async def test_a_text_telegram_refuses_is_still_a_failure(api):
+    stand_in, address = api
+    stand_in.refused["sendMessage"] = "Bad Request: chat not found"
+    bot = Bot(TOKEN, address)
+    try:
+        with pytest.raises(BotRefused):  # too long to go as the picture's caption
+            await bot.send("x " * 600, ME, JPEG)
+    finally:
+        await bot.close()
 
 
 def test_a_long_text_goes_in_pieces_cut_between_words():
