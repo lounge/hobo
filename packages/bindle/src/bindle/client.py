@@ -29,13 +29,22 @@ RECONNECT_SECONDS = 2
 # the last thing Hobo sent, so a long reply that keeps coming is not cut short.
 STUCK_SECONDS = 30
 SETTLE_SECONDS = 0.25  # after a reply, before listening: its last echo must not be heard
-# The chime's rate is the voice's: the speaker goes on to the reply without opening anew.
-CHIME_RATE = 24000
-MOST_RATE = 48000  # the highest a reply is played at, as on a board (firmware/main/audio.c)
+# A reply's rate when speak_start gives none, as on a board (`VOICE_RATE` in bindle.c). The
+# chime's is the voice's: the speaker goes on to the reply without opening anew.
+VOICE_RATE = CHIME_RATE = 24000
+# The rates a reply is played at, as on a board (firmware/main/audio.c): it plays in steps
+# of 40 ms, each of a sample at least, and at most what its speaker takes.
+LEAST_RATE, MOST_RATE = 25, 48000
 # How often Hobo is told how much of what it sent is still to play, while it plays (see
 # protocol): a sentence is about two seconds, and Hobo's look at its own voice in what it
 # hears goes by sentence.
 REPORT_SECONDS = 0.5
+
+
+def _is_set(data: dict, name: str) -> bool:
+    """Whether Hobo set the flag `name`: true, as a board's cJSON reads it (`is_set` in
+    bindle.c), not 1 or "yes", which the Python bindle took as set and a board did not."""
+    return data.get(name) is True
 
 
 def encryption(cfg: BindleConfig) -> dict:
@@ -110,7 +119,7 @@ class Bindle:
         self.state = State.OFFLINE
         self._since = time.monotonic()
         self._ws = None
-        self._rate = 24000  # of the reply being played; Hobo says it in speak_start
+        self._rate = VOICE_RATE  # of the reply being played; Hobo says it in speak_start
         # The `turn` of that speak_start, None for what Hobo says unasked: on `played`.
         self._speech_turn: int | None = None
         self._reported_at = 0.0  # when Hobo was last told what is still to play
@@ -451,11 +460,11 @@ class Bindle:
                 # new command from being heard.
                 log.debug("ignoring the rest of an earlier reply")
                 return
-            rate = data.get("rate", 24000)
+            rate = data.get("rate", VOICE_RATE)
             # As on a board: a reply at a rate that cannot be played is not, and the turn
             # goes on. Taken as a lost link (int("fast")) it was asked again, and at
             # nought it divided by it.
-            playable = type(rate) is int and 0 < rate <= MOST_RATE
+            playable = type(rate) is int and LEAST_RATE <= rate <= MOST_RATE
             self._rate = rate if playable else 0
             if not playable:
                 log.warning("Hobo sent a reply at %r Hz, which cannot be played", rate)
@@ -480,7 +489,7 @@ class Bindle:
                 # Not waited for here: a reply is sent faster than it is said, and a
                 # `stop` from Hobo must get through while the rest of it plays.
                 self._ending = asyncio.create_task(self._end_reply(
-                    listen=kind is Msg.SPEAK_END and bool(data.get("listen"))))
+                    listen=kind is Msg.SPEAK_END and _is_set(data, "listen")))
             elif self.state is State.WAITING or (
                     kind is Msg.IDLE and self.state is State.LISTENING):
                 # Idle while listening means nothing was said. The end of a reply while
@@ -493,7 +502,7 @@ class Bindle:
                 log.info("stopped")
                 self._hush()
                 self._replied = True  # it did answer; being cut off is no trouble
-                if data.get("listen"):
+                if _is_set(data, "listen"):
                     await self._listen_on()
                 else:
                     self._finish_turn()

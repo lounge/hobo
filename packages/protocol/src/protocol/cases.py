@@ -247,6 +247,25 @@ CASES = (
         hobo(Msg.IDLE, turn=TURN),
         Becomes("idle"),
     )),
+    # Read alike by both, as a board's cJSON reads them: `listen` is true or it is not, and
+    # 1 is not; a rate is one a board can play, at least a sample in each 40 ms it plays in
+    # (`LEAST_RATE`), or the reply is not played and the turn goes on. The Python bindle
+    # listened on at 1, and played what a board would not.
+    Case("a stop whose listen is not true does not listen on", (
+        *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
+        hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(2.0),
+        Becomes("waiting"), Becomes("speaking"),
+        hobo(Msg.STOP, listen=1, turn=TURN),
+        Becomes("idle"),
+    )),
+    Case("a reply at a rate too low to be played is not, and the turn goes on", (
+        *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
+        hobo(Msg.SPEAK_START, rate=10, turn=TURN), Speech(0.3),
+        hobo(Msg.SPEAK_END, listen=1, turn=TURN),
+        Becomes("waiting"), Becomes("speaking"),
+        sends(Msg.PLAYED, done=True, turn=TURN),
+        Becomes("idle"),
+    )),
     Case("the wake word over a reply is a new command", (
         *_HEARD, hobo(Msg.LISTENING_END, turn=TURN),
         hobo(Msg.SPEAK_START, rate=RATE, turn=TURN), Speech(3.0),
