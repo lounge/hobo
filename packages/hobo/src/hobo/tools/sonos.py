@@ -18,7 +18,17 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 
-from .base import Tool, ToolError, here, match_name, squash, utterance, whole_number
+from .base import (
+    Tool,
+    ToolError,
+    asker,
+    here,
+    match_name,
+    squash,
+    turn_number,
+    utterance,
+    whole_number,
+)
 from .sonos_queue import Queueing, add_share_link, add_spotify_tracks
 from .sonos_words import (
     GENERIC_NAMES,
@@ -582,14 +592,19 @@ class Sonos(Queueing):
         for the same music, with the same words, join that room instead.
 
         Returns the first call's outcome to wait for, if this is a later one, and this
-        call's own to give, if it is the first."""
+        call's own to give, if it is the first.
+
+        By the turn, its bindle's and its number, and not by the words alone: "play some
+        jazz", "stop", "play some jazz" again was answered "OK: playing" from the first, and
+        nothing played."""
         said = utterance.get()
         if not said or everywhere(room):
             return None, None  # everywhere is one call, which groups the rooms itself
         now = time.monotonic()
         self._starts = {k: v for k, v in self._starts.items()
                         if now - v[0] < TOGETHER_SECONDS}
-        key = (said, genre_asked(name) or " ".join(name.lower().split()))
+        key = (asker.get(), turn_number.get(), said,
+               genre_asked(name) or " ".join(name.lower().split()))
         if key in self._starts:
             return self._starts[key][1], None
         mine = asyncio.get_running_loop().create_future()

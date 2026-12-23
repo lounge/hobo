@@ -15,7 +15,7 @@ from hobo.fakes import (
     fake_sonos,
     fake_speakers,
 )
-from hobo.tools.base import ToolError, here, match_name, utterance
+from hobo.tools.base import ToolError, here, match_name, turn_number, utterance
 from hobo.tools.lights import Lights
 from hobo.tools.sonos import Sonos
 
@@ -1275,15 +1275,17 @@ async def test_two_rooms_named_in_one_breath_play_what_each_was_given():
         utterance.reset(token)
 
 
-async def _in_one_breath(s, said: str, *calls) -> list:
+async def _in_one_breath(s, said: str, *calls, turn: int = 1) -> list:
     """The answers to `calls` of `sonos_play_music`, made for `said` as the model makes
-    them for a command: each started as soon as it is complete, and run side by side."""
-    token = utterance.set(said)
+    them for a command, the bindle's `turn`: each started as soon as it is complete, and
+    run side by side."""
+    token, number = utterance.set(said), turn_number.set(turn)
     try:
         return await asyncio.gather(*(s.sonos_play_music(*call) for call in calls),
                                     return_exceptions=True)
     finally:
         utterance.reset(token)
+        turn_number.reset(number)
 
 
 async def test_music_asked_for_in_several_rooms_in_one_breath_plays_in_step():
@@ -1534,3 +1536,12 @@ async def test_all_rooms_as_said_counts_when_the_model_names_one_room_or_none(so
             "pause", "Bedroom")
     finally:
         utterance.reset(token)
+
+
+async def test_the_same_words_in_another_turn_start_the_music_again():
+    # "Play some jazz", "stop", "play some jazz": the second was taken for the first's, in
+    # the same room, and answered "OK: playing" with nothing played.
+    s, log = _spotify_sonos()
+    await _in_one_breath(s, "Play jazz in the kitchen.", ("jazz", None, "kitchen"), turn=1)
+    await _in_one_breath(s, "Play jazz in the kitchen.", ("jazz", None, "kitchen"), turn=3)
+    assert [e[1] for e in log if e[0] == "play_from_queue"] == ["Kitchen", "Kitchen"]
