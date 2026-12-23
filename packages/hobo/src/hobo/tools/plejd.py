@@ -99,7 +99,9 @@ class PlejdClient:
     async def close(self) -> None:
         if self._keepalive:
             self._keepalive.cancel()
-        await self._m.disconnect()
+        # Within a time: after Bluetooth was reset, bleak's disconnect waited for ever, and
+        # Hobo with it as it shut down.
+        await self._disconnect()
 
     # -- connection ---------------------------------------------------------
 
@@ -165,15 +167,19 @@ class PlejdClient:
             await self._let_go()
         return False
 
-    async def _let_go(self) -> None:
-        """Disconnect from the mesh, or at least forget the connection: bleak waits for
-        ever on one that is gone to stop its notifications and to disconnect, as `_ask`
-        says."""
+    async def _disconnect(self) -> None:
+        """Disconnect from the mesh, waiting `ANSWER_SECONDS` at most: bleak waits for ever
+        on a connection that is gone to stop its notifications and to disconnect, as
+        `_ask` says."""
         try:
             async with asyncio.timeout(ANSWER_SECONDS):
                 await self._m.disconnect()
-        except Exception as e:  # noqa: BLE001 - forgotten below whatever went wrong
+        except Exception as e:  # noqa: BLE001 - let go of whatever went wrong
             log.debug("Plejd: could not disconnect: %s", reason(e))
+
+    async def _let_go(self) -> None:
+        """Disconnect from the mesh, or at least forget the connection."""
+        await self._disconnect()
         mesh = self._m.mesh
         if mesh.connected:  # pyplejd forgets it only once disconnected, and has no other way
             mesh._client = None

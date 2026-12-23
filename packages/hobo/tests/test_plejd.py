@@ -205,6 +205,13 @@ async def test_a_connection_gone_silent_is_let_go_of(quick_answers):
     assert "Taklampa: UNKNOWN" in await Lights(plejd).get_lights("taklampa")
 
 
+async def test_closing_does_not_wait_for_ever_on_a_connection_gone_silent(quick_answers):
+    # After Bluetooth was reset, bleak's disconnect waited for ever, and Hobo's shutdown.
+    plejd = _gone_silent()
+    async with asyncio.timeout(1):
+        await plejd.close()
+
+
 async def test_a_command_behind_a_connection_gone_silent_is_refused(quick_answers):
     # It waited for ever behind the keep-alive, and the bindle with it.
     plejd = _gone_silent()
