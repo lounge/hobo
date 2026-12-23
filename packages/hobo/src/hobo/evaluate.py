@@ -18,6 +18,7 @@ from .memory import Memory
 from .server import home_assistant
 from .timer_words import EVERY_DAY
 from .timers import Timer, Timers
+from .tools.base import reason
 
 
 def plays(room: str, item: str, tracks: int = 5) -> list[tuple]:
@@ -406,8 +407,15 @@ async def run(model: str | None, verbose: bool, rude: bool = False) -> None:
         # The insults must not cost a command: rude mode is to word the reply and
         # leave the tools alone.
         assistant.rude = rude
-        for said in [text] if isinstance(text, str) else text:
-            turn = await assistant.ask(said)
+        try:
+            for said in [text] if isinstance(text, str) else text:
+                turn = await assistant.ask(said)
+        except Exception as e:  # noqa: BLE001 - the case fails, the run goes on
+            # One model call timed out, or the server dropped one: the whole run ended
+            # with no score, after up to half an hour of cases.
+            print(f"FAIL {text!r}{f' in the {room}' if room else ''}\n"
+                  f"       could not be asked: {reason(e)}")
+            continue
         replies = [e for e in expected if isinstance(e, Reply)]
         ok = (done_as_expected([e for e in expected if not isinstance(e, Reply)], actions,
                                left=home.timers.timers)

@@ -401,12 +401,14 @@ async def fake_fetch(url: str, params: dict | None = None) -> bytes:
 def _recorded(tool, log: list, made=None):
     """The tool, with each call of it that it carried out noted in `log`. Not one that it
     refused: noted before it ran, a timer refused was counted by `hobo-eval` as set.
-    `made` gives what came of the call, noted beside its arguments."""
+    `made`, called before the call, gives what tells what came of it once it is done,
+    noted beside its arguments."""
     from dataclasses import replace
 
     async def handler(**arguments) -> str:
+        came_of = made() if made else None
         result = await tool.handler(**arguments)
-        log.append(("info", tool.name, {**arguments, **(made() if made else {})}))
+        log.append(("info", tool.name, {**arguments, **(came_of() if came_of else {})}))
         return result
 
     return replace(tool, handler=handler)
@@ -468,12 +470,21 @@ def fake_timers(log: list) -> tuple:
 
     timers = Timers()
 
-    def made() -> dict:
+    def made():
         # What was set, as well as how the model asked for it: an alarm it passed on as a
-        # command was no alarm, and "weekdays" is also "monday, tuesday, ...".
-        newest = timers.timers[-1]
-        return {"kind": newest.kind, "days": newest.days, "name": newest.name,
-                "command": newest.command}
+        # command was no alarm, and "weekdays" is also "monday, tuesday, ...". Only one
+        # this call set: a call that set none ("and" alone, done now) was given the one
+        # set before it, and counted as that.
+        before = list(timers.timers)
+
+        def came_of() -> dict:
+            new = [t for t in timers.timers if not any(t is b for b in before)]
+            if not new:
+                return {}
+            return {"kind": new[-1].kind, "days": new[-1].days, "name": new[-1].name,
+                    "command": new[-1].command}
+
+        return came_of
 
     return timers, [_recorded(tool, log, made if tool.name == "set_timer" else None)
                     for tool in timers.tools()]

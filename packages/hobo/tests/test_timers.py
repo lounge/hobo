@@ -190,6 +190,19 @@ async def test_the_pretend_home_notes_a_timer_set_and_not_one_refused():
                                           "name": "", "command": ""})]
 
 
+async def test_the_pretend_home_notes_no_timer_for_a_call_that_set_none():
+    # Given the one set before it, the call was counted as having set that.
+    log: list = []
+    _, tools = fake_timers(log)
+    set_timer = next(t for t in tools if t.name == "set_timer").handler
+    utterance.set("set an alarm for 7 every day")
+    await set_timer(at="7", repeat="daily")
+    utterance.set("set an alarm for 7 tomorrow")
+    assert (await set_timer(at="7")).startswith("OK: no other alarm set")
+    assert log[-1] == ("info", "set_timer", {"at": "7"})
+    utterance.set("")
+
+
 async def test_all_timers_are_cancelled_at_once():
     timers, _ = _timers()
     await timers.set_timer(minutes=1)

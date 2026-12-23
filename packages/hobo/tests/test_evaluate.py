@@ -95,3 +95,31 @@ async def test_each_case_is_asked_of_an_assistant_made_as_the_homes_are():
     # The memory is the case's own, and kept nowhere.
     await first.memory.remember("the spare key is in the blue bowl")
     assert first.memory.path is None and second.memory.notes == []
+
+
+async def test_a_case_whose_model_call_fails_fails_and_the_run_goes_on(monkeypatch, capsys):
+    # One model call that timed out ended the whole run, with no score.
+    import asyncio
+
+    from hobo import evaluate
+
+    monkeypatch.setattr(evaluate, "load_config", Config)
+    monkeypatch.setattr(evaluate, "new_client", lambda cfg: NS(close=lambda: asyncio.sleep(0)))
+    monkeypatch.setattr(evaluate, "CASES", [("lights off", []), ("hello", [])])
+    monkeypatch.setattr(evaluate, "IN_A_ROOM", [])
+    asked = []
+
+    def case(cfg, client, thinking):
+        async def ask(text):
+            asked.append(text)
+            if text == "lights off":
+                raise TimeoutError
+            return NS(reply="Hello.", total=1.0, first_tool_at=None, timing=lambda: "")
+
+        return NS(ask=ask, room="", rude=False), NS(timers=NS(timers=[])), []
+
+    monkeypatch.setattr(evaluate, "assistant_for_case", case)
+    await evaluate.run(None, verbose=False)
+    printed = capsys.readouterr().out
+    assert asked == ["lights off", "hello"]
+    assert "could not be asked: TimeoutError" in printed and ": 1/2 correct" in printed
