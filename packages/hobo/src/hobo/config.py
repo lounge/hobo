@@ -13,10 +13,12 @@ import secrets
 import tempfile
 import time
 import tomllib
-import types
 import typing
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+from protocol.settings import check_setting, kind, read_toml, secret_in_git
+from protocol.settings import section as settings_section
 
 log = logging.getLogger(__name__)
 
@@ -205,16 +207,10 @@ class ConfigError(SystemExit):
 
 
 def _read(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    with path.open("rb") as f:
-        try:
-            return tomllib.load(f)
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-            # Not UTF-8 is raised before it is parsed, as another error: a room saved in
-            # Latin-1, or a file cut off in the middle of a letter. Let through, it broke
-            # every bindle's connection and the dashboard, which read the file anew.
-            raise ConfigError(f"{path} is not TOML that can be read: {e}") from None
+    # Refused as a ConfigError, caught by what reads the files while Hobo runs: let
+    # through, it broke every bindle's connection and the dashboard, which read the file
+    # anew.
+    return read_toml(path, ConfigError)
 
 
 # Each bindle's own token, by its `id`, in secrets.toml (`bindle_token`).
@@ -231,37 +227,6 @@ GONE = {
     ("icloud", "phone"): "sending to the phone is through Telegram now: run `uv run "
                          "hobo-telegram-setup`, and delete this line",
 }
-
-
-def _fits(value, hint) -> bool:
-    """Whether `value`, as TOML gives it, is of the type a setting is declared with."""
-    if hint is bool:
-        return isinstance(value, bool)
-    if hint is int:
-        return isinstance(value, int) and not isinstance(value, bool)
-    if hint is float:  # "1" in TOML is an integer, and as good
-        return isinstance(value, int | float) and not isinstance(value, bool)
-    if hint is str:
-        return isinstance(value, str)
-    if hint is type(None):
-        return value is None
-    if typing.get_origin(hint) in (types.UnionType, typing.Union):
-        return any(_fits(value, kind) for kind in typing.get_args(hint))
-    if hint is dict or typing.get_origin(hint) is dict:
-        return isinstance(value, dict)
-    if typing.get_origin(hint) is list:  # of strings: [icloud] calendars
-        (item,) = typing.get_args(hint)
-        return isinstance(value, list) and all(_fits(v, item) for v in value)
-    return True
-
-
-def _kind(hint) -> str:
-    if typing.get_origin(hint) in (types.UnionType, typing.Union):
-        return " or ".join(_kind(k) for k in typing.get_args(hint) if k is not type(None))
-    if typing.get_origin(hint) is list:  # only of strings so far
-        return 'a list of strings in quotes: ["Home", "Work"]'
-    return {bool: "true or false", int: "a whole number", float: "a number",
-            str: "a string in quotes", dict: "a table"}.get(hint, getattr(hint, "__name__", ""))
 
 
 def load_config() -> Config:
@@ -285,44 +250,31 @@ def load_config() -> Config:
     def section(cls, name: str):
         values = {}
         for file, table in (("config.toml", settings), ("secrets.toml", secrets)):
-            part = table.get(name, {})
-            if not isinstance(part, dict):
-                raise ConfigError(f"{name} in {d / file} is to be a section: [{name}]")
+            part = settings_section(table, name, d / file, ConfigError)
             values |= {key: (value, file) for key, value in part.items()}
         hints = typing.get_type_hints(cls)
         hidden = {f.name for f in fields(cls) if f.metadata.get("secret")}
         if shown := sorted(hidden & set(settings.get(name, {}))):
-            # Taken from there, it went into git with the rest of the file; also when
-            # secrets.toml has another, which is the one read.
-            raise ConfigError(f"[{name}] {', '.join(shown)} in {d / 'config.toml'} is a "
-                              f"secret, and config.toml is in git: move it to [{name}] in "
-                              f"{d / 'secrets.toml'}, and make a new one if it was ever "
-                              "committed.")
+            # Also when secrets.toml has another, which is the one read.
+            raise ConfigError(secret_in_git(name, shown, d))
         for key, (value, file) in list(values.items()):
             where = f"[{name}] {key} in {d / file}"
             if (name, key) in GONE:
                 log.warning("%s is no longer read: %s", where, GONE[name, key])
                 del values[key]
                 continue
-            if key not in hints:
-                close = difflib.get_close_matches(key, hints, n=1)
-                raise ConfigError(f"{where} is no setting of Hobo's" + (
-                    f": did you mean {close[0]}?" if close else
-                    f". There are: {', '.join(hints)}."))
-            if not _fits(value, hints[key]):
-                raise ConfigError(f"{where} is {value!r}, and is to be {_kind(hints[key])}.")
+            check_setting(key, value, hints, where, "Hobo's", ConfigError)
         return cls(**{key: value for key, (value, _) in values.items()})
 
     def links(name: str) -> dict[str, str]:
         """[music] or [news]: names, each with what it plays or reads. Any other kind of
         value was found out only when it was asked for, as a tool that failed."""
-        part, where = settings.get(name, {}), d / "config.toml"
-        if not isinstance(part, dict):
-            raise ConfigError(f"{name} in {where} is to be a section: [{name}]")
+        where = d / "config.toml"
+        part = settings_section(settings, name, where, ConfigError)
         for key, value in part.items():
             if not isinstance(value, str):
                 raise ConfigError(f"[{name}] {key} in {where} is {value!r}, and is to be "
-                                  f"{_kind(str)}.")
+                                  f"{kind(str)}.")
         return dict(part)
 
     cfg = Config(
