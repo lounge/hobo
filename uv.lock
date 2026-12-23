@@ -1049,7 +1049,7 @@ requires-dist = [
     { name = "kokoro-onnx", specifier = ">=0.4" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "openai", specifier = ">=1.50" },
-    { name = "pyplejd", specifier = ">=0.22" },
+    { name = "pyplejd", specifier = ">=0.22,<0.23" },
     { name = "pysilero-vad", specifier = ">=2.0" },
     { name = "recurring-ical-events", specifier = ">=3" },
     { name = "requests", specifier = ">=2.31" },

@@ -13,7 +13,9 @@ dependencies = [
     "av>=14",  # Telegram's voice messages (opus.py); faster-whisper needs it too
     "kokoro-onnx>=0.4",
     "numpy>=1.26",
-    "pyplejd>=0.22",
+    # Below 0.23: tools/plejd.py reads its private `_state` and `_client`, and stands in for
+    # `cloud.get_details`, none of which a new release need keep. Try one before raising it.
+    "pyplejd>=0.22,<0.23",
     "bleak>=1.0",  # the Bluetooth scan for Plejd devices
     "cryptography>=42",  # Hobo's certificates (tls.py); pyplejd imports it too
     "ifaddr>=0.2",  # this machine's addresses, for its certificate
