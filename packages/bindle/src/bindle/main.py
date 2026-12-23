@@ -8,6 +8,7 @@ import asyncio
 import logging
 import ssl
 import sys
+import wave
 
 from .audio import SoundDeviceAudio, WavAudio
 from .camera import open_camera
@@ -43,9 +44,19 @@ async def _run(args: argparse.Namespace) -> str | None:
         raise SystemExit(f"Hobo's certificate authority {cfg.ca} cannot be read ({e}): copy "
                          "Hobo's config/hobo-ca.pem into this machine's config folder, or set "
                          "`ca` under [bindle] to where it is.") from None
-    wake = load(cfg.wake_word, cfg.wake_threshold)
+    # A setting or a recording that cannot be used is said so, and what to do: they were
+    # a traceback.
+    try:
+        wake = load(cfg.wake_word, cfg.wake_threshold)
+    except ValueError as e:
+        raise SystemExit(f"`wake_word` under [bindle]: {e}") from None
     if args.wav_in:
-        audio = WavAudio(args.wav_in, args.wav_out)
+        try:
+            audio = WavAudio(args.wav_in, args.wav_out)
+        except (OSError, EOFError, ValueError, wave.Error) as e:
+            raise SystemExit(f"--wav-in {args.wav_in} cannot be played ({e}): it takes a "
+                             "16 kHz mono 16-bit WAV, as `afconvert -f WAVE -d LEI16@16000 "
+                             "-c 1 in.m4a command.wav` makes on a Mac") from None
         cfg.chime = False  # nobody listens for it, and --wav-out is the reply alone
     else:
         audio = SoundDeviceAudio(cfg.input_device, cfg.output_device,

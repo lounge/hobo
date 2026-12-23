@@ -408,8 +408,9 @@ class WavAudio:
 
     def __init__(self, wav_in: str, wav_out: str | None = None) -> None:
         with wave.open(wav_in, "rb") as w:
-            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (MIC_RATE, 1, 2):
-                raise ValueError("input must be 16 kHz, mono, 16-bit")
+            rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+            if (rate, channels, width) != (MIC_RATE, 1, 2):
+                raise ValueError(f"it is {rate} Hz, {channels} channel(s), {width * 8}-bit")
             self._input = w.readframes(w.getnframes())
         self._wav_out = wav_out
         self.cancels_echo = False

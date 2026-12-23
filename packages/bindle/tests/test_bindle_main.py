@@ -208,6 +208,48 @@ async def test_an_address_hobo_can_never_be_reached_at_is_refused_at_the_start(
     assert why in str(stopped.value) and "wss://hobo.local:8765" in str(stopped.value)
 
 
+@pytest.mark.parametrize("wake_word", ["hey_hobbo", "hey_hobo.onnx", "elsewhere/hey.tflite"])
+async def test_a_wake_word_there_is_no_model_for_stops_it_and_says_what_to_give(
+        monkeypatch, wake_word):
+    # It was a traceback.
+    monkeypatch.setattr(bindle_main, "load_config", lambda: BindleConfig(wake_word=wake_word))
+    args = argparse.Namespace(hobo=None, wav_in=None, wav_out=None, timeout=1)
+    with pytest.raises(SystemExit) as stopped:
+        await bindle_main._run(args)
+    assert str(stopped.value) == (
+        f"`wake_word` under [bindle]: no wake word model at '{wake_word}': give \"hey_hobo\", "
+        "\"hey_hobo.tflite\" or the path of an .onnx or .tflite file")
+
+
+@pytest.mark.parametrize("make, why", [
+    (lambda path: _wav(path, rate=44100, channels=2), "it is 44100 Hz, 2 channel(s), 16-bit"),
+    (lambda path: path.write_bytes(b"not a recording"), "file does not start with RIFF id"),
+    (lambda path: None, "No such file or directory"),
+])
+async def test_a_recording_that_cannot_be_played_stops_it_and_says_what_it_takes(
+        tmp_path, monkeypatch, make, why):
+    # It was a traceback.
+    monkeypatch.setattr(bindle_main, "load_config", BindleConfig)
+    monkeypatch.setattr(bindle_main, "load", lambda *_: FakeWake())
+    make(tmp_path / "in.wav")
+    args = argparse.Namespace(hobo=None, wav_in=str(tmp_path / "in.wav"), wav_out=None,
+                              timeout=1)
+    with pytest.raises(SystemExit) as stopped:
+        await bindle_main._run(args)
+    said = str(stopped.value)
+    assert said.startswith(f"--wav-in {tmp_path / 'in.wav'} cannot be played (") and why in said
+    assert said.endswith("it takes a 16 kHz mono 16-bit WAV, as `afconvert -f WAVE -d "
+                         "LEI16@16000 -c 1 in.m4a command.wav` makes on a Mac")
+
+
+def _wav(path, rate=16000, channels=1):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(2 * channels * rate // 10))
+
+
 async def test_a_certificate_authority_that_cannot_be_read_stops_it_and_says_what_to_do(
         tmp_path, monkeypatch):
     # Not tried every two seconds for ever, as a link to Hobo that was lost.
