@@ -94,30 +94,34 @@ HELD_OUT_SECONDS = 10  # the held-out talk is heard in pieces this long
 
 # ---------------------------------------------------------------- what is made already
 
-def _stamps(work: Path) -> dict:
+# The names without a leading underscore that are not steps (`stamps`, `stamp`, `digest`,
+# `load_clips`, `loaded`, `sound_of`, `rooms_of`, `in_a_room`...) are also
+# train_micro_wake_word.py's, which trains on the same clips, rooms and noise.
+
+def stamps(work: Path) -> dict:
     record = work / "made.json"
     return json.loads(record.read_text()) if record.exists() else {}
 
 
-def _stamp(work: Path, name: str, how: dict) -> None:
-    (work / "made.json").write_text(json.dumps({**_stamps(work), name: how}, indent=1))
+def stamp(work: Path, name: str, how: dict) -> None:
+    (work / "made.json").write_text(json.dumps({**stamps(work), name: how}, indent=1))
 
 
 def _made(work: Path, name: str, how: dict, make: Callable[[BinaryIO], None]) -> None:
     """Has `make` write the file `name`, unless it is there and was made this way.
     `how` is what its content depends on. A file half written is never taken for one."""
     path = work / name
-    if path.exists() and _stamps(work).get(name) == how:
+    if path.exists() and stamps(work).get(name) == how:
         return
     part = work / f"{name}.part"
     with part.open("wb") as f:
         make(f)
     part.rename(path)
-    _stamp(work, name, how)
+    stamp(work, name, how)
     print("made", name, flush=True)
 
 
-def _digest(*what: object) -> str:
+def digest(*what: object) -> str:
     return hashlib.md5(json.dumps(what, default=str).encode()).hexdigest()[:12]
 
 
@@ -148,11 +152,11 @@ def fetch(cfg: argparse.Namespace) -> None:
         get(f"{libri}/clean/train.100/{i:04}.parquet", work / "libri" / f"{i:04}.parquet")
     for i, part in enumerate(("clean", "other")):  # and 10 hours of other readers, for the test
         get(f"{libri}/{part}/validation/0000.parquet", work / "libri-test" / f"{i:04}.parquet")
-    if "rir" not in _stamps(work):  # a folder: there only in part if a download was cut short
+    if "rir" not in stamps(work):  # a folder: there only in part if a download was cut short
         from huggingface_hub import snapshot_download
         snapshot_download("davidscripka/MIT_environmental_impulse_responses",
                           repo_type="dataset", local_dir=work / "rir")
-        _stamp(work, "rir", {})
+        stamp(work, "rir", {})
     from openwakeword.utils import download_models
     download_models(["none of its own"])  # only the two feature models every wake word needs
 
@@ -252,7 +256,7 @@ def _save(f: BinaryIO, clips: list[np.ndarray]) -> None:
     np.savez(f, audio=np.concatenate(clips), ends=np.cumsum([len(c) for c in clips]))
 
 
-def _load(path: Path) -> list[np.ndarray]:
+def load_clips(path: Path) -> list[np.ndarray]:
     """The clips of a set. Now and then a voice runs on for seconds; those are left
     out, and so is the phrase said too slowly to fit in what the model sees."""
     z = np.load(path)
@@ -269,7 +273,7 @@ def synth(cfg: argparse.Namespace) -> None:
                                   ("pos_test", _variants(cfg.phrase), True),
                                   ("adv_train", other, False), ("adv_test", other, True)):
             def clips(f: BinaryIO, name=name, texts=texts, test=test) -> None:
-                rng = np.random.default_rng(int(_digest(name), 16))
+                rng = np.random.default_rng(int(digest(name), 16))
                 jobs = []
                 for voice, per_speaker in VOICES:
                     path = work / "voices" / ("-".join(voice.split("/")) + ".onnx")
@@ -297,8 +301,8 @@ def synth(cfg: argparse.Namespace) -> None:
                         got += [c for part in few.imap_unordered(_kokoro, jobs) for c in part]
                 _save(f, got)
 
-            _made(work, f"{name}.npz", {"texts": _digest(texts), "scale": cfg.scale,
-                                        "voices": _digest(VOICES, not test and kokoro)}, clips)
+            _made(work, f"{name}.npz", {"texts": digest(texts), "scale": cfg.scale,
+                                        "voices": digest(VOICES, not test and kokoro)}, clips)
 
 
 # ---------------------------------------------------------------- noise and rooms
@@ -325,18 +329,18 @@ def pools(work: Path) -> None:
         _made(work, f"{name}.npy", {"from": files}, lambda f, files=files: joined(f, files))
 
 
-_heard: dict = {}  # in each process: the sound and the models it has loaded
+loaded: dict = {}  # in each process: the sound and the models it has loaded
 
 
-def _sound(work: str, name: str) -> np.ndarray:
-    if name not in _heard:
-        _heard[name] = np.load(Path(work, f"{name}.npy"), mmap_mode="r")
-    return _heard[name]
+def sound_of(work: str, name: str) -> np.ndarray:
+    if name not in loaded:
+        loaded[name] = np.load(Path(work, f"{name}.npy"), mmap_mode="r")
+    return loaded[name]
 
 
-def _rooms(work: str) -> list[np.ndarray]:
+def rooms_of(work: str) -> list[np.ndarray]:
     """Impulse responses: how a clap sounds in each of some hundred rooms."""
-    if "rooms" not in _heard:
+    if "rooms" not in loaded:
         import soundfile as sf
         rooms = []
         for f in sorted(Path(work, "rir", "16khz").glob("*.wav")):
@@ -345,15 +349,15 @@ def _rooms(work: str) -> list[np.ndarray]:
             rooms.append(r / np.sqrt((r ** 2).sum()))
         if not rooms:
             raise SystemExit(f"no rooms in {work}/rir: remove it and run fetch again")
-        _heard["rooms"] = rooms
-    return _heard["rooms"]
+        loaded["rooms"] = rooms
+    return loaded["rooms"]
 
 
 def _embedder():
-    if "embedder" not in _heard:
+    if "embedder" not in loaded:
         from openwakeword.utils import AudioFeatures
-        _heard["embedder"] = AudioFeatures(inference_framework="onnx")
-    return _heard["embedder"]
+        loaded["embedder"] = AudioFeatures(inference_framework="onnx")
+    return loaded["embedder"]
 
 
 def _rms(x: np.ndarray) -> float:
@@ -421,7 +425,7 @@ def recordings(cfg: argparse.Namespace) -> None:
                     ends[i - 1] = ends.pop(i)
                     starts.pop(i)
             takes.extend(_trim(x[max(a * 160 - 1600, 0):b * 160 + 1600])
-                         for a, b in zip(starts, ends)
+                         for a, b in zip(starts, ends, strict=False)  # a start unended
                          if 30 <= b - a <= 150)  # 0.3 to 1.5 s: not a click, not a sentence
         if len(takes) < 10:
             raise SystemExit(f"only {len(takes)} takes of the phrase found in the recordings: "
@@ -444,9 +448,9 @@ def _windows(job: tuple) -> np.ndarray:
                  for c in clips]
         leads = [None] * len(clips)
     audio = np.stack([
-        in_a_room(c, rng, _sound(work, background), _rooms(work), WINDOW,
+        in_a_room(c, rng, sound_of(work, background), rooms_of(work), WINDOW,
                   WINDOW - int(rng.integers(0, SR // 5)), lead if rng.random() < 0.3 else None)
-        for c, lead in zip(clips, leads)])
+        for c, lead in zip(clips, leads, strict=False)])  # leads may be fewer
     return _embedder().embed_clips(audio, batch_size=len(audio)).astype(np.float16)
 
 
@@ -454,7 +458,7 @@ def _speech_windows(job: tuple) -> np.ndarray:
     """Windows of people reading, cut anywhere, and a few with nobody talking at all."""
     work, seed, count = job
     rng = np.random.default_rng(seed)
-    speech = _sound(work, "speech")
+    speech = sound_of(work, "speech")
     clips = []
     for _ in range(count):
         at, length = int(rng.integers(len(speech) - 3 * SR)), int(rng.uniform(0.5, 2.5) * SR)
@@ -466,7 +470,7 @@ def _stretches(job: tuple) -> np.ndarray:
     """Sound as it is, in pieces of ten seconds, as the embeddings the model is given."""
     work, name, first, count = job
     piece = HELD_OUT_SECONDS * SR
-    sound = _sound(work, name)
+    sound = sound_of(work, name)
     audio = np.stack([sound[k * piece:(k + 1) * piece] for k in range(first, first + count)])
     return _embedder().embed_clips(audio, batch_size=32).astype(np.float16)
 
@@ -476,7 +480,7 @@ def features(cfg: argparse.Namespace) -> None:
     pools(work)
     if cfg.recordings:
         recordings(cfg)
-    made = _stamps(work)
+    made = stamps(work)
     with Pool(cfg.procs) as pool:
         def speech(f: BinaryIO) -> None:
             rng = np.random.default_rng(1)
@@ -507,9 +511,9 @@ def features(cfg: argparse.Namespace) -> None:
 
             def windows(f: BinaryIO, name=name, test=test, rounds=rounds,
                         leads_from=leads_from) -> None:
-                rng = np.random.default_rng(int(_digest(name), 16))
-                clips = _load(work / f"{name}.npz") * rounds
-                leads = leads_from and _load(work / f"{leads_from}.npz")
+                rng = np.random.default_rng(int(digest(name), 16))
+                clips = load_clips(work / f"{name}.npz") * rounds
+                leads = leads_from and load_clips(work / f"{leads_from}.npz")
                 jobs = [(str(work), "noise_test" if test else "noise_train",
                          int(rng.integers(1 << 31)), clips[k:k + 256],
                          leads and [leads[i] for i in rng.integers(len(leads), size=256)])
@@ -648,7 +652,7 @@ def train(cfg: argparse.Namespace) -> None:
     layers = [(lin.weight.detach().cpu().numpy(), lin.bias.detach().cpu().numpy().copy(),
                *((n.weight.detach().cpu().numpy(), n.bias.detach().cpu().numpy())
                  if n else (None, None)))
-              for lin, n in zip(linear, [*norms, None])]
+              for lin, n in zip(linear, [*norms, None], strict=False)]
     # The threshold that keeps it quiet enough through those hours becomes a score of
     # 0.5. The test counts false wakes on other hours than these.
     layers[-1][1][:] -= quiet_threshold(logits(val), cfg.max_false_per_hour * hours)
@@ -667,7 +671,7 @@ def _listen(job: tuple) -> list[float]:
     m = Model(wakeword_models=[model], inference_framework="onnx")
     best = []
     for clip in clips:
-        audio = in_a_room(clip, rng, _sound(work, "noise_test"), _rooms(work), 38 * FRAME,
+        audio = in_a_room(clip, rng, sound_of(work, "noise_test"), rooms_of(work), 38 * FRAME,
                           int(2.2 * SR))
         got = []
         for k in range(0, len(audio), FRAME):
@@ -697,7 +701,7 @@ def evaluate(cfg: argparse.Namespace) -> None:
 
     with Pool(cfg.procs) as pool:
         def heard(name: str, times: int = 1) -> np.ndarray:
-            clips = _load(work / f"{name}.npz") * times
+            clips = load_clips(work / f"{name}.npz") * times
             jobs = [(str(work), str(cfg.out), k, clips[k:k + 64])
                     for k in range(0, len(clips), 64)]
             return np.array([s for part in pool.map(_listen, jobs) for s in part])

@@ -49,7 +49,10 @@ def score(probability: float, cutoff: float) -> float:
     """A microWakeWord model's answer on the scale `wake_threshold` is on. Such a model
     comes with the probability above which it was found quiet enough (its cutoff, often
     near 1), where one of openWakeWord's is made to answer 0.5 there. The cutoff becomes
-    0.5, so that one threshold means the same for both."""
+    0.5, so that one threshold means the same for both.
+
+    tools/train_micro_wake_word.py reads this file by its path for it, to score as the
+    bindle does: what is imported at the top stays what that script has, numpy alone."""
     if probability < cutoff:
         return 0.5 * probability / cutoff
     return 0.5 + 0.5 * (probability - cutoff) / max(1 - cutoff, 1e-9)

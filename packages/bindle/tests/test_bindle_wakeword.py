@@ -1,5 +1,10 @@
 """Which model the bindle wakes to: its own "hey hobo", or a file named in the config."""
 
+import ast
+import importlib.util
+import sys
+from pathlib import Path
+
 import numpy as np
 import onnxruntime
 import pytest
@@ -69,5 +74,29 @@ def test_a_microwakeword_model_without_the_file_it_comes_with_is_said_so(tmp_pat
     other = tmp_path / "hey_you.tflite"
     other.touch()
     assert phrase(str(other)) == "hey you"
-    with pytest.raises(ValueError, match="no 'hey_you.json' beside"):
+    with pytest.raises(ValueError, match=r"no 'hey_you\.json' beside"):
         load(str(other))
+
+
+def test_the_micro_trainer_scores_with_the_bindles_own_function(monkeypatch):
+    # It had a copy of `score`, to be kept alike by hand. It reads wakeword.py by its path,
+    # in a place of its own where only what it lists is installed: numpy, not the rest.
+    import bindle.wakeword
+
+    tree = ast.parse(Path(bindle.wakeword.__file__).read_text())
+    imported = {alias.name for node in tree.body if isinstance(node, ast.Import)
+                for alias in node.names}
+    imported |= {node.module for node in tree.body if isinstance(node, ast.ImportFrom)}
+    assert imported <= {"__future__", "pathlib", "numpy"}
+    tools = Path(__file__).resolve().parents[3] / "tools"
+    monkeypatch.syspath_prepend(str(tools))  # as the script finds train_wake_word.py
+    spec = importlib.util.spec_from_file_location("micro_trainer",
+                                                  tools / "train_micro_wake_word.py")
+    assert spec and spec.loader
+    trainer = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(trainer)  # its steps run only from the command line
+    finally:
+        sys.modules.pop("train_wake_word", None)
+    assert trainer.score.__code__.co_filename == bindle.wakeword.__file__
+    assert trainer.score(0.97, 0.9) == score(0.97, 0.9)

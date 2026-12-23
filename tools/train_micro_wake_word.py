@@ -39,6 +39,7 @@ is there, made with the same settings, is not done again, except `train`.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -94,7 +95,7 @@ ARENA = 30000
 def _made_folder(micro: Path, name: str, how: dict, make: Callable[[Path], None]) -> None:
     """Has `make` fill the folder `name`, unless it is there and was made this way. One
     left half made is made again, whatever the settings."""
-    path, stamps = micro / name, first._stamps(micro)
+    path, stamps = micro / name, first.stamps(micro)
     if path.exists() and stamps.get(name) == how:
         return
     if stamps.pop(name, None) is not None:
@@ -102,7 +103,7 @@ def _made_folder(micro: Path, name: str, how: dict, make: Callable[[Path], None]
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     make(path)
-    first._stamp(micro, name, how)
+    first.stamp(micro, name, how)
     print("made", name, flush=True)
 
 
@@ -111,7 +112,7 @@ def _clips(work: Path, name: str) -> list[np.ndarray]:
     if not path.exists():
         raise SystemExit(f"no {path}: this trains on train_wake_word.py's clips, so run "
                          f"`uv run tools/train_wake_word.py fetch synth` first")
-    return first._load(path)
+    return first.load_clips(path)
 
 
 # ---------------------------------------------------------------- fetch
@@ -163,17 +164,17 @@ def _in_rooms(job: tuple) -> np.ndarray:
         clips = [np.asarray(resample(c, int(len(c) * rng.uniform(0.8, 1.25)))).astype(np.int16)
                  for c in clips]
     return np.stack([spectrogram(first.in_a_room(
-        clip, rng, first._sound(work, "noise_train"), first._rooms(work), HEARD,
+        clip, rng, first.sound_of(work, "noise_train"), first.rooms_of(work), HEARD,
         HEARD - int(rng.integers(0, AFTER)),
         lead if lead is not None and rng.random() < 0.3 else None))
-        for clip, lead in zip(clips, leads)])
+        for clip, lead in zip(clips, leads, strict=False)])  # leads may be fewer
 
 
 def _read_aloud(job: tuple) -> np.ndarray:
     """People reading, cut anywhere, and a few stretches with nobody talking at all."""
     work, seed, count = job
     rng = np.random.default_rng(seed)
-    speech = first._sound(work, "speech")
+    speech = first.sound_of(work, "speech")
     clips = []
     for _ in range(count):
         at = int(rng.integers(len(speech) - ASIDE - HEARD))
@@ -185,7 +186,7 @@ def _read_aloud(job: tuple) -> np.ndarray:
 def _as_it_is(job: tuple) -> list[np.ndarray]:
     """Stretches of the people reading, with no room and no noise put to them."""
     work, starts, length = job
-    speech = first._sound(work, "speech")
+    speech = first.sound_of(work, "speech")
     return [spectrogram(np.asarray(speech[at:at + length])) for at in starts]
 
 
@@ -216,7 +217,7 @@ def features(cfg: argparse.Namespace) -> None:
     first.pools(work)
     if cfg.recordings:
         first.recordings(cfg)
-    made = first._stamps(work)
+    made = first.stamps(work)
     with Pool(cfg.procs) as pool:
         for name in ("pos_train", "adv_train", "own_train"):
             if name == "own_train" and not (work / "own_train.npz").exists():
@@ -228,7 +229,7 @@ def features(cfg: argparse.Namespace) -> None:
                    "after": AFTER, "lead clips": None if own else made.get("adv_train.npz")}
 
             def rooms(path: Path, name=name, own=own, rounds=rounds) -> None:
-                rng = np.random.default_rng(int(first._digest(name, "micro"), 16))
+                rng = np.random.default_rng(int(first.digest(name, "micro"), 16))
                 clips = _clips(work, name)
                 # Someone talking first: a clip of the other speech.
                 leads = None if own else _clips(work, "adv_train")
@@ -256,7 +257,7 @@ def features(cfg: argparse.Namespace) -> None:
         def on_and_on(path: Path) -> None:
             from mmap_ninja.ragged import RaggedMmap
             rng = np.random.default_rng(2)
-            trained = len(first._sound(str(work), "speech")) - ASIDE
+            trained = len(first.sound_of(str(work), "speech")) - ASIDE
             starts = rng.integers(trained - PIECE, size=int(cfg.read_hours * 3600 * SR / PIECE))
             # What is kept aside is heard in minutes: the trainer cuts those up itself.
             for split, at, length in (("training", starts, PIECE), ("validation_ambient",
@@ -272,13 +273,22 @@ def features(cfg: argparse.Namespace) -> None:
 
 # ---------------------------------------------------------------- the model as it is run
 
-def score(probability: float, cutoff: float) -> float:
-    """The model's answer on the scale the bindle's threshold is on, where 0.5 is where
-    the model was found quiet enough (its `cutoff`). The same as in the bindle's
-    wakeword.py: keep the two alike."""
-    if probability < cutoff:
-        return 0.5 * probability / cutoff
-    return 0.5 + 0.5 * (probability - cutoff) / max(1 - cutoff, 1e-9)
+def _bindles_wake_word():
+    """The bindle's own wakeword.py, read from its file: this script runs in a place of
+    its own, where the bindle's package is not installed. It needs numpy alone until a
+    model is run, which this script's own `Ears` does."""
+    path = Path(__file__).resolve().parents[1] / "packages/bindle/src/bindle/wakeword.py"
+    spec = importlib.util.spec_from_file_location("bindle_wakeword", path)
+    assert spec and spec.loader, path  # a file of Python: there is a loader for it
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The model's answer on the scale the bindle's threshold is on, where 0.5 is where the
+# model was found quiet enough: the bindle's own, so that the scores here are what the
+# bindle wakes at. It was a copy, to be kept alike by hand.
+score = _bindles_wake_word().score
 
 
 class Ears:
@@ -306,9 +316,9 @@ class Ears:
 
 
 def _ears(manifest: str) -> Ears:
-    if manifest not in first._heard:
-        first._heard[manifest] = Ears(Path(manifest))
-    return first._heard[manifest]
+    if manifest not in first.loaded:
+        first.loaded[manifest] = Ears(Path(manifest))
+    return first.loaded[manifest]
 
 
 def _manifest(cfg: argparse.Namespace, cutoff: float) -> Path:
@@ -492,7 +502,7 @@ def _listen(job: tuple) -> list[float]:
     ears = _ears(manifest)
     best = []
     for clip in clips:
-        audio = first.in_a_room(clip, rng, first._sound(work, "noise_test"), first._rooms(work),
+        audio = first.in_a_room(clip, rng, first.sound_of(work, "noise_test"), first.rooms_of(work),
                                 38 * FRAME, int(2.2 * SR))
         got = [ears.hear(audio[k:k + FRAME].tobytes()) for k in range(0, len(audio), FRAME)]
         best.append(float(max(got[12:])))  # the first second may still be the last clip
@@ -502,7 +512,7 @@ def _listen(job: tuple) -> list[float]:
 def _stretch(job: tuple) -> np.ndarray:
     """Its score for every 80 ms of a stretch of sound, heard as it is."""
     work, manifest, name, start, length = job
-    ears, sound = _ears(manifest), first._sound(work, name)
+    ears, sound = _ears(manifest), first.sound_of(work, name)
     return np.array([ears.hear(np.asarray(sound[k:k + FRAME]).tobytes())
                      for k in range(start, start + length, FRAME)], np.float32)
 
