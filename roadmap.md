@@ -297,9 +297,9 @@ All its items are done (above). What they left open:
 
 ### From the code review of 22 December 2026
 
-Its findings, each with an id and what has become of it, are in
-[docs/code-review-2026-12-22.md](docs/code-review-2026-12-22.md); those fixed are under Done.
-What they left open:
+All its items are done (above), each by its id (B6, A1...), as the commits that made them
+say; the review itself is in git, `docs/code-review-2026-12-22.md` as of `913f111`. What they
+left open:
 
 - The four rules for which room was said (A1): `sonos_words.room_said` finds "Hall" in
   "hallway", `Lights._rooms_said` does not. One rule changes which commands are taken: try
