@@ -13,7 +13,7 @@ import difflib
 import re
 from collections.abc import Iterable
 
-from .tools.base import NUMBER_WORDS
+from .words import NUMBER_WORDS, plain
 
 
 def bare(text: str) -> str:
@@ -42,11 +42,6 @@ def _after(text: str, count: int) -> int:
         if seen >= count:
             return word.end()
     return len(text)
-
-
-def plain(text: str) -> str:
-    """What was said as bare words, without numbers: "Don't, Hobo!" is "dont hobo"."""
-    return " ".join(re.sub(r"[^a-z ]", " ", text.lower().replace("'", "")).split())
 
 
 # A lone "yes" too: with `keep_listening`, music and talk in the room were heard as "Yes."

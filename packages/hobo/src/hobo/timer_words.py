@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from .day_words import day_names, tomorrow
 from .tools.base import ToolError, match_name
+from .words import NUMBERS, WEEKDAY, squash
 
 if TYPE_CHECKING:
     from .timers import Timer
@@ -32,13 +33,11 @@ WEEKDAYS, WEEKENDS, EVERY_DAY = [0, 1, 2, 3, 4], [5, 6], list(range(7))
 # In what the user said: that it is to come back. Without one of these a `repeat` from
 # the model is dropped, or an alarm it filled that in for would never end.
 AGAIN = re.compile(r"\b(every|each|daily|weekly|everyday|always|recurring|repeating|repeats?"
-                   r"|week ?days|week ?ends|work ?days"
-                   r"|(mon|tues|wednes|thurs|fri|satur|sun)days)\b", re.IGNORECASE)
+                   rf"|week ?days|week ?ends|work ?days|{WEEKDAY}s)\b", re.IGNORECASE)
 # The ways of saying in what was said that something comes back, and on which days.
-_REPEATS = re.compile(r"\b(?:every|each)\s+(?:day|week ?days?|week ?ends?|work ?days?|"
-                      r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\b(?:daily|recurring|"
-                      r"repeating|week ?days|week ?ends|work ?days|"
-                      r"(?:mon|tues|wednes|thurs|fri|satur|sun)days)\b", re.IGNORECASE)
+_REPEATS = re.compile(rf"\b(?:every|each)\s+(?:day|week ?days?|week ?ends?|work ?days?|"
+                      rf"{WEEKDAY})\b|\b(?:daily|recurring|repeating|week ?days|week ?ends|"
+                      rf"work ?days|{WEEKDAY}s)\b", re.IGNORECASE)
 # Once a week, on a day the model did not say in `repeat`.
 WEEKLY = re.compile(r"weekly|(every|each|once a) week", re.IGNORECASE)
 # What the user calls an alarm, which the model may pass on as its name ("alarm", "daily
@@ -52,8 +51,8 @@ TIMERS = re.compile(r"\btimers?\b", re.IGNORECASE)
 # Days, as a model makes an alarm's name of them: "set an alarm at 8 every weekend" came
 # named "weekend alarm", and "cancel the alarm alarm" then found two. Not `AGAIN`, which
 # says whether it comes back: "an alarm on Monday" does not.
-DAY_WORDS = re.compile(r"\b(week ?ends?|week ?days?|work ?days?"
-                       r"|(mon|tues|wednes|thurs|fri|satur|sun)days?)\b", re.IGNORECASE)
+DAY_WORDS = re.compile(rf"\b(week ?ends?|week ?days?|work ?days?|{WEEKDAY}s?)\b",
+                       re.IGNORECASE)
 # What says it is one more, not what it is called: "set a new alarm for seven tomorrow"
 # came named "new alarm for seven tomorrow", which rang as the "new for seven tomorrow
 # alarm", and "cancel the new for seven alarm" was heard as "new 4-7" and found none.
@@ -204,13 +203,7 @@ CLOCK = re.compile(r"(\d{1,2})(?:\s*[:.]?\s*(\d{2}))?(?::\d{2})?\s*(a|p)?\.?\s*(
 # In what the user said: "7 pm" as Whisper writes it ("7 p.m.", "7PM"), or the part of the day.
 _HALF = re.compile(r"\b(\d{1,2})(?:[:.]\d{2})?\s*(a|p)\.?\s?m\b", re.IGNORECASE)
 # An hour in what the user said, as Whisper writes it: "at 2110", "7:30", "at seven", and
-# on a 24-hour clock "at nineteen".
-NUMBERS = {word: n for n, word in enumerate(
-    ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-     "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
-     "nineteen", "twenty"], 1)} | {
-    f"twenty{between}{word}": 20 + n for n, word in enumerate(("one", "two", "three"), 1)
-    for between in ("-", " ")}
+# on a 24-hour clock "at nineteen" (`NUMBERS`).
 # The longest first: "twenty-one" is not "twenty", nor "seventeen" "seven".
 HOUR = re.compile(r"\b(at\s+)?(\d{1,2}|" + "|".join(sorted(NUMBERS, key=len, reverse=True))
                   + r")(?:\s*([:.]?)\s*(\d{2}))?\b"
@@ -522,10 +515,8 @@ def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer
     alarms both called "alarm" were told apart by nothing, and neither could be
     cancelled. With `every`, all of those it names ("all the timers")."""
     # Its name as it is, first: "alarm" is the one with no name, not every alarm.
-    bare = re.sub(r"[^a-z0-9]", "", re.sub(r"^(the|my)\s+", "", said.lower()))
-    if len(exact := [t for t in timers if bare in (
-            re.sub(r"[^a-z0-9]", "", t.title().lower()),
-            re.sub(r"[^a-z0-9]", "", t.label().lower()))]) == 1:
+    bare = squash(re.sub(r"^(the|my)\s+", "", said.lower()))
+    if len(exact := [t for t in timers if bare in (squash(t.title()), squash(t.label()))]) == 1:
         return exact
     found = list(timers)
     words = said.lower()
@@ -566,11 +557,10 @@ def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer
         r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
         r"one|called|named|call(ed)? it|name(d)? it|"
         r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days?|week ?ends?|"
-        r"work ?days?|day|"
-        r"(mon|tues|wednes|thurs|fri|satur|sun)days?)\b",
+        rf"work ?days?|day|{WEEKDAY}s?)\b",
         " ", words))
-    if rest := "".join(re.findall(r"[a-z0-9]+", rest)):
-        named = [t for t in found if rest in re.sub(r"[^a-z0-9]", "", t.label().lower())]
+    if rest := squash(rest):
+        named = [t for t in found if rest in squash(t.label())]
         fuzzy = match_name(said, found, lambda t: t.label())
         found = named or ([fuzzy] if fuzzy else [])
     return found

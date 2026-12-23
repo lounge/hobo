@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import re
 
-from .base import significant, squash, utterance
+from ..words import squash
+from .base import significant, utterance
 from .spotify import Item
 
 # "Play music" names nothing in particular, even if a playlist happens to be

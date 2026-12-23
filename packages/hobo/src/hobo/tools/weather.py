@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from ..day_words import tomorrow
-from .base import DAYS
+from ..words import DAYS
 
 # Open-Meteo's weather codes (WMO 4677), in words.
 SKY = {

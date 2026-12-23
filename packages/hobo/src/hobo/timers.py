@@ -33,7 +33,8 @@ from .timer_words import (
     tidy,
     which,
 )
-from .tools.base import DAYS, Tool, ToolError, asker, utterance
+from .tools.base import Tool, ToolError, asker, utterance
+from .words import DAYS
 
 if TYPE_CHECKING:
     from .bindles import Bindles

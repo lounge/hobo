@@ -18,7 +18,8 @@ from datetime import datetime
 from urllib.parse import quote
 
 from ..config import WeatherConfig
-from .base import DAYS, Tool, ToolError, asker, cap, match_name, turn_number
+from ..words import DAYS
+from .base import Tool, ToolError, asker, cap, match_name, turn_number
 from .news import Story, article_text, parse_feed
 from .sums import work_out
 from .weather import describe_weather

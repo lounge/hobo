@@ -14,7 +14,8 @@ import re
 from contextlib import suppress
 from datetime import date, datetime, timedelta
 
-from .tools.base import DAYS, ToolError
+from .tools.base import ToolError
+from .words import DAYS, WEEKDAY
 
 # Before this hour "tomorrow" is the day about to begin, not the one after it.
 SMALL_HOURS = 5
@@ -39,7 +40,7 @@ def day_names(text, whole: bool = False) -> list[int]:
 
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
            "september", "october", "november", "december")
-_WEEKDAYS = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+_WEEKDAYS = rf"{WEEKDAY}s?"
 # The days the user may name. "Day after tomorrow" before "tomorrow", which it holds.
 DAY_WORDS = re.compile(rf"\b(?:(?:next|last)\s+)?(?:day after tomorrow|tomorrow|today|tonight|"
                        rf"yesterday|{_WEEKDAYS})\b", re.IGNORECASE)

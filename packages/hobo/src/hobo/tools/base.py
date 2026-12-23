@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from ..words import NUMBER_WORDS, squash
+
 
 @dataclass
 class Tool:
@@ -111,20 +113,6 @@ def _norm(s: str) -> str:
 def significant(s: str) -> str:
     """The words of a name that tell it apart: no 'the', 'lights' or 'room'."""
     return _norm(s)
-
-
-def squash(s: str) -> str:
-    """`s` as letters and digits alone, for comparing what was said with a name however
-    it was spaced or written: "Living-room" is "livingroom"."""
-    return re.sub(r"[\W_]", "", s.lower())
-
-
-DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-
-
-# A number in a name, as it may be said: "Bedroom 2" and "bedroom two" are one room.
-NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
-                "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
 
 
 def _numbers(s: str) -> list[str]:

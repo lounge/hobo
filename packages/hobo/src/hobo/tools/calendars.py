@@ -35,7 +35,8 @@ import requests
 from ..config import ICloudConfig
 from ..day_words import day_name, day_said
 from ..timer_words import hours_meant, tidy
-from .base import Tool, ToolError, cap, match_name, reason, squash, utterance, whole_number
+from ..words import squash
+from .base import Tool, ToolError, cap, match_name, reason, utterance, whole_number
 from .web import TooManyRedirects, follow
 
 log = logging.getLogger(__name__)

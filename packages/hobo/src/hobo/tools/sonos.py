@@ -18,13 +18,13 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 
+from ..words import squash
 from .base import (
     Tool,
     ToolError,
     asker,
     here,
     match_name,
-    squash,
     turn_number,
     utterance,
     whole_number,
