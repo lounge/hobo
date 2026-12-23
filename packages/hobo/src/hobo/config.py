@@ -431,8 +431,16 @@ def save_secret(section: str, key: str, value: str | int | list[str]) -> Path:
     as it was, if the result would not read back the same: a secrets.toml that no longer
     loads would stop Hobo from starting.
     """
+    return save_secrets(section, {key: value})
+
+
+def save_secrets(section: str, values: dict[str, str | int | list[str]]) -> Path:
+    """Set several values of one section in secrets.toml in one write, as `save_secret`
+    sets one: all of them, or none should the program stop. A setup that wrote each as it
+    was asked, stopped by Ctrl-C at the next question, left a new account with the old
+    one's calendars."""
     def put(data: dict, table: dict) -> None:
-        table[key] = value
+        table.update(values)
 
     return _change_secrets(section, put)
 

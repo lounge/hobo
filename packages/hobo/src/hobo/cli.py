@@ -13,7 +13,14 @@ import time
 from collections.abc import Callable
 
 from . import tls
-from .config import bindle_token, config_dir, forget_secret, load_config, save_secret
+from .config import (
+    bindle_token,
+    config_dir,
+    forget_secret,
+    load_config,
+    save_secret,
+    save_secrets,
+)
 from .devices import connect_home, fake_home
 from .llm import Assistant
 from .logins import Logins
@@ -238,8 +245,6 @@ def icloud_setup(ask: Callable[[str], str] = input,
     if not found:
         print("This Apple ID has no calendars with events in them.", file=sys.stderr)
         return 1
-    save_secret("icloud", "user", user)
-    path = save_secret("icloud", "password", password)
     names = [c.name for c in found]
     print()
     for n, name in enumerate(names, 1):
@@ -250,14 +255,16 @@ def icloud_setup(ask: Callable[[str], str] = input,
                         f"[{' '.join(map(str, kept)) if kept else 'all'}]: ",
                    len(names), several=True) or kept
     chosen = [] if len(chosen) == len(names) else chosen
-    save_secret("icloud", "calendars", [names[n - 1] for n in chosen])
     read = chosen or range(1, len(names) + 1)
     first = names.index(saved.add_to) + 1 if saved.add_to in names else read[0]
     if len(names) > 1:
         picked = _pick(ask, f"Which one are new events added to? [{first}]: ", len(names),
                        several=False)
         first = picked[0] if picked else first
-    save_secret("icloud", "add_to", names[first - 1])
+    # All at once, once everything is asked: see `save_secrets`.
+    path = save_secrets("icloud", {"user": user, "password": password,
+                                   "calendars": [names[n - 1] for n in chosen],
+                                   "add_to": names[first - 1]})
     print(f"\nSaved to {path}. Restart Hobo to use them.")
     return 0
 

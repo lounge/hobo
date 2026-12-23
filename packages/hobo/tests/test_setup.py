@@ -212,6 +212,27 @@ def test_icloud_setup_with_every_calendar_reads_them_all(tmp_path, monkeypatch):
     assert typed.asked[4] == "A number from 1 to 3: "
 
 
+def test_icloud_setup_stopped_half_way_keeps_all_that_was_saved_before(tmp_path, monkeypatch):
+    # Each answer was saved as it was given: Ctrl-C at the calendars left another Apple ID
+    # with the calendars of the one before.
+    monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
+    setup(Typed("me@icloud.com", "1 3", "2"))
+    before = (tmp_path / "secrets.toml").read_text()
+
+    class Anyone(Account):
+        def calendars(self):
+            return [Calendar(name, f"https://caldav.example/{name}/") for name in ("Mine",)]
+
+    def stopped(prompt=""):
+        if prompt.startswith("Apple ID"):
+            return "you@icloud.com"
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        icloud_setup(ask=stopped, ask_secret=lambda prompt: "another-password", connect=Anyone)
+    assert (tmp_path / "secrets.toml").read_text() == before
+
+
 def test_icloud_setup_keeps_nothing_that_icloud_refused(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))
     assert setup(Typed("me@icloud.com"), secret="my-own-password") == 1
