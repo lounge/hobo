@@ -153,6 +153,16 @@ It builds the firmware first: minutes the first time, a second or two after. A c
 the protocol, or to what Hobo asks of a bindle, that the firmware does not follow fails
 here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
 
+Two more need no QEMU, and take a second:
+
+- `tests/test_firmware_on_host.py` builds `main/bindle.c` alone for this machine, with
+  stand-ins for the rest (`tests/bindle_on_host.c`, and ESP-IDF's headers in
+  `tests/on_host/`), and puts it through the shared cases, with time passing only as the
+  test says; and through how strictly it reads a message. With a C compiler and ESP-IDF's
+  cJSON, else skipped. A change to the turns fails there first.
+- `tests/test_firmware_constants.py` holds what the C and the Python side each write down
+  for themselves to the same: the bindle's waits, the rates, the chime's layout, the pings.
+
 ## What is where
 
 - `partitions.csv`: `nvs` (Wi-Fi's own state), `bindle` (the settings) and `chime`, laid

@@ -161,7 +161,7 @@ static void log_memory(void) {
     static const char *const TASKS[] = {"main", "websocket_task", "sender", "speaker",
                                         "microphone", "lights", "console", "tiT", "sys_evt",
                                         "esp_timer", "wifi"};
-    char stacks[192];
+    char stacks[192] = "";  // with none of them there, as built for this machine (tests/)
     size_t at = 0;
     for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]) && at < sizeof(stacks); i++) {
         TaskHandle_t task = xTaskGetHandle(TASKS[i]);
