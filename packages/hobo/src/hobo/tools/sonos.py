@@ -797,7 +797,10 @@ class Sonos(Queueing):
 
     async def sonos_status(self, room: str | None = None) -> str:
         def run() -> str:
-            speakers = [self._speaker(room)] if room else self.speakers
+            # The room the user is in, put in by the model, is a guess (`_named`): "what's
+            # playing?" said only of that room, where nothing was.
+            named = self._named(room)  # asks the speakers their names: not on the event loop
+            speakers = [self._speaker(named)] if named else self.speakers
             parts = []
             for s in speakers:
                 try:
@@ -809,7 +812,7 @@ class Sonos(Queueing):
                         if title:
                             text += f", {title}"
                 except Exception as e:
-                    if room:
+                    if named:
                         raise  # the one asked about: said as a failure
                     log.debug("%r does not answer: %s", s, e)  # not to hide the rest
                     text = f"{_name_of(s)}: not answering"

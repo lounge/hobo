@@ -1538,6 +1538,15 @@ async def test_all_rooms_as_said_counts_when_the_model_names_one_room_or_none(so
         utterance.reset(token)
 
 
+async def test_what_plays_is_said_of_every_room_when_the_users_was_not_named(sonos):
+    # Said only of the room the user is in, which the model put in, nothing played there,
+    # and the music in the kitchen went unmentioned.
+    room("living room", "What's playing?")
+    assert "Kitchen: playing" in await sonos.sonos_status(room="Living Room")
+    room("living room", "What's playing in the living room?")
+    assert (await sonos.sonos_status(room="Living Room")).startswith("Living Room: stopped")
+
+
 async def test_the_same_words_in_another_turn_start_the_music_again():
     # "Play some jazz", "stop", "play some jazz": the second was taken for the first's, in
     # the same room, and answered "OK: playing" with nothing played.
