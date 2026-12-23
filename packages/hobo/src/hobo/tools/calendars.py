@@ -54,6 +54,9 @@ LOOK_EVERY_S = 15
 RETRY_S = 30
 FRESH_S = 600  # a copy older than this is not answered from
 WAIT_S = 10  # the longest one request to iCloud is waited for
+# How long an event asked to be added is added by the same uid, for the add tried again
+# after one that was given up on (`Calendars._uid`): its thread may have added it still.
+SAME_ADD_S = 600
 MOST = 30  # events in one answer; the others are counted
 FOUND_MOST = 5  # events found by title in one answer, each with its details
 NOTES = 300  # characters of an event's notes in an answer
@@ -162,7 +165,12 @@ class LoginRefused(Exception):
 
 
 class CalDAVError(Exception):
-    """iCloud answered, but not as CalDAV says it should."""
+    """iCloud answered, but not as CalDAV says it should: `status` is its HTTP status, if it
+    was one that is no success."""
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -221,7 +229,8 @@ class ICloud:
         if answer.status_code in (401, 403):
             raise LoginRefused(f"{method} {url} answered {answer.status_code}")
         if answer.status_code >= 300:
-            raise CalDAVError(f"{method} {url} answered {answer.status_code}")
+            raise CalDAVError(f"{method} {url} answered {answer.status_code}",
+                              answer.status_code)
         return url, answer
 
     def _resources(self, method: str, url: str, body: str,
@@ -280,10 +289,17 @@ class ICloud:
                 log.warning("could not read %s in the calendar %s: %s", url, calendar.name, e)
         return events
 
-    def add(self, calendar: Calendar, event: Event) -> None:
-        uid = f"{uuid.uuid4()}@hobo"
-        self._ask("PUT", urljoin(calendar.url, f"{uid}.ics"), as_ics(event, uid),
-                  kind="text/calendar; charset=utf-8", **{"If-None-Match": "*"})
+    def add(self, calendar: Calendar, event: Event, uid: str) -> bool:
+        """Add `event` as `uid`; False if one of that uid is there already: an add given up
+        on as it took too long, which reached iCloud all the same."""
+        try:
+            self._ask("PUT", urljoin(calendar.url, f"{uid}.ics"), as_ics(event, uid),
+                      kind="text/calendar; charset=utf-8", **{"If-None-Match": "*"})
+        except CalDAVError as e:
+            if e.status == 412:  # If-None-Match: there is one by that name
+                return False
+            raise
+        return True
 
 
 def trouble(error: BaseException) -> str:
@@ -339,9 +355,21 @@ class Calendars:
         self._stale = False  # something was added: read it anew, as iCloud has it
         self._found: list[Calendar] | None = None  # all of the account's, once asked
         self._asking = asyncio.Lock()
+        self._uids: dict[tuple, tuple[str, float]] = {}  # the events lately added: `_uid`
         # Told what went wrong at each read, "" for nothing: the home's note of it
         # (`connect_home`), which kept a failure at startup after the calendar was read.
         self.on_read: Callable[[str], object] = lambda failed: None
+
+    def _uid(self, calendar: Calendar, event: Event) -> str:
+        """The uid to add `event` to `calendar` by: the one it was given in the last
+        `SAME_ADD_S`, if it was asked for then. An add given up on as it took too long may
+        be done by its thread all the same, and the add tried again was a second event."""
+        now = time.monotonic()
+        self._uids = {k: v for k, v in self._uids.items() if now - v[1] < SAME_ADD_S}
+        key = (calendar.url, event.title, event.start, event.end, event.all_day)
+        uid = self._uids[key][0] if key in self._uids else f"{uuid.uuid4()}@hobo"
+        self._uids[key] = (uid, now)
+        return uid
 
     async def _blocking(self, call: Callable, *args):
         return await asyncio.wait_for(asyncio.to_thread(call, *args), WAIT_S)
@@ -587,13 +615,15 @@ class Calendars:
         target = await self._target()
         event.calendar = target.name
         try:
-            await self._blocking(self.source.add, target, event)
+            added = await self._blocking(self.source.add, target, event,
+                                         self._uid(target, event))
         except Exception as e:
             raise ToolError(trouble(e), final=True) from e
-        log.info("added %r to the calendar %s, %s", title, target.name, start)
+        log.info("added %r to the calendar %s, %s%s", title, target.name, start,
+                 "" if added else " (there already, from an add that took too long)")
         # In the copy at once, for the dashboard and the next question; and read anew
         # soon, as iCloud now has it.
-        if self._span and event.during(*self._span):
+        if self._span and event.during(*self._span) and event not in self.coming:
             self.coming = sorted([*self.coming, event],
                                  key=lambda e: (e.start.date(), not e.all_day, e.start, e.title))
         self._stale = True

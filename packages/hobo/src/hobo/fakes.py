@@ -487,6 +487,7 @@ class FakeICloud:
         from .tools.calendars import Event
 
         self.log = log if log is not None else []
+        self.uids: set[str] = set()  # of the events added
         now = now or datetime.now()
         today = datetime.combine(now.date(), datetime.min.time())
 
@@ -521,7 +522,10 @@ class FakeICloud:
     def read(self, calendar, start: datetime, end: datetime) -> list:
         return [e for e in self.held[calendar.name] if e.during(start, end)]
 
-    def add(self, calendar, event) -> None:
+    def add(self, calendar, event, uid: str = "") -> bool:
+        if uid and uid in self.uids:
+            return False  # as iCloud: there is one of that uid
+        self.uids.add(uid)
         self.held[calendar.name].append(event)
         # The title in small letters: the model writes "Lunch with Anna" or "lunch with Anna".
         self.log.append(("add_event", calendar.name, {

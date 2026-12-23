@@ -3,6 +3,7 @@ pretend iCloud."""
 
 import asyncio
 import os
+import threading
 import time
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace as NS
@@ -218,6 +219,9 @@ class Answer:
         self.content = body.encode()
         self.headers = {"location": location} if location else {}
 
+    def close(self) -> None:
+        pass
+
 
 def _multistatus(*responses: str) -> str:
     return ('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" '
@@ -301,10 +305,14 @@ def test_icloud_is_asked_as_caldav_says():
     method, url, headers, _, body = server.asked[-1]
     assert (method, url, headers["Depth"]) == ("REPORT", found[0].url, "1")
     assert 'comp-filter name="VEVENT"' in body and "<c:time-range start=" in body
-    icloud.add(found[0], Event("Lunch", start, start + timedelta(hours=1)))
+    assert icloud.add(found[0], Event("Lunch", start, start + timedelta(hours=1)), "a@hobo")
     method, url, headers, _, body = server.asked[-1]
-    assert method == "PUT" and url.startswith(found[0].url) and url.endswith("@hobo.ics")
+    assert method == "PUT" and url == found[0].url + "a@hobo.ics"
     assert headers["If-None-Match"] == "*" and "SUMMARY:Lunch" in body
+    # One of that uid there already: an add that took too long reached it all the same.
+    server.answers["PUT", url] = Answer(412)
+    assert icloud.add(found[0], Event("Lunch", start, start + timedelta(hours=1)),
+                      "a@hobo") is False
 
 
 @pytest.mark.parametrize("answer", [
@@ -468,8 +476,46 @@ async def test_an_event_without_a_time_is_all_day(icloud):
     assert "Anna's party" in {e.title for e in tools.coming} and tools._stale
 
 
+async def test_an_event_added_again_after_an_add_that_took_too_long_is_added_once(
+        icloud, monkeypatch):
+    # The add given up on was done by its thread all the same; the one tried again, with a
+    # new uid, was a second event.
+    monkeypatch.setattr(calendars, "WAIT_S", 0.05)
+    slow, done = icloud.add, threading.Event()
+
+    def late(*args):
+        time.sleep(0.1)
+        slow(*args)
+        done.set()
+
+    icloud.add = late
+    calendar = _calendar(icloud)
+    utterance.set("add lunch with Anna tomorrow at 12")
+    with pytest.raises(ToolError, match="did not answer in time"):
+        await calendar.add_event("Lunch with Anna", "tomorrow", "12:00")
+    await asyncio.to_thread(done.wait, 2)
+    icloud.add = slow
+    assert (await calendar.add_event("Lunch with Anna", "tomorrow", "12:00")).startswith("OK")
+    assert [e for e in icloud.log if e[0] == "add_event"] == [
+        ("add_event", "Home", {"title": "lunch with anna", "day": date(2026, 12, 22),
+                               "all_day": False, "at": "12:00", "minutes": 60})]
+    utterance.set("")
+
+
+async def test_what_went_wrong_at_a_read_is_told_and_then_that_nothing_is(icloud):
+    # The home's note of a failure at startup stayed on the dashboard after it was read.
+    calendar, told = _calendar(icloud), []
+    calendar.on_read = told.append
+    read = icloud.read
+    icloud.read = lambda *args: (_ for _ in ()).throw(TimeoutError())
+    await calendar.refresh()
+    icloud.read = read
+    await calendar.refresh()
+    assert told == ["iCloud's calendar did not answer in time.", ""]
+
+
 async def test_an_unknown_calendar_to_add_to_is_said(icloud):
-    with pytest.raises(ToolError, match="no calendar called Garage.*There are: Home, Family"):
+    with pytest.raises(ToolError, match=r"no calendar called Garage.*There are: Home, Family"):
         await _calendar(icloud, add_to="Garage").add_event(title="Lunch", day="today")
 
 
