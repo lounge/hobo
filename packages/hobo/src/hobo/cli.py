@@ -25,6 +25,7 @@ from .devices import connect_home, fake_home
 from .llm import Assistant
 from .logins import Logins
 from .memory import MEMORY_FILE, Memory
+from .tools.base import reason
 
 
 async def _one(assistant: Assistant, text: str) -> None:
@@ -164,7 +165,7 @@ async def _plejd_setup() -> int:
     try:
         sites = await get_sites(email, password)
     except Exception as e:  # noqa: BLE001 - report whatever the service said
-        print(f"Login failed: {str(e) or type(e).__name__}", file=sys.stderr)
+        print(f"Login failed: {reason(e)}", file=sys.stderr)
         return 1
     if not sites:
         print("This account has no Plejd sites.", file=sys.stderr)
@@ -328,7 +329,7 @@ async def _telegram_setup(ask, ask_secret, connect, now) -> int:
                 print(why(e), file=sys.stderr)
             return 1
         except (BotAway, TimeoutError) as e:
-            print(f"{why(e)} ({e or 'no answer'})", file=sys.stderr)
+            print(why(e) + (f" ({e})" if str(e) else ""), file=sys.stderr)
             return 1
         name = me.get("username", "")
         user = saved.user if token == saved.token else 0
@@ -348,7 +349,7 @@ async def _telegram_setup(ask, ask_secret, connect, now) -> int:
                     print(why(e), file=sys.stderr)
                 return 1
             except (BotAway, TimeoutError) as e:
-                print(f"{why(e)} ({e or 'no answer'})", file=sys.stderr)
+                print(why(e) + (f" ({e})" if str(e) else ""), file=sys.stderr)
                 return 1
             if not user:
                 print("Nothing came: run it again, and press Start on the phone while it "

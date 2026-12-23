@@ -287,6 +287,28 @@ def test_what_keeps_the_chat_from_telegram_is_said_for_the_dashboard():
     assert chat.trouble == "Telegram cannot be reached (no answer)."
 
 
+async def test_telegram_that_does_not_answer_is_said_to_give_no_answer():
+    # A timeout says nothing of itself: it was "Telegram cannot be reached ()".
+    polls = 0
+
+    async def updates(offset):
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            raise TimeoutError
+        await asyncio.Event().wait()
+
+    chat = Chat(NS(updates=updates), ME, lambda name: Assistant())
+    running = asyncio.create_task(chat.run())
+    try:
+        async with asyncio.timeout(5):
+            while not chat.trouble:
+                await asyncio.sleep(0.01)
+    finally:
+        running.cancel()
+    assert chat.trouble == "Telegram cannot be reached (no answer)."
+
+
 async def test_a_refused_token_stops_reading(api, caplog):
     _, address = api
     bot = Bot("654321:not-hobos", address)

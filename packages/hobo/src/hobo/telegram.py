@@ -28,7 +28,7 @@ import aiohttp
 
 from . import opus
 from .llm import BROKE_OFF
-from .tools.base import asker, shown
+from .tools.base import asker, reason, shown
 from .turns import kept_turn
 
 if TYPE_CHECKING:
@@ -309,7 +309,7 @@ class Chat:
             except (BotAway, TimeoutError) as e:
                 failures += 1
                 wait = self._wait(failures)
-                self._lost(f"Telegram cannot be reached ({e or 'no answer'})", wait)
+                self._lost(f"Telegram cannot be reached ({str(e) or 'no answer'})", wait)
                 await asyncio.sleep(wait)
                 continue
             if self._away:
@@ -382,7 +382,7 @@ class Chat:
             try:
                 picture = await self.bot.file(_size(photo)["file_id"])
             except (BotAway, BotRefused, TimeoutError, KeyError, TypeError) as e:
-                log.warning("[%s] could not get the picture sent: %s", BINDLE, e or "no answer")
+                log.warning("[%s] could not get the picture sent: %s", BINDLE, reason(e))
                 await self._send(NO_PICTURE, to=to)
                 return
             self.keep(picture)
@@ -409,7 +409,7 @@ class Chat:
         try:
             sound = await self.bot.file(voice["file_id"])
         except (BotAway, BotRefused, TimeoutError, KeyError, TypeError) as e:
-            log.warning("[%s] could not get the voice message: %s", BINDLE, e or "no answer")
+            log.warning("[%s] could not get the voice message: %s", BINDLE, reason(e))
             sound = b""
         try:
             text = sound and await self.hear(await asyncio.to_thread(opus.decode, sound))

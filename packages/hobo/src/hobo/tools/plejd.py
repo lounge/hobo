@@ -16,7 +16,7 @@ import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from .base import ToolError
+from .base import ToolError, reason
 from .lights import COLOUR_KEYS, LightState, PartlyDone, Scene, Target, Unsupported
 
 log = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ class PlejdClient:
             if await self._link():
                 await self._first_states()
         except Exception as e:  # noqa: BLE001 - e.g. Bluetooth is switched off
-            log.warning("Plejd lights cannot be reached yet: %s", str(e) or type(e).__name__)
+            log.warning("Plejd lights cannot be reached yet: %s", reason(e))
         self._away = not self.connected  # said by `connect_home`
         # Started only now that the client is certain to be returned, and so closed.
         self._keepalive = asyncio.create_task(self._keep_alive())
@@ -173,7 +173,7 @@ class PlejdClient:
             async with asyncio.timeout(ANSWER_SECONDS):
                 await self._m.disconnect()
         except Exception as e:  # noqa: BLE001 - forgotten below whatever went wrong
-            log.debug("Plejd: could not disconnect: %s", str(e) or type(e).__name__)
+            log.debug("Plejd: could not disconnect: %s", reason(e))
         mesh = self._m.mesh
         if mesh.connected:  # pyplejd forgets it only once disconnected, and has no other way
             mesh._client = None
@@ -193,7 +193,7 @@ class PlejdClient:
             try:
                 reached, why = await self._link(), "out of reach"
             except Exception as e:  # noqa: BLE001 - try again next time
-                reached, why = False, str(e) or type(e).__name__
+                reached, why = False, reason(e)
             if reached and self._away:
                 log.info("Plejd lights are back")
             elif not reached and not self._away:

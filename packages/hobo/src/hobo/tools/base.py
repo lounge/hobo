@@ -58,6 +58,12 @@ shown: ContextVar[bytes] = ContextVar("shown", default=b"")
 say: ContextVar[Callable[[str], None] | None] = ContextVar("say", default=None)
 
 
+def reason(e: BaseException) -> str:
+    """What a failure says of itself, or its kind where it says nothing: a timeout and many
+    connection errors have no words, and "could not connect ()" said nothing."""
+    return str(e) or type(e).__name__
+
+
 class ToolError(Exception):
     """A failure the LLM should hear about and explain to the user.
 

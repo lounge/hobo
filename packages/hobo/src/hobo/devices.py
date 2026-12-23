@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from .config import Config, config_dir
 from .telegram import Bot
 from .timers import Timers
-from .tools.base import Tool
+from .tools.base import Tool, reason
 from .tools.calendars import WAIT_S, Calendars, ICloud
 from .tools.hue import AiohueClient, find_bridge
 from .tools.info import Info
@@ -156,7 +156,7 @@ async def _look_at_hue(cfg: Config, hue: AiohueClient, home: Home) -> None:
         try:
             await _open_hue(cfg, hue)
         except Exception as e:  # noqa: BLE001 - tried again in a while
-            said = (f"could not connect ({str(e) or type(e).__name__}); it is tried again "
+            said = (f"could not connect ({reason(e)}); it is tried again "
                     f"every {HUE_AGAIN_S:.0f} s.")
             if home.note("Hue", said):  # said when it is lost, not each time it is tried
                 log.warning("Hue: %s", said)
@@ -187,7 +187,7 @@ async def connect_home(cfg: Config) -> Home:
         try:
             await _open_hue(cfg, client)
         except Exception as e:  # noqa: BLE001 - any failure means: carry on without Hue
-            home.notes.append(f"Hue: could not connect ({str(e) or type(e).__name__}).")
+            home.notes.append(f"Hue: could not connect ({reason(e)}).")
 
     async def plejd() -> None:
         try:
@@ -201,7 +201,7 @@ async def connect_home(cfg: Config) -> Home:
         try:
             client = systems["plejd"] = await PlejdClient.connect(site)
         except Exception as e:  # noqa: BLE001 - carry on without Plejd
-            home.notes.append(f"Plejd: could not start ({str(e) or type(e).__name__}).")
+            home.notes.append(f"Plejd: could not start ({reason(e)}).")
             return
         if not client.connected:  # its lights stay known, and it keeps trying
             home.notes.append("Plejd: no device in Bluetooth range yet.")
@@ -212,7 +212,7 @@ async def connect_home(cfg: Config) -> Home:
         try:
             s = await Sonos.connect(cfg.music)
         except Exception as e:  # noqa: BLE001 - carry on without Sonos for now
-            home.notes.append(f"Sonos: could not connect ({str(e) or type(e).__name__}).")
+            home.notes.append(f"Sonos: could not connect ({reason(e)}).")
             s = Sonos([], links=cfg.music, find_speakers=discover)
         else:
             if not s.speakers:

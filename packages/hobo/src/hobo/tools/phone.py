@@ -23,7 +23,7 @@ import re
 from collections.abc import Awaitable, Callable
 
 from ..telegram import BotAway, BotRefused, why
-from .base import Tool, ToolError, answered, called, utterance
+from .base import Tool, ToolError, answered, called, reason, utterance
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ class Phone:
         try:
             await self.send(message, self.address, picture)
         except (BotAway, BotRefused, TimeoutError) as e:
-            log.warning("could not send to the phone: %s", e or "no answer")
+            log.warning("could not send to the phone: %s", reason(e))
             raise ToolError(why(e), final=True) from e
         log.info("sent to the phone: %r%s", message,
                  f", with a picture ({len(picture) // 1000} kB)" if picture else "")
