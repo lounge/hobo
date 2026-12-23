@@ -779,6 +779,9 @@ async def _what_hobo_does_not_send(on_board, ws):
     await on_board.until("bindle: heard: (nothing)")
     await ws.send('{"Type": "transcript"}')
     await on_board.until('not a protocol message: {"Type"')
+    # Nor with more after it, which json.loads refuses.
+    await ws.send('{"type": "transcript", "text": "and"} more')
+    await on_board.until('not a protocol message: {"type": "transcript", "text": "and"} more')
     # In pieces, RFC 6455's fragments, as websockets sends what it is given in pieces: a
     # message whole once its last has come, and a reply's audio split between two samples,
     # unasked, as a timer is said.

@@ -393,13 +393,18 @@ static bool is_set(const cJSON *m, const char *name) {
 // Returns false if Hobo has turned the bindle away.
 static bool on_message(const char *text) {
     s_pool_used = 0;
-    cJSON *m = cJSON_Parse(text);
+    // As strictly as the Python bindle reads them (json.loads): nothing after the message.
+    cJSON *m = cJSON_ParseWithOpts(text, NULL, true);
     const char *kind = field(m, "type");
     const cJSON *turn = item(m, "turn");
+    // A turn of this one, or of none: one that is not a number is of none it took, as to the
+    // Python bindle, which only keeps what has its own number, or none.
+    bool ours = !turn || cJSON_IsNull(turn)
+                || (cJSON_IsNumber(turn) && turn->valuedouble == s_turn);
     bool taken = true;
     if (!kind[0]) {
         ESP_LOGW(TAG, "not a protocol message: %.80s", text);
-    } else if (cJSON_IsNumber(turn) && turn->valueint != s_turn) {
+    } else if (!ours) {
         // Left over from a turn that was interrupted. Its audio is not played either: only
         // a speak_start let through leads to speaking. A turn given up on (STUCK_US) keeps
         // its number: the bindle stops waiting for it, but a reply that comes later for that
