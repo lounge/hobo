@@ -1,11 +1,8 @@
 import { AlarmClock, Bell, Repeat, Timer as Countdown, Zap } from "lucide-react"
 
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Tip } from "@/components/tip"
 import { day, hhmm, moment, span } from "@/lib/format"
+import { keyed } from "@/lib/keys"
 import type { Timer } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -27,37 +24,34 @@ export function Timers({ timers, now }: { timers: Timer[]; now: number }) {
   return (
     <Panel title="Timers">
       <ul className="divide-y">
-        {timers.map((t) => (
-          // By what it is and not where: by its place, a row that moved up when the
-          // one above rang kept that one's open tooltip.
-          <OneTimer
-            key={`${t.due} ${t.bindle} ${t.label}`}
-            timer={t}
-            now={now}
-          />
+        {keyed(timers, (t) => [
+          t.due,
+          t.bindle,
+          t.kind,
+          t.label,
+          t.again,
+          t.command,
+          t.says,
+        ]).map(({ key, item }) => (
+          <OneTimer key={key} timer={item} now={now} />
         ))}
       </ul>
     </Panel>
   )
 }
 
-/** A row, and, pointed at or tabbed to, what it does when it is due. */
+/** A row, and, pointed at, tapped or tabbed to, what it does when it is due. */
 function OneTimer({ timer: t, now }: { timer: Timer; now: number }) {
   const { Icon, name } = KINDS[t.kind] ?? KINDS.timer
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <li
-          tabIndex={0}
-          className="rounded-sm py-3 outline-none first:pt-0 last:pb-0 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <Row timer={t} now={now} name={name} Icon={Icon} />
-        </li>
-      </TooltipTrigger>
-      <TooltipContent side="right">
-        <Does timer={t} />
-      </TooltipContent>
-    </Tooltip>
+    <Tip tip={<Does timer={t} />}>
+      <li
+        tabIndex={0}
+        className="cursor-default rounded-sm py-3 outline-none first:pt-0 last:pb-0 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <Row timer={t} now={now} name={name} Icon={Icon} />
+      </li>
+    </Tip>
   )
 }
 

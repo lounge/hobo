@@ -49,8 +49,9 @@ function OneLight({ light }: { light: Light }) {
   )
 }
 
-/** A room's speaker by its name and how loud it is set. What it plays is in the
- * `Playing` panel, where it was the one long line in a list of short ones. */
+/** A room's speaker by its name and how loud it is set, and whether it plays, in a word
+ * too, not by its colour alone. What it plays is in the `Playing` panel, where it was the
+ * one long line in a list of short ones. */
 function Speaker({ music }: { music: Music }) {
   const playing = music.state === "playing"
   return (
@@ -65,7 +66,9 @@ function Speaker({ music }: { music: Music }) {
       <span className="ml-auto shrink-0 text-xs tabular-nums">
         {music.state === "not answering"
           ? "not answering"
-          : music.volume != null && music.volume + "%"}
+          : [playing && "playing", music.volume != null && music.volume + "%"]
+              .filter(Boolean)
+              .join(" · ")}
       </span>
     </li>
   )

@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, X } from "lucide-react"
 import { memo } from "react"
 
 import {
@@ -7,7 +7,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { clock, ms } from "@/lib/format"
+import { clock, firstWord, ms } from "@/lib/format"
 import type { Call, Turn } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -59,7 +59,7 @@ function Detail({ call }: { call: Call }) {
  * first word, and the rest of the reply. As long as the turn took beside the longest
  * shown, so a slow one is seen down the list. */
 function Bar({ turn, longest }: { turn: Turn; longest: number }) {
-  const first = turn.first_audio_ms ?? turn.total_ms
+  const first = firstWord(turn)
   const part = (n: number) => ({
     width: (100 * Math.max(0, n)) / longest + "%",
   })
@@ -124,7 +124,7 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
             aria-label={`Where the time went for “${turn.heard}”, and what its tools did`}
           >
             <span className="font-medium text-foreground tabular-nums">
-              {ms(turn.first_audio_ms ?? turn.total_ms)}
+              {ms(firstWord(turn))}
             </span>
             <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
           </CollapsibleTrigger>
@@ -135,8 +135,13 @@ function One({ turn, longest }: { turn: Turn; longest: number }) {
           {turn.tools.map((call, n) => (
             <span
               key={n}
-              className={cn("font-mono", !call.ok && "text-destructive")}
+              className={cn(
+                "inline-flex items-center gap-0.5 font-mono",
+                !call.ok && "text-destructive"
+              )}
             >
+              {/* Which call failed marked, not by its red alone. */}
+              {!call.ok && <X className="size-3" aria-label="failed:" />}
               {call.name}
             </span>
           ))}

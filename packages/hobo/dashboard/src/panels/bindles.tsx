@@ -1,7 +1,10 @@
+import type { ReactNode } from "react"
+
 import { Ring } from "@/components/ring"
 import { Badge } from "@/components/ui/badge"
+import { WarnBadge } from "@/components/warn-badge"
 import { day, hhmm, span } from "@/lib/format"
-import type { Away, Bindle, Chat, Doing, Talk } from "@/lib/state"
+import type { Away, Bindle, Chat, Doing, State, Talk } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 import { Conversation } from "./conversation"
@@ -61,6 +64,46 @@ function Fill({ talk }: { talk: Talk }) {
   )
 }
 
+/** A bindle, or the Telegram chat: its name, what it is doing, its conversation, a
+ * line about it, and how full the conversation is. A bindle's ring of lights where it
+ * has one (the chat has none), and in words what the ring says that `doing` does not:
+ * the colour alone told listening for an answer from listening, and that something was
+ * not done from nothing. */
+function Talker({
+  talker,
+  light,
+  about,
+  children,
+}: {
+  talker: Bindle | Chat
+  light?: Bindle["light"]
+  about: string
+  /** Under the line about it: what it says, or what keeps it from working. */
+  children?: ReactNode
+}) {
+  return (
+    <li className="py-4 first:pt-0 last:pb-0">
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{talker.name}</span>
+        {light && <Ring light={light} />}
+        <Badge variant="outline" className={cn(LOOKS[talker.doing])}>
+          {light === "answer" ? "listening for the answer" : talker.doing}
+        </Badge>
+        {light === "trouble" && <WarnBadge>not done</WarnBadge>}
+        {talker.talk.rude && <WarnBadge>rude</WarnBadge>}
+        <Conversation bindle={talker} />
+      </div>
+      {about && (
+        <div className="text-xs text-muted-foreground tabular-nums">
+          {about}
+        </div>
+      )}
+      {children}
+      <Fill talk={talker.talk} />
+    </li>
+  )
+}
+
 function One({ bindle, now }: { bindle: Bindle; now: number }) {
   const more = [
     bindle.room && "in " + bindle.room,
@@ -70,32 +113,13 @@ function One({ bindle, now }: { bindle: Bindle; now: number }) {
     bindle.connected != null && "up " + span(now - bindle.connected),
   ].filter(Boolean)
   return (
-    <li className="py-4 first:pt-0 last:pb-0">
-      <div className="flex items-center gap-2">
-        <span className="font-medium">{bindle.name}</span>
-        <Ring light={bindle.light} />
-        <Badge variant="outline" className={cn(LOOKS[bindle.doing])}>
-          {bindle.doing}
-        </Badge>
-        {bindle.talk.rude && (
-          <Badge variant="outline" className="border-warn/50 text-warn">
-            rude
-          </Badge>
-        )}
-        <Conversation bindle={bindle} />
-      </div>
-      {more.length > 0 && (
-        <div className="text-xs text-muted-foreground tabular-nums">
-          {more.join(" · ")}
-        </div>
-      )}
+    <Talker talker={bindle} light={bindle.light} about={more.join(" · ")}>
       {bindle.saying && (
         <p className="mt-2 wrap-anywhere text-muted-foreground">
           “{bindle.saying.trim()}”
         </p>
       )}
-      <Fill talk={bindle.talk} />
-    </li>
+    </Talker>
   )
 }
 
@@ -103,27 +127,11 @@ function One({ bindle, now }: { bindle: Bindle; now: number }) {
  * and what keeps it from Telegram. No ring: it has no lights. */
 function Typed({ chat }: { chat: Chat }) {
   return (
-    <li className="py-4 first:pt-0 last:pb-0">
-      <div className="flex items-center gap-2">
-        <span className="font-medium">{chat.name}</span>
-        <Badge variant="outline" className={cn(LOOKS[chat.doing])}>
-          {chat.doing}
-        </Badge>
-        {chat.talk.rude && (
-          <Badge variant="outline" className="border-warn/50 text-warn">
-            rude
-          </Badge>
-        )}
-        <Conversation bindle={chat} />
-      </div>
-      <div className="text-xs text-muted-foreground">
-        the Telegram chat · in no room
-      </div>
+    <Talker talker={chat} about="the Telegram chat · in no room">
       {chat.trouble && (
         <div className="mt-1 text-xs text-warn">{chat.trouble}</div>
       )}
-      <Fill talk={chat.talk} />
-    </li>
+    </Talker>
   )
 }
 
@@ -137,9 +145,7 @@ function Gone({ away, now }: { away: Away; now: number }) {
       <div className="flex items-center gap-2">
         <span className="font-medium text-muted-foreground">{away.name}</span>
         <Ring light={away.light} />
-        <Badge variant="outline" className="border-warn/50 text-warn">
-          offline
-        </Badge>
+        <WarnBadge>offline</WarnBadge>
       </div>
       {refused && (
         <div className="text-xs text-destructive">
@@ -163,7 +169,7 @@ export function Bindles({
 }: {
   bindles: Bindle[]
   away: Away[]
-  chat?: Chat | null
+  chat: State["chat"]
   now: number
 }) {
   return (

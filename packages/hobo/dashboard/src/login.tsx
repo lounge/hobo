@@ -60,7 +60,7 @@ export function Login({ onIn }: { onIn: () => void }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">
-          <form onSubmit={give} className="grid gap-3">
+          <form onSubmit={(event) => void give(event)} className="grid gap-3">
             {/* For the password manager, which keeps a password under a name. */}
             <input
               type="text"

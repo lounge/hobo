@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 
 import { Guard } from "@/components/guard"
-import { Badge } from "@/components/ui/badge"
+import { WarnBadge } from "@/components/warn-badge"
 import { span } from "@/lib/format"
 import { useHobo, type State } from "@/lib/state"
 import { cn } from "@/lib/utils"
@@ -55,16 +55,10 @@ function Header({ state, live }: { state: State | null; live: boolean }) {
           />
           {live ? "live" : "Hobo does not answer"}
         </div>
-        {state?.pretend && (
-          <Badge variant="outline" className="border-warn/50 text-warn">
-            pretend home
-          </Badge>
-        )}
+        {state?.pretend && <WarnBadge>pretend home</WarnBadge>}
         {state?.llm.thinks && (
           // Each reply waits for its thoughts, which are never said: only slower.
-          <Badge variant="outline" className="border-warn/50 text-warn">
-            the model thinks before it answers
-          </Badge>
+          <WarnBadge>the model thinks before it answers</WarnBadge>
         )}
       </div>
       {state && (

@@ -3,5 +3,8 @@ coverage/
 .pnpm-store/
 pnpm-lock.yaml
 package-lock.json
-pnpm-lock.yaml
 yarn.lock
+# shadcn's, as `npx shadcn add` writes them, never edited by hand: not reformatted either.
+src/components/ui/
+# The built page, which Hobo serves.
+../src/hobo/dashboard_dist/

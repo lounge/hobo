@@ -921,53 +921,163 @@ async def test_on_this_machine_alone_there_is_no_token_to_give(shown):
         assert answer.status == 404 and "Set-Cookie" not in answer.headers
 
 
-def _fields(source: str) -> dict:
-    """The types `state.ts` declares, each as its fields: name -> (optional, nested fields
-    or None). Enough TypeScript for the plain object types the file holds."""
+# A piece of TypeScript: a string literal, a word, or any other character by itself.
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\w+|\S')
+# What each of TypeScript's own types is in what Python makes JSON of.
+_PRIMITIVE = {
+    "string": lambda v: isinstance(v, str),
+    "number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "null": lambda v: v is None,
+    "unknown": lambda v: True,
+}
+
+
+def _types(source: str) -> dict:
+    """The types `state.ts` declares, by name, each read into a tuple: ("union", [...]),
+    ("list", each), ("object", {name: (optional, type)}), ("literal", "idle"),
+    ("generic", "Record", [key, value]) or ("name", "Bindle" or "string"). Enough
+    TypeScript for what the file declares."""
     source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
+    tokens = _TOKEN.findall(source)
+    at = 0
 
-    def body(text: str, at: int) -> tuple[dict, int]:
-        """The fields of the object type whose `{` is just before `at`, and where it ends."""
-        fields, depth, i = {}, 0, at
-        while i < len(text):
-            if text[i] == "}" and depth == 0:
-                return fields, i + 1
-            if m := re.compile(r"\s*(\w+)(\??):\s*").match(text, i):
-                name, optional, i = m[1], bool(m[2]), m.end()
-                nested = None
-                if text[i] == "{":
-                    nested, i = body(text, i + 1)
-                fields[name] = (optional, nested)
-                while i < len(text) and not (depth == 0 and text[i] in "\n};"):
-                    depth += (text[i] in "{[(") - (text[i] in "}])")
-                    i += 1
-                continue
-            i += 1
-        raise ValueError("unbalanced")
+    def peek(ahead: int = 0) -> str:
+        return tokens[at + ahead] if at + ahead < len(tokens) else ""
 
-    return {m[1]: body(source, m.end())[0]
-            for m in re.finditer(r"export type (\w+) = \{", source)}
+    def take(expected: str | None = None) -> str:
+        nonlocal at
+        token = tokens[at]
+        assert expected is None or token == expected, f"{expected} expected, not {token}"
+        at += 1
+        return token
+
+    def union():
+        if peek() == "|":
+            take()
+        parts = [listed()]
+        while peek() == "|":
+            take()
+            parts.append(listed())
+        return parts[0] if len(parts) == 1 else ("union", parts)
+
+    def listed():
+        kind = one()
+        while peek() == "[" and peek(1) == "]":
+            take(), take()
+            kind = ("list", kind)
+        return kind
+
+    def one():
+        token = take()
+        if token == "{":
+            fields = {}
+            while peek() != "}":
+                name = take()
+                optional = peek() == "?"
+                if optional:
+                    take()
+                take(":")
+                fields[name] = (optional, union())
+                if peek() in (";", ","):
+                    take()
+            take("}")
+            return ("object", fields)
+        if token == "(":
+            kind = union()
+            take(")")
+            return kind
+        if token.startswith('"'):
+            return ("literal", json.loads(token))
+        if peek() == "<":
+            take()
+            arguments = [union()]
+            while peek() == ",":
+                take()
+                arguments.append(union())
+            take(">")
+            return ("generic", token, arguments)
+        return ("name", token)
+
+    declared = {}
+    while at < len(tokens):
+        if tokens[at:at + 2] == ["export", "type"] and peek(3) == "=":
+            name = tokens[at + 2]
+            at += 4
+            declared[name] = union()
+        else:
+            at += 1
+    return declared
 
 
-def _same(what: str, sent: dict, declared: dict) -> None:
-    """`sent` has the fields `declared` says, and those of each object in it whose type is
-    written out where it is declared (`messages: {...}[]`), each element of a list too.
-    One declared by name (`bindles: Bindle[]`) is compared by itself."""
-    required = {k for k, (optional, _) in declared.items() if not optional}
-    assert required <= sent.keys() <= declared.keys(), (
-        f"{what}: Hobo sends {sorted(sent)}, state.ts has {sorted(declared)}")
-    for name, (_, nested) in declared.items():
-        value = sent.get(name)
-        for each in value if isinstance(value, list) else [value]:
-            if nested and isinstance(each, dict):
-                _same(f"{what}.{name}", each, nested)
+def _misfit(value, kind, types: dict, where: str) -> str | None:
+    """Why `value`, as Hobo sends it, is not of the TypeScript type `kind`; None if it is."""
+    match kind:
+        case ("union", parts):
+            why = [_misfit(value, part, types, where) for part in parts]
+            return None if None in why else "; or ".join(w for w in why if w)
+        case ("list", each):
+            if not isinstance(value, list):
+                return f"{where} is {value!r}, not a list"
+            return next((w for n, item in enumerate(value)
+                         if (w := _misfit(item, each, types, f"{where}[{n}]"))), None)
+        case ("object", fields):
+            if not isinstance(value, dict):
+                return f"{where} is {value!r}, not an object"
+            required = {k for k, (optional, _) in fields.items() if not optional}
+            if not required <= value.keys() <= fields.keys():
+                return f"{where}: Hobo sends {sorted(value)}, state.ts has {sorted(fields)}"
+            return next((w for name, (_, field) in fields.items() if name in value
+                         and (w := _misfit(value[name], field, types, f"{where}.{name}"))),
+                        None)
+        case ("literal", said):
+            return None if value == said else f"{where} is {value!r}, not {said!r}"
+        case ("generic", "Record", [_, each]):
+            if not isinstance(value, dict):
+                return f"{where} is {value!r}, not an object"
+            return next((w for key, item in value.items()
+                         if (w := _misfit(item, each, types, f"{where}.{key}"))), None)
+        case ("name", name) if name in _PRIMITIVE:
+            return None if _PRIMITIVE[name](value) else f"{where} is {value!r}, not a {name}"
+        case ("name", name):
+            return _misfit(value, types[name], types, where)
+    raise AssertionError(f"{where}: no TypeScript of this test's for {kind}")
+
+
+def _same(what: str, sent, kind: str, types: dict) -> None:
+    """`sent`, made JSON of as Hobo sends it, is of the type `state.ts` calls `kind`: the
+    fields it says, each of its type, in every object and list in it."""
+    why = _misfit(json.loads(json.dumps(sent)), types[kind], types, what)
+    assert why is None, why
+
+
+def test_the_types_of_the_page_are_read_whole():
+    # A type this test reads wrong would let anything through, or nothing.
+    types = _types((Path(__file__).parents[1] / "dashboard/src/lib/state.ts").read_text())
+    assert types["Doing"] == ("union", [("literal", d) for d in
+                                        ("idle", "listening", "thinking", "speaking", "held")])
+    timer = types["Timer"][1]
+    assert timer["kind"][1] == ("union", [("literal", k) for k in
+                                          ("timer", "alarm", "reminder", "command")])
+    assert timer["due"] == (False, ("name", "number"))
+    assert types["Bindle"][1]["connected"] == (True, ("name", "number"))
+    assert types["State"][1]["chat"] == (True, ("union", [("name", "Chat"), ("name", "null")]))
+    assert types["Call"][1]["arguments"] == (
+        False, ("generic", "Record", [("name", "string"), ("name", "unknown")]))
+    assert types["Room"][1]["lights"] == (False, ("list", ("name", "Light")))
+    pieces = types["Transcript"][1]["messages"][1]
+    assert pieces[0] == "list" and pieces[1][1]["calls"][1][0] == "list"
+    # And what it finds wrong: a number sent as text, a name it does not know.
+    assert _misfit({"n": "1"}, ("object", {"n": (False, ("name", "number"))}), types, "x")
+    assert _misfit("busy", types["Doing"], types, "x")
 
 
 async def test_what_hobo_sends_is_what_the_page_reads():
     # src/lib/state.ts mirrors `Dashboard.state`: a field added to one and not the other
-    # is never shown, or shown as missing, and no type check sees it.
+    # is never shown, or shown as missing, and no type check sees it. Nor one sent as
+    # another type than it says: a number as text, a null where it has none.
     page = Path(__file__).parents[1] / "dashboard/src/lib/state.ts"
-    types = _fields(page.read_text())
+    types = _types(page.read_text())
     home, _ = fake_home()
     home.music.speakers[0].state = "PLAYING"
     timers = Timers()
@@ -993,31 +1103,27 @@ async def test_what_hobo_sends_is_what_the_page_reads():
         state = dashboard.state()
     finally:
         await dashboard.close()
-    _same("State", state, types["State"])  # with its llm, home and calendar
-    assert all(state[part] for part in ("llm", "home", "calendar", "chat"))
-    _same("Chat", state["chat"], types["Chat"])
-    for turn in state["turns"]:  # a bindle's and the chat's
-        _same("Turn", turn, types["Turn"])
-    _same("CalendarEvent", state["calendar"]["events"][0], types["CalendarEvent"])
-    for key, kind in (("bindles", "Bindle"), ("away", "Away"), ("turns", "Turn"),
-                      ("timers", "Timer"), ("log", "LogLine")):
-        _same(kind, state[key][0], types[kind])
-    _same("Call", next(t for t in state["turns"] if t["tools"])["tools"][0], types["Call"])
-    _same("refused", state["away"][0]["refused"], types["Away"]["refused"][1])
+    # All of it, each part, list and object in it, but the bindles' conversations, which
+    # are the stand-in's here: Talk is the real assistant's, below.
+    _same("State", state, "State", {**types, "Talk": ("name", "unknown")})
+    # With something in each list and part, so that the types of what is in them were
+    # looked at too.
+    assert all(state[part] for part in ("llm", "home", "calendar", "chat", "bindles", "away",
+                                        "turns", "timers", "log"))
+    assert state["calendar"]["events"] and state["away"][0]["refused"]
+    assert any(t["tools"] for t in state["turns"]) and any(t.get("chat") for t in state["turns"])
     rooms = state["home"]["rooms"]
-    _same("Room", rooms[0], types["Room"])
-    _same("Light", next(r for r in rooms if r["lights"])["lights"][0], types["Light"])
-    _same("Music", next(r for r in rooms if r["music"])["music"], types["Music"])
+    assert any(r["lights"] for r in rooms) and any(r["music"] for r in rooms)
     # The conversation's figures come from the assistant itself, not the stand-in here.
     real = Assistant(LLMConfig(model="m"), home.tools, home.description, client=NS())
-    _same("Talk", real.status(), types["Talk"])
+    _same("Talk", real.status(), "Talk", types)
     # With a message of each kind in it, and a call, so that their fields are compared.
     real.history.append({"role": "user", "content": "turn on the lights"})
     real._keep_calls("", [{"id": "c", "name": "set_light", "arguments": "{}", "result": "ok"}])
     transcript = real.transcript()
     assert [m["role"] for m in transcript["messages"]] == ["user", "assistant", "tool"]
     assert transcript["messages"][1]["calls"]
-    _same("Transcript", transcript, types["Transcript"])
+    _same("Transcript", transcript, "Transcript", types)
 
 
 async def test_bindles_with_a_token_of_their_own_are_shown_when_not_connected(monkeypatch):

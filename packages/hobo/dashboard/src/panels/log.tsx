@@ -15,17 +15,19 @@ const LOOKS: Record<string, string> = {
 }
 
 // Which lines each choice lets through.
-const LEVELS: Record<string, (level: string) => boolean> = {
+const LEVELS = {
   all: () => true,
-  warnings: (level) => level in LOOKS,
-  errors: (level) => level === "error" || level === "critical",
+  warnings: (level: string) => level in LOOKS,
+  errors: (level: string) => level === "error" || level === "critical",
 }
+type Level = keyof typeof LEVELS
+const isLevel = (name: string): name is Level => name in LEVELS
 
 // As near the end as this counts as being at it.
 const NEAR_PX = 30
 
 export const Log = memo(function Log({ lines }: { lines: LogLine[] }) {
-  const [level, setLevel] = useState("all")
+  const [level, setLevel] = useState<Level>("all")
   const [words, setWords] = useState("")
   const area = useRef<HTMLDivElement>(null)
   // The log follows its end only if it was there: someone reading further up is
@@ -39,7 +41,7 @@ export const Log = memo(function Log({ lines }: { lines: LogLine[] }) {
     const text = `${line.from} ${line.said}`.toLowerCase()
     return wanted.every((word) => text.includes(word))
   })
-  const last = shown.length ? shown[shown.length - 1].n : 0
+  const last = shown.at(-1)?.n ?? 0
 
   const view = () =>
     area.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
@@ -83,7 +85,7 @@ export const Log = memo(function Log({ lines }: { lines: LogLine[] }) {
             size="sm"
             value={level}
             // A second click on the one chosen would choose none: it stays.
-            onValueChange={(next) => next && setLevel(next)}
+            onValueChange={(next) => isLevel(next) && setLevel(next)}
             aria-label="Which lines to show"
           >
             {Object.keys(LEVELS).map((name) => (

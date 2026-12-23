@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
@@ -23,6 +24,12 @@ export default defineConfig({
     // One file of some 790 kB, most of it the chart. It is served from the machine
     // the browser is on, so splitting it up would save no one a wait.
     chunkSizeWarningLimit: 1000,
+  },
+  test: {
+    include: ["src/**/*.test.ts"],
+    // A zone where the clocks change, on days the tests name: a day of 23 or 25 hours
+    // is where a reckoning of days by 24 hours goes wrong.
+    env: { TZ: "Europe/Berlin" },
   },
   server: {
     // Hobo turns away a request under any name but its machine's, so the request is

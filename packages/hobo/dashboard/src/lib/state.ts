@@ -216,7 +216,37 @@ export type State = {
 }
 
 // As many lines of the log as the page holds: as many as Hobo does.
-const KEPT_LINES = 200
+export const KEPT_LINES = 200
+
+/** Whether a message of the stream, as read from its JSON, is parts of the state that the
+ * page can take: an object, its `now` a number and its `log` a list where they are sent,
+ * which `merge` itself relies on. What is in each part is not checked here: a part of a
+ * shape a panel did not expect is caught by that panel's `Guard`, and the rest is shown. */
+export function isNews(read: unknown): read is Partial<State> {
+  if (typeof read !== "object" || read === null || Array.isArray(read))
+    return false
+  const { now, log } = read as { now?: unknown; log?: unknown }
+  return (
+    (now === undefined || typeof now === "number") &&
+    (log === undefined || Array.isArray(log))
+  )
+}
+
+/** What the page shows after a message of the stream: the first of a stream (`whole`)
+ * holds everything, and is taken as it is. Each after it holds only the parts that
+ * changed, which take the place of the page's, and the lines the log has gained, which
+ * go after its own, up to `KEPT_LINES` of them. */
+export function merge(
+  old: State | null,
+  news: Partial<State>,
+  whole: boolean
+): State {
+  if (whole || !old) return news as State
+  const log = news.log?.length
+    ? [...old.log, ...news.log].slice(-KEPT_LINES)
+    : old.log
+  return { ...old, ...news, log }
+}
 
 // Hobo sends something at least every ten seconds (`QUIET_S` in `dashboard.py`). A
 // stream silent for much longer than that is taken as lost, though the browser still
@@ -273,16 +303,22 @@ export function useHobo(onRefused: () => void): {
           () => {}
         )
       }
-      stream.onmessage = (message) => {
-        let news: Partial<State>
+      stream.onmessage = (message: MessageEvent<string>) => {
+        let news: unknown
         try {
           news = JSON.parse(message.data)
-        } catch (error) {
+        } catch {
+          news = undefined // not JSON at all
+        }
+        if (!isNews(news)) {
           // What it held is not sent again until it changes, and the message after, of
           // the changes alone, is no whole to start from: one taken as the first left
           // every part empty. Opened anew a while later, as one the browser gave up on,
           // the stream begins with everything again.
-          console.error("Hobo sent what is not JSON:", error)
+          console.error(
+            "Hobo sent what the page cannot read:",
+            message.data.slice(0, 200)
+          )
           setLive(false)
           stream.close()
           shut = Date.now()
@@ -296,13 +332,7 @@ export function useHobo(onRefused: () => void): {
         const whole = first
         first = false
         if (news.now != null) setAhead(news.now - Date.now() / 1000)
-        setState((old) => {
-          if (whole || !old) return news as State
-          const log = news.log?.length
-            ? [...old.log, ...news.log].slice(-KEPT_LINES)
-            : old.log
-          return { ...old, ...news, log }
-        })
+        setState((old) => merge(old, news, whole))
       }
     }
     open()

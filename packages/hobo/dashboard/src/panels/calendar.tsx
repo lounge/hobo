@@ -1,56 +1,11 @@
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Tip } from "@/components/tip"
+import { byDay } from "@/lib/agenda"
 import { hhmm, moment } from "@/lib/format"
+import { keyed } from "@/lib/keys"
 import type { CalendarEvent, State } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 import { Empty, Panel } from "./panel"
-
-// The days shown, from today: the copy Hobo keeps (`COMING_DAYS` in `calendars.py`).
-const DAYS = 7
-
-type Day = { key: number; label: string; events: CalendarEvent[] }
-
-/** Midnight of the day a moment is in, by this browser's clock, in milliseconds. */
-function midnight(ms: number) {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-}
-
-/** The coming days that have something in them, each with its events: one all day on
- * each of its days, first; another on the day it begins, or today if it began before. */
-function byDay(events: CalendarEvent[], now: number): Day[] {
-  const today = midnight(now * 1000)
-  const days: Day[] = []
-  for (let n = 0; n < DAYS; n++) {
-    // By the calendar and not by 24 hours: the day the clocks change is 23 or 25 long.
-    const start = new Date(today).setDate(new Date(today).getDate() + n)
-    const end = new Date(start).setDate(new Date(start).getDate() + 1)
-    const on = events.filter((e) => {
-      const [from, to] = [e.start * 1000, e.end * 1000]
-      if (from >= end || (to <= start && from < start)) return false
-      return e.all_day || from >= start || n === 0
-    })
-    if (!on.length) continue
-    on.sort(
-      (a, b) =>
-        Number(b.all_day) - Number(a.all_day) ||
-        a.start - b.start ||
-        a.title.localeCompare(b.title)
-    )
-    const date = new Date(start).toLocaleDateString([], {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-    })
-    const near = n === 0 ? "Today · " : n === 1 ? "Tomorrow · " : ""
-    days.push({ key: start, label: near + date, events: on })
-  }
-  return days
-}
 
 /** How long ago the copy was read: "read 3 min ago". */
 function readAgo(read: number, now: number) {
@@ -96,15 +51,13 @@ export function Calendar({
                 {day.label}
               </h3>
               <ul className="grid gap-0.5">
-                {day.events.map((e) => (
-                  // By what it is, not where: a row that moved up kept the tooltip of
-                  // the one that was there before.
-                  <OneEvent
-                    key={`${e.calendar} ${e.start} ${e.title}`}
-                    event={e}
-                    first={day.key}
-                    now={now}
-                  />
+                {keyed(day.events, (e) => [
+                  e.calendar,
+                  e.start,
+                  e.end,
+                  e.title,
+                ]).map(({ key, item }) => (
+                  <OneEvent key={key} event={item} first={day.key} now={now} />
                 ))}
               </ul>
             </section>
@@ -124,7 +77,8 @@ function when(e: CalendarEvent, first: number) {
   return e.end > e.start ? `${hhmm(e.start)}–${hhmm(e.end)}` : hhmm(e.start)
 }
 
-/** A row, and, pointed at or tabbed to, when it is in full, where, and its notes. */
+/** A row, and, pointed at, tapped or tabbed to, when it is in full, where, and its
+ * notes. What goes on now is said so, not by its colour alone. */
 function OneEvent({
   event: e,
   first,
@@ -137,31 +91,9 @@ function OneEvent({
   const going = !e.all_day && e.start <= now && now < e.end
   const over = !e.all_day && e.end <= now
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <li
-          tabIndex={0}
-          className={cn(
-            "flex items-baseline gap-2 rounded-sm border-l-2 py-0.5 pl-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-            going ? "border-highlight" : "border-transparent",
-            over && "text-muted-foreground"
-          )}
-        >
-          <span
-            className={cn(
-              "w-24 shrink-0 text-xs tabular-nums",
-              going ? "font-medium text-highlight" : "text-muted-foreground"
-            )}
-          >
-            {when(e, first)}
-          </span>
-          <span className="min-w-0 truncate">{e.title}</span>
-          <span className="ml-auto max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
-            {e.calendar}
-          </span>
-        </li>
-      </TooltipTrigger>
-      <TooltipContent side="right" className="max-w-xs">
+    <Tip
+      className="max-w-xs"
+      tip={
         <div className="grid gap-1">
           <p className="font-medium">{e.title}</p>
           <p className="opacity-70">
@@ -176,7 +108,30 @@ function OneEvent({
             <p className="line-clamp-6 whitespace-pre-line">{e.notes}</p>
           )}
         </div>
-      </TooltipContent>
-    </Tooltip>
+      }
+    >
+      <li
+        tabIndex={0}
+        className={cn(
+          "flex cursor-default items-baseline gap-2 rounded-sm border-l-2 py-0.5 pl-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          going ? "border-highlight" : "border-transparent",
+          over && "text-muted-foreground"
+        )}
+      >
+        <span
+          className={cn(
+            "w-24 shrink-0 text-xs tabular-nums",
+            going ? "font-medium text-highlight" : "text-muted-foreground"
+          )}
+        >
+          {/* Going on now said in words, as the cyan beside it does not to all. */}
+          {going ? `now–${hhmm(e.end)}` : when(e, first)}
+        </span>
+        <span className="min-w-0 truncate">{e.title}</span>
+        <span className="ml-auto max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
+          {e.calendar}
+        </span>
+      </li>
+    </Tip>
   )
 }

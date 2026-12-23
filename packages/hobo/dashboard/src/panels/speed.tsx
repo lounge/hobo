@@ -17,7 +17,7 @@ import {
   ChartTooltip,
   type ChartConfig,
 } from "@/components/ui/chart"
-import { clock, hhmm, median, ms } from "@/lib/format"
+import { clock, firstWord, hhmm, median, ms } from "@/lib/format"
 import type { Turn } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
@@ -158,7 +158,7 @@ export const Speed = memo(function Speed({ turns }: { turns: Turn[] }) {
     .filter((t) => !t.chat)
     .slice(0, narrow ? ON_A_PHONE : undefined)
     .map((t) => {
-      const first = Math.max(t.stt_ms, t.first_audio_ms ?? t.total_ms)
+      const first = firstWord(t)
       return {
         at: t.at,
         heard: t.heard,
@@ -170,7 +170,8 @@ export const Speed = memo(function Speed({ turns }: { turns: Turn[] }) {
     })
     .reverse()
   const typical = median(points.map((p) => p.first))
-  if (points.length < 2 || typical == null) return null
+  const latest = points.at(-1)
+  if (points.length < 2 || typical == null || !latest) return null
   return (
     <Card className="min-w-0 shadow-none [--card-spacing:--spacing(5)]">
       <CardContent className="grid gap-4">
@@ -183,7 +184,7 @@ export const Speed = memo(function Speed({ turns }: { turns: Turn[] }) {
               {ms(typical)}
             </div>
           </div>
-          <Figure label="latest">{ms(points[points.length - 1].first)}</Figure>
+          <Figure label="latest">{ms(latest.first)}</Figure>
           <Figure label="slowest">
             {ms(Math.max(...points.map((p) => p.first)))}
           </Figure>

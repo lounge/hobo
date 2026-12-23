@@ -1,3 +1,5 @@
+import type { Turn } from "./state"
+
 /** The time of day of a moment in seconds since 1970. */
 export const clock = (at: number) =>
   new Date(at * 1000).toLocaleTimeString([], { hour12: false })
@@ -28,12 +30,15 @@ export const moment = (at: number) =>
     hour12: false,
   })
 
+/** Midnight of the day a moment in seconds since 1970 is in, by this browser's clock,
+ * in milliseconds. */
+export function midnight(at: number) {
+  const d = new Date(at * 1000)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+}
+
 /** Which day a moment is, seen from `now`: today, tomorrow, or its weekday. */
 export function day(at: number, now: number) {
-  const midnight = (seconds: number) => {
-    const d = new Date(seconds * 1000)
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  }
   // Rounded: the day the clocks change is 23 or 25 hours long.
   const ahead = Math.round((midnight(at) - midnight(now)) / 86_400_000)
   if (ahead === 0) return "today"
@@ -55,5 +60,17 @@ export function median(numbers: (number | null)[]) {
   const sorted = numbers
     .filter((n): n is number => n != null)
     .sort((a, b) => a - b)
-  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null
+  return sorted[Math.floor(sorted.length / 2)] ?? null
+}
+
+/** How long a turn took from the end of what was said to its first spoken word: the
+ * figure the Turns panel shows, its bar, and the chart, which drew it three ways. A turn
+ * that said nothing, or one from the Telegram chat, which speaks no word, counts whole.
+ *
+ * Never less than the hearing of it, which its bar draws first and the rest after: both
+ * count from the end of speech (`_respond_inner` in `pipeline.py`), and nothing is said
+ * before it is heard, but a turn kept from an older Hobo, or a line of `turns.jsonl` put
+ * right by hand, would otherwise draw a part of less than nothing. */
+export function firstWord(turn: Turn) {
+  return Math.max(turn.stt_ms, turn.first_audio_ms ?? turn.total_ms)
 }
