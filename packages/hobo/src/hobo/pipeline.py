@@ -218,9 +218,11 @@ class Engine:
 
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to, nor anything else
-        answered (`chat`)."""
+        answered (`chat`), nor a timer's command being done: each asks the model, which
+        `Keeper` reloads only while this is so."""
         return (all(s.status()["doing"] == "idle" for s in self.sessions.values())
-                and not (self.chat and self.chat.busy()))
+                and not (self.chat and self.chat.busy())
+                and not (self.timers and self.timers.busy()))
 
 
 class Phase(Enum):

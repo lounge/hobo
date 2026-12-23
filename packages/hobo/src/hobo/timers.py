@@ -249,7 +249,13 @@ class Timers:
         # Those that could not be rung, and when (time.monotonic()): see `RETRY_S`.
         self._unrung: dict[Timer, float] = {}
         self._connected = 0  # how many times a bindle has connected (`retry`)
+        self._doing = 0  # the commands being done now, each asking the model (`busy`)
         self._load()
+
+    def busy(self) -> bool:
+        """A timer's command is being done, by the model: for `Engine.idle`, so that the
+        model is not reloaded under it."""
+        return self._doing > 0
 
     def _load(self) -> None:
         if not self.path or not self.path.exists():
@@ -339,6 +345,7 @@ class Timers:
         # A timer set from here would be the command putting itself off for ever, so
         # `set_timer` refuses while this is on.
         on = doing.set(True)
+        self._doing += 1
         try:
             # By an assistant of its own: it is no part of any bindle's conversation.
             # "Turn off the lights in ten minutes" still means those of the room it was
@@ -353,6 +360,7 @@ class Timers:
             return could_not
         finally:
             doing.reset(on)
+            self._doing -= 1
         done = [call.name for call in turn.calls if call.ok]
         # Nor does one that got set all the same count as the command done.
         if done and len(done) == len(turn.calls) and "set_timer" not in done:

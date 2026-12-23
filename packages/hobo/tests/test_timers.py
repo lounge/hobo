@@ -589,6 +589,21 @@ async def test_what_a_timer_was_set_to_do_is_done_without_a_word_and_without_a_b
     assert await engine.timers.ring(timer) is True and announced == []
 
 
+async def test_hobo_is_not_idle_while_a_timers_command_asks_the_model():
+    # Idle, the model could be reloaded under it (`Keeper`), and the command failed.
+    engine, _, _, _ = _doing()
+    seen = []
+
+    async def ask(text, **told):
+        seen.append(engine.idle())
+        return NS(reply="Done.", calls=[NS(name="set_lights", ok=True)])
+
+    engine.timers.reach(engine.sessions, lambda: NS(ask=ask, room=""))
+    assert engine.idle()
+    assert await engine.timers.ring(Timer(0, "kitchen", command="turn off the lights")) is True
+    assert seen == [False] and engine.idle()
+
+
 async def test_what_a_timer_was_set_to_do_is_done_for_the_room_it_was_said_in():
     # "Turn off the lights in ten minutes" names no room: it is the bindle's.
     engine, _, _, session = _doing()
