@@ -1,8 +1,9 @@
-# What holds the parts together, on every push and pull request: the Python tests and
-# ruff, the dashboard's page (and that its committed build is the one its source makes),
-# and the firmware, built for the board and run under QEMU against the real server, with
-# the protocol's shared cases (`protocol.cases`). On Linux: only the Messages tests need
-# the Mac (`osascript`), and they skip elsewhere.
+# What holds the parts together, on every push and pull request: the Python tests, ruff
+# and basedpyright; the dashboard's page, its lint and tests, and that its committed build
+# is the one its source makes; and the firmware, its turns built for the host and the board
+# built and run under QEMU against the real server, both with the protocol's shared cases
+# (`protocol.cases`). On Linux: only the Messages tests need the Mac (`osascript`), and they
+# skip elsewhere.
 name: CI
 
 on:
@@ -23,13 +24,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      # By its commit, as setup-uv is: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # By its commit: setup-uv moves no major tag (v8 on), so `@v10` named nothing.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff check
+      # Refuses what its baseline (.basedpyright/baseline.json) does not already have.
+      - run: uv run basedpyright
       - run: uv run pytest
 
   dashboard:
@@ -39,14 +43,16 @@ jobs:
       run:
         working-directory: packages/hobo/dashboard
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # By its commit, as setup-uv is: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: packages/hobo/dashboard/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build # typechecks first
       # Hobo serves the build in git, so that it runs without Node: it must be this one.
       - name: The committed build is the source's
@@ -64,7 +70,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      # By its commit, as setup-uv is: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # By its commit: setup-uv moves no major tag (v8 on), so `@v10` named nothing.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
@@ -74,9 +81,13 @@ jobs:
           . "$IDF_PATH/export.sh"
           cd firmware && idf.py build merge-bin
       - run: uv sync --locked
-      # The test skips where either is missing, which here would pass having tested nothing.
-      - name: ESP-IDF and its QEMU are there
-        run: uv run python -c "import sys; sys.path.insert(0, 'firmware'); import qemu; sys.exit(qemu.missing() or None)"
-      # Builds the firmware for QEMU itself (firmware/build-qemu), then runs the boards.
-      - name: Run under QEMU
-        run: uv run pytest -rs firmware/tests/test_firmware.py
+      # The tests skip where these are missing, which here would pass having tested nothing:
+      # ESP-IDF and its QEMU, and a C compiler for the host test (test_firmware_on_host.py).
+      - name: ESP-IDF, its QEMU and a C compiler are there
+        run: |
+          uv run python -c "import sys; sys.path.insert(0, 'firmware'); import qemu; sys.exit(qemu.missing() or None)"
+          command -v cc
+      # Builds the firmware for QEMU itself (firmware/build-qemu), then runs the boards; and
+      # the board's turns built for the host, and the constants held to the Python side.
+      - name: Run on the host and under QEMU
+        run: uv run pytest -rs firmware/tests
