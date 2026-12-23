@@ -8,6 +8,8 @@
 
 #define MIC_RATE 16000
 #define MIC_FRAME_SAMPLES 1280  // 80 ms: protocol.MIC_FRAME_SAMPLES, the wake word's step
+// A frame, and the most the bindle sends at a time (link.c).
+#define MIC_FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))
 
 // Get the microphone and the speaker going. At startup, before the others.
 void sound_start(void);

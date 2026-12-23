@@ -25,8 +25,6 @@
 
 static const char *TAG = "stand-in";
 
-#define FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))
-
 typedef enum { SAY_WAKE, SAY_COMMAND } said_t;
 
 extern const uint8_t wake_start[] asm("_binary_wake_pcm_start");
@@ -117,10 +115,10 @@ void sound_listen(int16_t frame[MIC_FRAME_SAMPLES]) {
     // Every frame a whole one, as the microphone's are, the last filled out with quiet:
     // Hobo hears a command end by the quiet after it, counted in samples, and a short frame
     // would leave it a frame behind.
-    memset(frame, 0, FRAME_BYTES);
-    for (size_t filled = 0; s_saying && filled < FRAME_BYTES;) {
+    memset(frame, 0, MIC_FRAME_BYTES);
+    for (size_t filled = 0; s_saying && filled < MIC_FRAME_BYTES;) {
         size_t left = s_said - s_saying;
-        size_t taken = left < FRAME_BYTES - filled ? left : FRAME_BYTES - filled;
+        size_t taken = left < MIC_FRAME_BYTES - filled ? left : MIC_FRAME_BYTES - filled;
         memcpy((uint8_t *)frame + filled, s_saying, taken);
         filled += taken;
         s_saying += taken;

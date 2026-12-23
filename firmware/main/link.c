@@ -61,10 +61,9 @@ and ESP-IDF keeps what it says. Delete it and build again."
 // board deaf for two minutes after Hobo went away without closing.
 #define PING_EVERY_S 20
 #define PONG_WAIT_S 20
-#define FRAME_BYTES (MIC_FRAME_SAMPLES * sizeof(int16_t))  // the most the bindle says at a time
 #define FRAME_MS (MIC_FRAME_SAMPLES * 1000 / MIC_RATE)
 // As WAIT counts on: a frame, with what TLS adds to it, fits once lwIP takes any of it.
-_Static_assert(FRAME_BYTES + 64 <= CONFIG_LWIP_TCP_SND_BUF_DEFAULT / 2,
+_Static_assert(MIC_FRAME_BYTES + 64 <= CONFIG_LWIP_TCP_SND_BUF_DEFAULT / 2,
                "a frame no longer fits in lwIP's buffer once it takes any: see WAIT in link.c");
 // What the bindle has said and the sender has not yet sent, in the order it said it, in a
 // ring buffer in PSRAM. It is empty but while the network holds a send up, as Wi-Fi does now
@@ -84,7 +83,7 @@ _Static_assert(FRAME_BYTES + 64 <= CONFIG_LWIP_TCP_SND_BUF_DEFAULT / 2,
 #define ITEM_BYTES(length) ((((sizeof(outgoing_t) + (length)) + 3) & ~(size_t)3) + 8)
 // A frame more than audio takes at most: a ring buffer that keeps each item whole leaves its
 // end unused when the next does not fit there.
-#define OUTBOX_BYTES ((OUTBOX_AUDIO + 1) * ITEM_BYTES(FRAME_BYTES) + KEPT_FOR_MESSAGES)
+#define OUTBOX_BYTES ((OUTBOX_AUDIO + 1) * ITEM_BYTES(MIC_FRAME_BYTES) + KEPT_FOR_MESSAGES)
 // The sender's task: TLS runs in it, as it encrypts what it sends.
 #define SENDER_STACK 8192
 // As the WebSocket's task: the link's two, below the sound's (audio.c), above the bindle's.
@@ -404,7 +403,7 @@ static bool say(const void *data, size_t length, bool audio) {
     if (!esp_websocket_client_is_connected(s_client)) {
         return false;  // nothing to send it on: LINK_LOST is on its way, or has come
     }
-    if (length > FRAME_BYTES) {
+    if (length > MIC_FRAME_BYTES) {
         ESP_LOGE(TAG, "too long to send to Hobo: %u bytes", (unsigned)length);
         return false;
     }
