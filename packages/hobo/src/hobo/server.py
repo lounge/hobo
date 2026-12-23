@@ -141,8 +141,11 @@ async def _greeted(ws, door: Door, address: str) -> dict | None:
                     address or "an unknown address")
         async with door.trying.held(address):
             await slowly()
-    await ws.send(encode(Msg.ERROR, message="not authorized"))
-    await ws.close(1008, "not authorized")
+    try:
+        await ws.send(encode(Msg.ERROR, message="not authorized"))
+        await ws.close(1008, "not authorized")
+    except ConnectionClosed:
+        pass  # gone before it was told why: a traceback at ERROR for nothing
     return None
 
 
@@ -170,7 +173,11 @@ async def handle(ws, engine: Engine, door: Door | None = None,
     session = Session(engine, ws.send, name, camera=bool(hello.get("camera")), room=room,
                       wake_word=wake_word if isinstance(wake_word, str) else "",
                       played=hello.get("played") is True)
-    await ws.send(encode(Msg.READY))
+    try:
+        await ws.send(encode(Msg.READY))
+    except ConnectionClosed:  # as above: no traceback for a bindle that went at once
+        log.info("[%s] went before it was told it was let in", name)
+        return
     log.info("[%s] connected%s%s", name, f", in {room}" if room else "",
              f" ([rooms]: it says {said or 'none'})" if room != said else "")
     replaced = engine.sessions.get(name)

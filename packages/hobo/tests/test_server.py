@@ -50,11 +50,30 @@ class FakeSocket:
         return await self.recv()
 
 
+class HungUp(FakeSocket):
+    """A client that has gone once it has said its hello: what is sent to it fails."""
+
+    async def send(self, message):
+        raise ConnectionClosedError(None, None)
+
+
 def _engine(token=""):
     cfg = Config()
     cfg.server.token = token
     return Engine(cfg=cfg, stt=NS(), tts=NS(), new_endpointer=lambda: None,
                   new_assistant=lambda: NS())
+
+
+@pytest.mark.parametrize("token", ["hemlig-nyckel-åäö", "wrong"])
+async def test_a_client_that_hangs_up_after_its_hello_is_no_error(token, monkeypatch, caplog):
+    # Neither the refusal nor `ready` was sent within a handler of a closed connection: a
+    # traceback at ERROR, for a client that had hung up.
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0)
+    ws = HungUp(encode(Msg.HELLO, id="mac", token=token))
+    engine = _engine("hemlig-nyckel-åäö")
+    await handle(ws, engine)
+    assert "mac" not in engine.sessions
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
 async def test_a_bindle_with_the_token_is_welcomed():
