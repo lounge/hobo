@@ -185,6 +185,30 @@ def test_half_an_authority_is_made_anew(tmp_path, caplog):
     assert "every device must be given" in caplog.text
 
 
+def test_a_signer_left_alone_is_not_replaced(tmp_path):
+    # hobo-ca.pem moved out to send to a phone: a new authority was made, and every phone
+    # and board was to be set up again.
+    tls.server_context(tmp_path, ["localhost"])
+    signer = (tmp_path / tls.SIGNER_FILE).read_bytes()
+    made = (tmp_path / tls.CA_FILE).read_bytes()
+    (tmp_path / tls.CA_FILE).unlink()
+    with pytest.raises(SystemExit, match="put it back"):
+        tls.server_context(tmp_path, ["localhost"])
+    assert (tmp_path / tls.SIGNER_FILE).read_bytes() == signer
+    (tmp_path / tls.CA_FILE).write_bytes(made)
+    tls.server_context(tmp_path, ["localhost"])  # and put back, it is the one
+
+
+def test_an_authority_put_back_that_is_not_the_signers_is_refused(tmp_path):
+    tls.server_context(tmp_path, ["localhost"])
+    other = tmp_path / "other"
+    other.mkdir()
+    tls.server_context(other, ["localhost"])
+    (tmp_path / tls.CA_FILE).write_bytes((other / tls.CA_FILE).read_bytes())
+    with pytest.raises(SystemExit, match="is not the authority that made"):
+        tls.server_context(tmp_path, ["localhost"])
+
+
 def test_only_names_of_the_home_go_in_the_certificate(caplog):
     for name in ("localhost", "kitchen.local", "mac.lan", "nas.home.arpa", "192.168.0.20",
                  "10.1.2.3", "100.101.102.103", "fd00::1", "::1", "MAC.LOCAL."):

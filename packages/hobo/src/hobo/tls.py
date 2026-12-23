@@ -30,11 +30,12 @@ from pathlib import Path
 
 import ifaddr
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from .config import write_private
+from .config import ConfigError, write_private
 
 log = logging.getLogger(__name__)
 
@@ -156,14 +157,33 @@ def _signer(directory: Path, names: list[str] | tuple[str, ...] = ()
     """The signer, made with a new authority if there is none, or half of one, which may
     vouch for the addresses among `names` too."""
     ca, signer = directory / CA_FILE, directory / SIGNER_FILE
+    if signer.exists() and not ca.exists():
+        # The authority cannot be made again from the signer: its key was never kept. A
+        # new one was made in its place, and every phone and board was to be set up again,
+        # for a file moved out to send to a phone.
+        raise ConfigError(f"{ca} is missing beside {signer}: put it back (it is no secret, "
+                          "and any copy of it will do, one sent to a phone too). To make a "
+                          f"new authority instead, which every device must be given, move "
+                          f"{signer} out as well.")
     if ca.exists() and signer.exists():
         held = signer.read_bytes()
         key = serialization.load_pem_private_key(held, None)
-        assert isinstance(key, ec.EllipticCurvePrivateKey)
-        return x509.load_pem_x509_certificate(held), key
-    if ca.exists() or signer.exists():
-        log.warning("%s or %s is missing: making a new pair, which every device must be "
-                    "given in place of the old", ca, signer)
+        if not isinstance(key, ec.EllipticCurvePrivateKey):  # not an assert: -O skips it
+            raise ConfigError(f"{signer} holds no key of Hobo's signer: move {signer} and "
+                              f"{ca} out to make a new authority, which every device must "
+                              "be given.")
+        held_signer = x509.load_pem_x509_certificate(held)
+        root = x509.load_pem_x509_certificate(ca.read_bytes())
+        try:
+            held_signer.verify_directly_issued_by(root)
+        except (ValueError, TypeError, InvalidSignature):
+            raise ConfigError(f"{ca} is not the authority that made {signer}: put back the "
+                              "one devices were given, or move both out to make a new "
+                              "authority, which every device must be given.") from None
+        return held_signer, key
+    if ca.exists():
+        log.warning("%s is missing: making a new pair, which every device must be given in "
+                    "place of the old", signer)
     return _make_authority(directory, names)
 
 
@@ -171,7 +191,7 @@ def vouches_for(directory: Path, name: str) -> bool | None:
     """Whether Hobo's signer in `directory` may vouch for `name`, a name or an address: a
     certificate for any other is refused by every device that trusts Hobo's authority.
     None while there is no signer there to tell by, or half of one: Hobo makes a new pair
-    as it next starts (`_signer`)."""
+    as it next starts, or refuses to while the signer is there alone (`_signer`)."""
     if not (directory / CA_FILE).exists():
         return None
     try:
