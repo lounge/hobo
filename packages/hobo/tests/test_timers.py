@@ -943,6 +943,22 @@ async def test_one_the_clocks_skip_is_listed_and_cancelled_by_its_own_time(stock
     utterance.set("")
 
 
+async def test_the_workday_alarm_is_the_one_on_weekdays():
+    # "Workday" was taken for its name, and none was found.
+    timers, _ = _timers()
+    utterance.set("set an alarm for 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("set an alarm for 9 every weekend")
+    await timers.set_timer(at="9", repeat="weekends")
+    for said in ("cancel the workday alarm", "cancel the weekday alarm"):
+        utterance.set(said)
+        answer = await timers.cancel_timer(name=said.removeprefix("cancel the "))
+        assert answer.startswith("OK") and [t.days for t in timers.timers] == [[5, 6]]
+        utterance.set("set an alarm for 7 on weekdays")
+        await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("")
+
+
 async def test_one_that_comes_back_and_was_missed_is_not_rung_late():
     timers, clock = _timers()
     rang = []

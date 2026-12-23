@@ -633,7 +633,11 @@ class Timers:
                 and set_for[1] == int(clock[4] or 0)
                 and (not whole or set_for[0] == hour)
                 and (not half or (set_for[0] >= 12) == (half[1] == "p")))]
-        if days := repeats_said(words):
+        # Or the days it is for, said of it: "the weekday alarm", "the workday one".
+        of_days = sorted({*(WEEKDAYS if re.search(r"\b(week ?days?|work ?days?)\b", words)
+                            else []),
+                          *(WEEKENDS if re.search(r"\bweek ?ends?\b", words) else [])})
+        if days := repeats_said(words) or of_days:
             found = [t for t in found if t.days == days]
         elif on := day_names(words, whole=True):
             # Or a day it rings on, once or not: "the Sunday reminder" was none that was set,
@@ -644,7 +648,8 @@ class Timers:
         rest = HOUR.sub(" ", re.sub(
             r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
             r"one|called|named|call(ed)? it|name(d)? it|"
-            r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days|week ?ends|day|"
+            r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days?|week ?ends?|"
+            r"work ?days?|day|"
             r"(mon|tues|wednes|thurs|fri|satur|sun)days?)\b",
             " ", words))
         if rest := "".join(re.findall(r"[a-z0-9]+", rest)):
