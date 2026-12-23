@@ -15,7 +15,6 @@ there and needs no Node to run.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import ipaddress
 import json
 import logging
@@ -29,6 +28,7 @@ from aiohttp import web
 
 from .logins import COOKIE_DAYS, Logins
 from .tls import local_name
+from .tokens import Trying, same_token, slowly
 
 if TYPE_CHECKING:
     import ssl
@@ -70,11 +70,6 @@ LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 # `__Host-`: a browser takes it only over HTTPS and from this name itself, so a page on
 # another machine of the home cannot set one of its own for Hobo's.
 COOKIE = "__Host-hobo"
-# A wrong token is answered after this, and no other from that address is taken
-# meanwhile: one at a time, and slowly. One given while another is tried is answered at
-# once, and not looked at, or tokens tried side by side would each be told at once whether
-# they were right, and those waiting their turn be kept, each with what it sent, without end.
-WRONG_S = 1.0
 # The most a request may send: the token, in a line of JSON.
 MOST_SENT = 4096
 # How long the token may take to arrive. A line of JSON takes a moment; one sent more
@@ -191,7 +186,7 @@ class Dashboard:
         # The addresses a token given by is being looked at, or a wrong one answered: one
         # at a time from each. One at a time in all, a page anywhere that sent wrong ones
         # kept the owner's own browser out.
-        self._trying: set[str] = set()
+        self._trying = Trying()
         self.recent = Recent()
         self.started = time.time()
         self._runner: web.AppRunner | None = None
@@ -527,11 +522,9 @@ class Dashboard:
     async def _check_token(self, given: object, address: str = "") -> None:
         """Raises unless `given` is Hobo's token; slowly, if it is another, and said in
         the log with the `address` it came from."""
-        token = self.engine.cfg.server.token.encode("utf-8", "surrogatepass")
-        if not (token and isinstance(given, str) and hmac.compare_digest(
-                given.encode("utf-8", "surrogatepass"), token)):
+        if not same_token(given, self.engine.cfg.server.token):
             log.warning("dashboard: a wrong token, from %s", address or "an unknown address")
-            await asyncio.sleep(WRONG_S)
+            await slowly()
             raise web.HTTPUnauthorized(text="That is not Hobo's token.")
 
     async def _login(self, request: web.Request) -> web.Response:
@@ -549,11 +542,8 @@ class Dashboard:
         if address in self._trying:
             raise web.HTTPTooManyRequests(text="Another token is being tried: try again in a "
                                                "moment.")
-        self._trying.add(address)
-        try:
+        async with self._trying.held(address):
             await self._check_token(given, address)
-        finally:
-            self._trying.discard(address)
         cookie = self.logins.add(self.engine.cfg.server.token, address,
                                  request.headers.get("User-Agent", ""))
         response = web.Response(status=204)

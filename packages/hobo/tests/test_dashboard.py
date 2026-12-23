@@ -732,7 +732,7 @@ async def test_the_token_lets_a_browser_in_without_being_given_back(secured):
 
 
 async def test_a_wrong_token_lets_nothing_in_and_is_answered_slowly(secured, monkeypatch):
-    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.1)
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0.1)
     _, ask = await secured(_engine(FakeAssistant("")))
     for guess in ("guess", "not-for-a-screen ", "åäö"):
         started = time.monotonic()
@@ -775,13 +775,13 @@ async def test_tokens_tried_side_by_side_are_not_looked_at_nor_kept_waiting(secu
     # Each would otherwise be told at once whether it was right, and wait its turn for the
     # wrong answer with all it sent kept meanwhile: any machine on the network could fill
     # Hobo's memory with them.
-    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.2)
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0.5)
     _, ask = await secured(_engine(FakeAssistant("")))
     started = time.monotonic()
     answers = await asyncio.gather(*(ask("/login", "POST", json={"token": guess})
                                      for guess in ("guess", "not-for-a-screen ", "åäö")))
     assert sorted(status for status, _, _ in answers) == [401, 429, 429]
-    assert time.monotonic() - started < 0.4  # none waited behind another
+    assert time.monotonic() - started < 1  # none waited behind another, which is 1.5 s
     assert all("Set-Cookie" not in headers for _, headers, _ in answers)
     assert (await ask("/login", "POST", json={"token": "not-for-a-screen"}))[0] == 204
     # Nor is more taken in than a token needs.
@@ -793,7 +793,7 @@ async def test_a_wrong_token_keeps_out_no_other_address_and_is_logged(monkeypatc
                                                                       tmp_path):
     # Answered one at a time in all, a page anywhere that sent wrong ones kept the owner's
     # own browser out, and nothing said so.
-    monkeypatch.setattr(dashboard_module, "WRONG_S", 0.2)
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0.2)
     dashboard = Dashboard(_engine(FakeAssistant("")), HOME, 0, tls=object(),
                           logins=Logins(tmp_path / "logins.json"))
 

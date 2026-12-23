@@ -65,7 +65,7 @@ async def test_a_bindle_with_the_token_is_welcomed():
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    monkeypatch.setattr(server, "WRONG_S", 0.0)
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0.0)
 
 
 async def test_a_wrong_or_missing_token_is_turned_away():
@@ -140,13 +140,13 @@ async def test_while_a_wrong_token_is_answered_no_other_from_there_is_looked_at(
         monkeypatch, caplog):
     # Not even the right one: tried side by side, each would be told at once whether it
     # was. Turned back as a busy line, not as a wrong token, which a bindle takes as final.
-    monkeypatch.setattr(server, "WRONG_S", 0.2)
+    monkeypatch.setattr("hobo.tokens.WRONG_S", 0.2)
     engine = _engine("secret")
     door = Door(engine.cfg.server)
     with caplog.at_level(logging.WARNING, logger="hobo"):
         wrong = asyncio.create_task(handle(_hello("mac", "guess", "10.0.0.66"), engine, door))
         async with asyncio.timeout(2):
-            while not door.trying:
+            while "10.0.0.66" not in door.trying:
                 await asyncio.sleep(0)
         for token in ("another guess", "secret"):
             ws = _hello("mac", token, "10.0.0.66")

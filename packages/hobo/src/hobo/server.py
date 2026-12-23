@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hmac
 import logging
 import math
 import ssl
@@ -24,14 +23,12 @@ from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
 from .pipeline import Engine, Session, TurnedAway
 from .tls import beyond_this_machine
+from .tokens import Trying, same_token, slowly
 
 log = logging.getLogger("hobo")
 # A token shorter than this is warned of when Hobo listens beyond this machine: anyone
 # on the network may try one token after another.
 SHORT_TOKEN = 16
-# A wrong token is answered after this, and no other from that address looked at
-# meanwhile: one at a time, and slowly (`Door`).
-WRONG_S = 1.0
 # How many may be connected at once without having said hello: in all, and from any one
 # address. Each may send a message as long as a picture (`listen`'s max_size) before it
 # does: whoever reaches the port could fill Hobo's memory with them. Counted in all
@@ -46,15 +43,6 @@ FULL_SAID_EVERY_S = 60.0
 SHOWN_ID = 63
 # Before a job that runs for as long as Hobo does is started again, once it has failed.
 RESTART_S = 10.0
-
-
-def _same(given: str, token: str) -> bool:
-    # Compared as bytes: compare_digest refuses text that is not plain ASCII. JSON can
-    # carry a lone surrogate, which plain UTF-8 cannot encode; it is just a wrong token.
-    def as_bytes(s: str) -> bytes:
-        return s.encode("utf-8", "surrogatepass")
-
-    return hmac.compare_digest(as_bytes(given), as_bytes(token))
 
 
 class Door:
@@ -85,7 +73,7 @@ class Door:
         self.turned_away = {} if turned_away is None else turned_away
         # Connected, and not yet let in or turned away: by address, and in all.
         self.unknown: dict[str, int] = {}
-        self.trying: set[str] = set()  # the addresses whose wrong token is being answered
+        self.trying = Trying()  # the addresses whose wrong token is being answered
         self._full_said = -math.inf  # when it was last logged that the door was full
 
     def enter(self, address: str) -> bool:
@@ -109,7 +97,7 @@ class Door:
     def lets_in(self, bindle: str, given: str, address: str = "") -> bool:
         """Whether a hello as `bindle` with the token `given`, from `address`, is let in."""
         if own := self.own_tokens().get(bindle):
-            if _same(given, own):
+            if same_token(given, own):
                 self.turned_away.pop(bindle, None)
                 return True
             before = self.turned_away.get(bindle)
@@ -117,7 +105,7 @@ class Door:
                                                   before.times + 1 if before else 1)
             return False
         token = str(self.cfg.token)
-        return not token or _same(given, token)
+        return not token or same_token(given, token)
 
 
 def _as_said(bindle: str) -> str:
@@ -151,11 +139,8 @@ async def _greeted(ws, door: Door, address: str) -> dict | None:
     if kind is Msg.HELLO:
         log.warning("[%s] turned away: a wrong token, from %s", _as_said(bindle),
                     address or "an unknown address")
-        door.trying.add(address)
-        try:
-            await asyncio.sleep(WRONG_S)
-        finally:
-            door.trying.discard(address)
+        async with door.trying.held(address):
+            await slowly()
     await ws.send(encode(Msg.ERROR, message="not authorized"))
     await ws.close(1008, "not authorized")
     return None
