@@ -245,7 +245,9 @@ def load_config() -> Config:
         raise ConfigError(f"[{BINDLES}] in {d / 'config.toml'} holds the bindles' own "
                           f"tokens, which go in {d / 'secrets.toml'} (not in git): move "
                           "them there.")
-    _own_tokens(secrets.get(BINDLES, {}), d / "secrets.toml")
+    # Kept as last read (`bindle_tokens`): a secrets.toml broken before any bindle had
+    # connected turned every board away, which the fallback is there to keep from.
+    _tokens_read[d / "secrets.toml"] = _own_tokens(secrets.get(BINDLES, {}), d / "secrets.toml")
 
     def section(cls, name: str):
         values = {}

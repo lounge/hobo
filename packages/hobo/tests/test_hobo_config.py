@@ -108,6 +108,17 @@ def test_a_secrets_file_broken_while_hobo_runs_keeps_the_tokens_and_stops_nothin
         load_config()
 
 
+def test_the_tokens_read_as_hobo_starts_are_kept_for_a_file_broken_before_any_bindle(
+        tmp_path, monkeypatch):
+    # Read as Hobo started, they were not kept: a secrets.toml broken before a bindle had
+    # connected turned every board away, which is what the fallback is for.
+    from hobo.config import bindle_tokens
+    _files(tmp_path, monkeypatch, secrets='[bindles]\nkitchen = "its own"\n')
+    load_config()
+    (tmp_path / "secrets.toml").write_text('[bindles\nkitchen = "a new one"\n')
+    assert bindle_tokens() == {"kitchen": "its own"}
+
+
 @pytest.mark.parametrize("secrets, said", [
     ("[bindles]\nkitchen = 123\n", (r"\[bindles\] kitchen in .*secrets.toml is not in quotes: "
                                     r".*`hobo-bindle-token kitchen`")),
