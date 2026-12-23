@@ -43,7 +43,9 @@ _WEEKDAYS = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
 # The days the user may name. "Day after tomorrow" before "tomorrow", which it holds.
 DAY_WORDS = re.compile(rf"\b(?:(?:next|last)\s+)?(?:day after tomorrow|tomorrow|today|tonight|"
                        rf"yesterday|{_WEEKDAYS})\b", re.IGNORECASE)
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+# A month's name or its short form, whole: "3 maybe" and "3 marching" were dates.
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+          r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b")
 # A date as Whisper writes it: "the 3rd", "3rd of January", "January 3rd", "3 January".
 _DATE_SAID = re.compile(rf"\b(?:\d{{1,2}}(?:st|nd|rd|th)(?:\s+of)?(?:\s+{_MONTH})?|"
                         rf"\d{{1,2}}\s+{_MONTH}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?)"

@@ -74,6 +74,10 @@ def test_a_day_in_words(day, said, expected):
     ("friday", "what was on last Friday", date(2026, 12, 18)),
     # A year said is kept.
     ("2025-03-01", "what was on 1 March 2025", date(2025, 3, 1)),
+    ("2026-12-24", "what's on the 24th of dec", date(2026, 12, 24)),
+    # A word that begins as a month's name is no month: "3 maybe" was 3 January.
+    ("today", "am I free at 3 maybe", date(2026, 12, 21)),
+    ("today", "remind me at 4 marching band practice", date(2026, 12, 21)),
 ])
 def test_what_was_said_wins_over_the_model(day, said, expected):
     assert day_said(day, NOW, said)[0] == expected
