@@ -251,6 +251,8 @@ async def test_out_of_reach_is_said_once_and_back_once(monkeypatch, caplog, quic
     monkeypatch.setattr("hobo.tools.plejd.KEEPALIVE_SECONDS", 0)
     caplog.set_level(logging.INFO, "hobo.tools.plejd")
     plejd = _gone_silent()
+    notes: list[str] = []
+    plejd.reached = notes.append  # the home's note of it, on the dashboard
     keep_alive = asyncio.create_task(plejd._keep_alive())
 
     def said() -> list[str]:
@@ -269,6 +271,8 @@ async def test_out_of_reach_is_said_once_and_back_once(monkeypatch, caplog, quic
         "Plejd lights cannot be reached (out of reach); tried again every minute",
         "Plejd lights are back",
     ]
+    assert notes == ["the lights cannot be reached (out of reach); tried again every minute.",
+                     ""]
     assert plejd.connected and "Taklampa: on" in await Lights(plejd).get_lights("taklampa")
 
 

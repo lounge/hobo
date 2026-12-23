@@ -339,6 +339,9 @@ class Calendars:
         self._stale = False  # something was added: read it anew, as iCloud has it
         self._found: list[Calendar] | None = None  # all of the account's, once asked
         self._asking = asyncio.Lock()
+        # Told what went wrong at each read, "" for nothing: the home's note of it
+        # (`connect_home`), which kept a failure at startup after the calendar was read.
+        self.on_read: Callable[[str], object] = lambda failed: None
 
     async def _blocking(self, call: Callable, *args):
         return await asyncio.wait_for(asyncio.to_thread(call, *args), WAIT_S)
@@ -396,9 +399,11 @@ class Calendars:
             self.failed = trouble(e)
             self._failures += 1
             log.warning("could not read the calendar: %s", self.failed)
+            self.on_read(self.failed)
             return
         self.coming, self._span, self.read_at = events, (start, end), time.time()
         self.failed = f"Could not read {', '.join(failed)}." if failed else ""
+        self.on_read(self.failed)
 
     def _waits(self) -> float:
         """Seconds still to wait before the copy may be read again: 0 unless the last

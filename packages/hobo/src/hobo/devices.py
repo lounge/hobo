@@ -193,18 +193,21 @@ async def connect_home(cfg: Config) -> Home:
         try:
             site = load_site(config_dir())
         except (OSError, ValueError) as e:  # e.g. cut off half-way: carry on without Plejd
-            home.notes.append(f"Plejd: the saved site cannot be read ({e}); "
-                              "run `uv run hobo-plejd-setup` again.")
+            home.note("Plejd", f"the saved site cannot be read ({e}); run `uv run "
+                               "hobo-plejd-setup` again.")
             return
         if not site:
             return  # not set up; `uv run hobo-plejd-setup` does that
         try:
             client = systems["plejd"] = await PlejdClient.connect(site)
         except Exception as e:  # noqa: BLE001 - carry on without Plejd
-            home.notes.append(f"Plejd: could not start ({reason(e)}).")
+            home.note("Plejd", f"could not start ({reason(e)}).")
             return
+        # Said again as the keep-alive finds them lost or back: the note of "not in range"
+        # at startup stayed on the dashboard after it connected.
+        client.reached = lambda trouble: home.note("Plejd", trouble)
         if not client.connected:  # its lights stay known, and it keeps trying
-            home.notes.append("Plejd: no device in Bluetooth range yet.")
+            home.note("Plejd", "no device in Bluetooth range yet.")
 
     async def sonos() -> None:
         # Sonos has nothing to set up: the speakers are looked for whatever is found now,
@@ -230,16 +233,15 @@ async def connect_home(cfg: Config) -> Home:
             return
         home.calendar = Calendars(ICloud(icloud.user, icloud.password), icloud,
                                   clock=cfg.timers.clock)
+        # Said again at each read: a failure at startup stayed after the calendar was read.
+        home.calendar.on_read = lambda failed: home.note("Calendar", failed)
         # Read once now, for the dashboard and to say at the start what is wrong. The tools
         # are there whatever came of it: they ask again, as `run` does.
         try:
             await asyncio.wait_for(home.calendar.refresh(), 2 * WAIT_S)
         except TimeoutError:
-            home.notes.append("Calendar: iCloud did not answer in time; it is asked again "
-                              "in the background.")
-            return
-        if home.calendar.failed:
-            home.notes.append(f"Calendar: {home.calendar.failed}")
+            home.note("Calendar", "iCloud did not answer in time; it is asked again in the "
+                                  "background.")
 
     await asyncio.gather(hue(), plejd(), sonos(), calendar())
     home._clients = [systems[name] for name in ("hue", "plejd") if name in systems]

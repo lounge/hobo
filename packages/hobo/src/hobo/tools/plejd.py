@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 from .base import ToolError, reason
@@ -68,6 +68,9 @@ class PlejdClient:
         # until the keep-alive reaches the lights again, as Hue's are while its bridge is
         # away. Each one tried to connect, to the devices last seen at home, for 15 s.
         self._away = False
+        # Told what keeps the lights out of reach as they are lost, and "" as they are back:
+        # the home's note of it (`connect_home`), which said "not in range" for good.
+        self.reached: Callable[[str], object] = lambda trouble: None
 
     @classmethod
     async def connect(cls, site: dict) -> PlejdClient:
@@ -202,9 +205,12 @@ class PlejdClient:
                 reached, why = False, reason(e)
             if reached and self._away:
                 log.info("Plejd lights are back")
+                self.reached("")
             elif not reached and not self._away:
                 log.warning("Plejd lights cannot be reached (%s); tried again every minute",
                             why)
+                self.reached(f"the lights cannot be reached ({why}); tried again every "
+                             "minute.")
             self._away = not reached
 
     @contextlib.asynccontextmanager
