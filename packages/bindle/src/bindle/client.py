@@ -76,6 +76,13 @@ def in_the_clear_to_another_machine(url: str) -> bool:
         return True
 
 
+def _what(message: str | bytes) -> str:
+    """A message of Hobo's as the log names it: its audio by its length alone."""
+    if isinstance(message, bytes):
+        return f"audio ({len(message)} bytes)"
+    return f"message {message[:200]!r}"
+
+
 class TurnedAway(Exception):
     """Hobo will not take this bindle as it is set up, a wrong token being the one reason
     there is. Trying again would not change that: it tried every two seconds for ever."""
@@ -336,7 +343,17 @@ class Bindle:
                                          wake_word=model_name(self.cfg.wake_word), **has))
                     self._ws = ws
                     while True:
-                        await self._on_message(await self._receive(ws))
+                        message = await self._receive(ws)
+                        try:
+                            await self._on_message(message)
+                        except Exception:
+                            # A bug, not a lost link (`_send` keeps those from here): said
+                            # as one, with where it is. It was "connection to Hobo lost",
+                            # with no traceback. The link is made again all the same, which
+                            # puts the bindle back in a state it knows.
+                            log.exception("could not act on Hobo's %s; connecting again",
+                                          _what(message))
+                            break
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # any failure means: try again, unless turned away

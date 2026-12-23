@@ -320,6 +320,42 @@ async def test_a_turn_cut_off_by_the_connection_ends_and_the_next_one_works(monk
     await rig.stop()
 
 
+async def test_a_bug_in_acting_on_a_message_is_logged_as_one_and_the_link_made_again(
+        monkeypatch, caplog):
+    # It was "connection to Hobo lost (RuntimeError)", with no traceback to find it by.
+    monkeypatch.setattr("bindle.client.RECONNECT_SECONDS", 0.02)
+
+    async def first(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply()[:4], encode(Msg.PAUSE))  # a reply begun, and held
+
+    async def second(link):
+        await greet(link)
+        await command(link)
+        link.say(*reply("Back again."))
+
+    rig = Rig([WAKE, SPEECH], [first, second])
+
+    def broken():
+        raise RuntimeError("a bug")
+
+    rig.audio.pause = broken
+    caplog.set_level("INFO", "bindle")
+    await rig.turn()
+    [bug] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert bug.getMessage() == ("could not act on Hobo's message '{\"type\": \"pause\"}'; "
+                                "connecting again")
+    assert bug.exc_info and "a bug" in caplog.text
+    assert "connection to Hobo lost" not in caplog.text
+    # Back before the wake word is said again: one heard while connecting is not a turn.
+    await until(lambda: len(rig.links) == 2 and rig.bindle.state is State.IDLE)
+    rig.audio.say(WAKE, SPEECH)
+    await rig.turn()
+    assert rig.bindle.trouble is None and rig.audio.played[-1] == (b"Back again.", 24000)
+    await rig.stop()
+
+
 async def test_a_recording_is_not_used_up_before_hobo_is_there(monkeypatch):
     monkeypatch.setattr("bindle.client.RECONNECT_SECONDS", 0.02)
     # The wake word comes first in it, while Hobo is still starting.
