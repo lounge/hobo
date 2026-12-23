@@ -232,7 +232,18 @@ CASES = (
         Becomes("waiting"), Becomes("speaking"),
         hobo(Msg.STOP, listen=True, turn=TURN),
         sends(Msg.WAKE, follow_up=True),
-        Becomes("listening"),
+        Becomes("listening"), Shows("listening"),
+        hobo(Msg.IDLE, turn=TURN),
+        Becomes("idle"),
+    )),
+    Case("a stop that wants more said after a question listens for its answer", (
+        # Stopped as the question plays out: Hobo takes what follows as its answer
+        # (`Session.on_wake`), and the dashboard shows that. A board showed a command.
+        *_HEARD, *_replying(listen=True, asked=True, seconds=2.0),
+        Becomes("waiting"), Becomes("speaking"),
+        hobo(Msg.STOP, listen=True, turn=TURN),
+        sends(Msg.WAKE, follow_up=True),
+        Becomes("listening"), Shows("answer"),
         hobo(Msg.IDLE, turn=TURN),
         Becomes("idle"),
     )),

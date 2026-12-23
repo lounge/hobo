@@ -474,10 +474,13 @@ static bool on_message(const char *text) {
             // Hobo heard "stop". With `listen`, more than that: it wants the rest said
             // again, now that it is quiet.
             ESP_LOGI(TAG, "stopped");
+            // Stopped as a question played out, after its speak_end: what follows is its
+            // answer, as Hobo takes it (and the dashboard shows it), not a command.
+            bool asked = s_ending.on && s_ending.asked;
             hush();
             s_replied = true;  // it did answer; being cut off is no trouble
             if (is_set(m, "listen")) {
-                listen_on(false);
+                listen_on(asked);
             } else {
                 finish_turn(NULL);
             }
