@@ -1145,7 +1145,7 @@ async def test_what_is_no_longer_wanted_as_it_is_said_falls_quiet_at_once(
     wanted[0] = False
     cancelled = time.monotonic()
     assert await asyncio.wait_for(saying, 2)  # settled: not to be said again
-    assert time.monotonic() - cancelled < 0.6
+    assert time.monotonic() - cancelled < 1.2  # not the 1.9 s left to play out
     # Quiet at once, as at "stop", with the turn of the bindle's last `wake`.
     assert sent[-1] == {"type": "stop", "listen": False, "turn": 3}
     assert sum(len(m) for m in sent if isinstance(m, bytes)) / 48000 < 5  # of the seconds

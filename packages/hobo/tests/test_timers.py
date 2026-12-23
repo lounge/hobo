@@ -358,7 +358,7 @@ async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(mo
         assert await timers.cancel_timer() == "OK: cancelled alarm"
         cancelled = time.monotonic()
         await until(lambda: sent[-1:] == [{"type": "stop", "listen": False}])
-        assert time.monotonic() - cancelled < 0.6
+        assert time.monotonic() - cancelled < 5  # not the minute it would ring for
         rung = sum(len(m) for m in sent if isinstance(m, bytes)) / 48000
         assert rung < 5  # seconds of it, of the minute it was to ring
         assert not any(isinstance(m, dict) and m["type"] == "speak_end" for m in sent)

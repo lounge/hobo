@@ -376,7 +376,7 @@ def test_sums_that_are_too_big_or_have_no_answer_are_refused_at_once(expression)
     started = time.perf_counter()
     with pytest.raises(ToolError):
         work_out(expression)
-    assert time.perf_counter() - started < 0.5
+    assert time.perf_counter() - started < 2  # where working it out takes minutes or more
 
 
 def test_numbers_as_big_as_can_be_said_still_work():

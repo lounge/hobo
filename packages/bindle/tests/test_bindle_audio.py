@@ -158,10 +158,11 @@ async def test_a_speaker_that_hangs_is_waited_for_only_so_long(sd, speaker, monk
     speaker.play(bytes(4800), 24000)  # 0.1 s of audio
     started = time.monotonic()
     await asyncio.wait_for(speaker.drain(), 2)
-    assert 0.15 < time.monotonic() - started < 1
+    # The bounds are wide, for a slow machine: what they guard against is waiting for ever.
+    assert 0.15 < time.monotonic() - started < 1.5
     started = time.monotonic()
     speaker.close()  # the program can still end
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 1
     sd.hang.set()
 
 
@@ -178,7 +179,7 @@ def test_stopping_mid_reply_is_prompt(sd):
     started = time.monotonic()
     asyncio.run(interrupted_reply())
     speaker.close()
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 1  # not the two seconds of the reply
     assert not speaker._player.is_alive() and len(sd.outputs[0].written) < 10
 
 

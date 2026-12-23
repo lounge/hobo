@@ -55,7 +55,9 @@ from websockets.exceptions import ConnectionClosed
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qemu  # firmware/qemu.py, beside the firmware it runs
 
-pytestmark = pytest.mark.skipif(bool(qemu.missing()), reason=qemu.missing())
+# A build for QEMU, the first test's, takes minutes; each board's turns another.
+pytestmark = [pytest.mark.skipif(bool(qemu.missing()), reason=qemu.missing()),
+              pytest.mark.timeout(1800)]
 
 COMMAND = (qemu.HERE / "main" / "command.pcm").read_bytes()
 HEY_HOBO = (qemu.HERE / "main" / "wake.pcm").read_bytes()
