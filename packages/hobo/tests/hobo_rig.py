@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 from hobo.config import Config
 from hobo.pipeline import Engine
+from hobo.tools.base import here, utterance
 
 # What the stand-in model servers refused for a call without its result, in this test: a
 # test that swallows the refusal (a turn cut off) is found by its fixture all the same
@@ -138,3 +139,10 @@ class FakeAssistant:
         worked = [c.took for c in self.calls if c.ok]
         return Answer(reply=self.reply, kept=self.kept, calls=list(self.calls),
                     done_at=sum(worked) if worked else None)
+
+
+def room(name: str, said: str = "") -> None:
+    """Say which room the bindle that is spoken to is in, and what was said to it. For
+    the test that calls it only: each runs as a task, with context variables of its own."""
+    here.set(name)
+    utterance.set(said)
