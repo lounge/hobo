@@ -1,9 +1,16 @@
 """Connects to the home's devices and gathers the tools the LLM can use.
 
+Each system is kept alike, though each finds out in its own way that it has gone: what is
+wrong with it is said through `Home.note` (as it is found out: `PlejdClient.reached`,
+`Calendars.on_read`), and what keeps it goes in `Home.jobs`, which Hobo runs for as long as
+it does. Not one interface for all: Hue and Plejd are one set of light tools (`Combined`),
+and the Bluetooth mesh, the bridge, the speakers and iCloud are each kept as they need.
+
 Hue and the Sonos speakers may come and go while Hobo runs. A bridge that did not answer
 at startup, or has been lost since, is connected to again (`_keep_hue`), and the speakers
 are looked for again (`_keep_sonos`, `Sonos.look_again`). The tools and the description
-the model is given follow what is there (`Home.follow`).
+the model is given follow what is there (`Home.follow`). The calendar's copy of the coming
+week is read again (`Calendars.run`); Plejd keeps its own connection (`_keep_alive`).
 """
 
 from __future__ import annotations
@@ -235,6 +242,7 @@ async def connect_home(cfg: Config) -> Home:
                                   clock=cfg.timers.clock)
         # Said again at each read: a failure at startup stayed after the calendar was read.
         home.calendar.on_read = lambda failed: home.note("Calendar", failed)
+        home.jobs.append(("reading the calendar", home.calendar.run))
         # Read once now, for the dashboard and to say at the start what is wrong. The tools
         # are there whatever came of it: they ask again, as `run` does.
         try:
@@ -300,4 +308,5 @@ def fake_home() -> tuple[Home, list]:
     tools = (lights.tools() + sonos.tools() + info_tools + calendar_tools + phone_tools
              + timer_tools + vision_tools + fake_intercom(hue.log))
     return Home(tools=tools, description=description, timers=timers, lights=systems,
-                music=sonos, calendar=calendar, phone=phone), hue.log
+                music=sonos, calendar=calendar, phone=phone,
+                jobs=[("reading the calendar", calendar.run)]), hue.log

@@ -93,3 +93,21 @@ async def test_the_phone_is_sent_to_through_telegram_once_it_is_set_up(tmp_path,
         assert not any(n.startswith("Telegram:") for n in home.notes)
     finally:
         await home.close()  # the bot's connections with the rest
+
+
+async def test_the_calendar_is_kept_as_the_other_systems_are(tmp_path, monkeypatch):
+    # By one of the home's jobs, as Hue and Sonos are, which Hobo runs and starts again if
+    # it fails: Hobo ran it apart from them, and so did the pretend home.
+    from hobo.config import ICloudConfig
+    from hobo.devices import fake_home
+    from hobo.fakes import FakeICloud
+
+    _no_hue_nor_plejd(tmp_path, monkeypatch)
+    monkeypatch.setattr("hobo.devices.ICloud", lambda user, password: FakeICloud())
+    home = await connect_home(Config(icloud=ICloudConfig(user="me@icloud.com", password="pw")))
+    try:
+        assert home.calendar and dict(home.jobs)["reading the calendar"] == home.calendar.run
+    finally:
+        await home.close()
+    pretend, _ = fake_home()
+    assert pretend.calendar and dict(pretend.jobs)["reading the calendar"] == pretend.calendar.run

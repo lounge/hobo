@@ -453,8 +453,6 @@ async def serve(cfg: Config, dry_run: bool) -> None:
             models = asyncio.create_task(_models(engine, Keeper(cfg, quiet=engine.idle)))
             ticking = (asyncio.create_task(supervised("ringing the timers", engine.timers.run))
                        if engine.timers else None)
-            reading = (asyncio.create_task(supervised("reading the calendar", home.calendar.run))
-                       if home.calendar else None)
             keeping = [asyncio.create_task(supervised(what, job)) for what, job in home.jobs]
             chatting = None
             if home.telegram:  # not the pretend home, which sends nothing anywhere
@@ -472,7 +470,7 @@ async def serve(cfg: Config, dry_run: bool) -> None:
                 await asyncio.Future()
             finally:
                 models.cancel()
-                for task in (ticking, reading, chatting, *keeping):
+                for task in (ticking, chatting, *keeping):
                     if task:
                         task.cancel()
     finally:
