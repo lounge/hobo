@@ -16,6 +16,7 @@ from hobo.fakes import FakeHue
 from hobo.tools.base import ToolError
 from hobo.tools.hue import AiohueClient
 from hobo.tools.lights import Combined, Lights, PartlyDone, Scene, Target
+from hobo_rig import until
 
 
 class Resources(list):
@@ -346,12 +347,6 @@ async def _keeping(home):
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def _until(check, seconds=2.0):
-    async with asyncio.timeout(seconds):
-        while not check():
-            await asyncio.sleep(0.005)
-
-
 def _names(tools) -> list[str]:
     return [t.name for t in tools]
 
@@ -373,10 +368,10 @@ async def test_a_bridge_that_fails_at_startup_is_tried_again_until_it_answers(ho
     assert any(n.startswith("Hue: could not connect (192.168.0.2 does not answer)")
                for n in home.notes)
     async with _keeping(home):
-        await _until(lambda: len(bridges.made) >= 3)  # tried, and tried again
+        await until(lambda: len(bridges.made) >= 3)  # tried, and tried again
         assert home.told == []
         bridges.answering.add("192.168.0.2")
-        await _until(lambda: home.told)
+        await until(lambda: home.told)
     # Its tools come first, where they would have been, and its rooms are described.
     assert _names(home.tools)[:4] == ["set_lights", "activate_scene", "undo_lights",
                                       "get_lights"]
@@ -407,7 +402,7 @@ async def test_a_bridge_lost_for_a_while_is_found_again_where_it_has_moved(home_
     with pytest.raises(ToolError, match="could NOT be reached"):
         await lights.set_lights("kitchen", on=False)
     async with _keeping(home):
-        await _until(lambda: first.closed)
+        await until(lambda: first.closed)
     hue = home.lights.clients[0]
     assert hue.host == "192.168.0.9" and hue.reachable
     await lights.set_lights("kitchen", on=False)

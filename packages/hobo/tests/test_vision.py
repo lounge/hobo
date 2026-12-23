@@ -5,10 +5,11 @@ import base64
 from types import SimpleNamespace as NS
 
 import pytest
-from hobo.config import Config, VisionConfig
-from hobo.pipeline import Engine, Session
+from hobo.config import VisionConfig
+from hobo.pipeline import Session
 from hobo.tools.base import ToolError, asker, say, shown, turn_number, utterance
 from hobo.vision import LookError, Vision, picture_type
+from hobo_rig import engine as rig_engine
 
 JPEG = b"\xff\xd8\xff\xe0 a picture"
 PNG = b"\x89PNG\r\n\x1a\n a picture"
@@ -128,8 +129,7 @@ def _session(camera=True):
     async def send(message):
         sent.append(message)
 
-    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: NS(room=""))
+    engine = rig_engine(new_assistant=lambda: NS(room=""))
     return Session(engine, send, "kitchen", camera=camera), sent
 
 
@@ -197,8 +197,7 @@ async def test_a_bindle_that_cannot_look_says_why(monkeypatch, caplog):
 
 async def test_hobo_looks_through_the_bindle_that_is_being_talked_to():
     vision = Vision(VisionConfig("eyes"), Model())
-    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: NS(room=""), vision=vision)
+    engine = rig_engine(new_assistant=lambda: NS(room=""), vision=vision)
 
     async def look():
         return JPEG

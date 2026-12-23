@@ -27,44 +27,10 @@ from hobo.llm import (
 )
 from hobo.memory import Memory
 from hobo.tools.base import Tool, ToolError, here, utterance
-
-
-def _chunk(content=None, tool_calls=None):
-    return NS(choices=[NS(delta=NS(content=content, tool_calls=tool_calls))])
-
-
-def _tool(index, name=None, arguments=None, id=None):
-    return NS(index=index, id=id, function=NS(name=name, arguments=arguments))
-
-
-class Unpaired(Exception):
-    """A model server's refusal of a conversation in which a tool call is not followed by
-    its result, or a result follows no call of its: it refuses every later request too."""
-
-
-def _unpaired(messages):
-    """What a model server refuses in `messages`: each tool call is to be followed, before
-    anything else, by its one result, and each result is to answer a call just before it."""
-    wrong, waiting = [], set()
-    for i, message in enumerate(messages):
-        if message["role"] == "tool":
-            if message.get("tool_call_id") not in waiting:
-                wrong.append(f"the result in message {i} answers no call before it")
-            waiting.discard(message.get("tool_call_id"))
-            continue
-        if waiting:
-            wrong.append(f"{sorted(waiting)} have no result before message {i}")
-        ids = [c["id"] for c in message.get("tool_calls") or []]
-        if len(set(ids)) < len(ids):
-            wrong.append(f"message {i} makes two calls of one id")
-        waiting = set(ids)
-    if waiting:
-        wrong.append(f"{sorted(waiting)} have no result at the end")
-    return wrong
-
-
-# What the scripted model servers refused for a call without its result, in this test.
-REFUSED = []
+from hobo_rig import REFUSED, ModelServer, Unpaired
+from hobo_rig import chunk as _chunk
+from hobo_rig import tool_call as _tool
+from hobo_rig import unpaired as _unpaired
 
 
 @pytest.fixture(autouse=True)
@@ -74,35 +40,6 @@ def every_call_has_its_result():
     REFUSED.clear()
     yield
     assert REFUSED == []
-
-
-class ScriptedClient:
-    """Replays one list of chunks per request and records the requests. A request with a
-    tool call left without its result it refuses, as a model server does (`Unpaired`). An
-    exception among the chunks is raised there, as the model server breaking off."""
-
-    def __init__(self, *responses):
-        self.responses = list(responses)
-        self.requests = []
-        self.chat = NS(completions=NS(create=self._refuse_unpaired))
-
-    async def _refuse_unpaired(self, **kwargs):
-        if wrong := _unpaired(kwargs["messages"]):
-            REFUSED.extend(wrong)
-            raise Unpaired("; ".join(wrong))
-        return await self._create(**kwargs)
-
-    async def _create(self, **kwargs):
-        self.requests.append(kwargs)
-        chunks = self.responses.pop(0)
-
-        async def stream():
-            for c in chunks:
-                if isinstance(c, Exception):
-                    raise c
-                yield c
-
-        return stream()
 
 
 def _assistant(client, **kwargs):
@@ -117,7 +54,7 @@ def _said(request):
 
 
 async def test_tool_call_split_across_chunks_then_reply():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kit', "a")]),
          _chunk(tool_calls=[_tool(0, None, 'chen", "on": false}')])],
         [_chunk("Kitchen "), _chunk("is off.")],
@@ -139,7 +76,7 @@ async def test_tool_call_split_across_chunks_then_reply():
 async def test_the_reply_is_all_that_was_said_and_not_its_last_round_alone():
     # It was "Kitchen is off.": the Telegram chat, which sends the reply, the dashboard and
     # the turns kept lost what was said before the tool was called.
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("Let me check the kitchen. "),
          _chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}',
                                   "a")])],
@@ -162,7 +99,7 @@ async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tool
         seen.append(here.get())
         return "OK"
 
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "where", "{}", "a")])],
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "where", "{}", "a")])],
                             [_chunk(content="Done.")], [_chunk(content="Done.")])
     assistant, _ = _assistant(client)
     assistant.tools["where"] = Tool("where", "", {"type": "object", "properties": {}}, where)
@@ -180,7 +117,7 @@ async def test_the_room_the_user_is_in_is_told_to_the_model_last_and_to_the_tool
 
 async def test_what_the_home_has_now_is_offered_and_the_conversation_goes_on():
     # A light system or a speaker comes or goes while Hobo runs (`Home.follow`).
-    client = ScriptedClient([_chunk(content="It is four.")], [_chunk(content="Done.")])
+    client = ModelServer([_chunk(content="It is four.")], [_chunk(content="Done.")])
     assistant, _ = _assistant(client)
     await assistant.ask("what is the time")
     home, _ = fake_home()
@@ -196,7 +133,7 @@ async def test_what_the_home_has_now_is_offered_and_the_conversation_goes_on():
 
 
 async def test_that_to_send_is_the_reply_before_as_it_was_given():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(content="It will be sunny, 4 degrees.")],
         [_chunk(content="Sent.")])
     assistant, actions = _assistant(client)
@@ -210,7 +147,7 @@ async def test_that_to_send_is_the_reply_before_as_it_was_given():
 async def test_send_with_nothing_said_before_is_not_said_to_be_sent():
     # First in a conversation, "Sent to my iPhone." was answered "I've sent the message to
     # your iPhone", with nothing called.
-    client = ScriptedClient([_chunk(content="What should I send to your phone?")])
+    client = ModelServer([_chunk(content="What should I send to your phone?")])
     assistant, actions = _assistant(client)
     turn = await assistant.ask("Sent to my iPhone.")
     assert actions == [] and [c.name for c in turn.calls] == ["send_to_phone"]
@@ -237,7 +174,7 @@ def test_a_send_with_more_to_it_is_left_to_the_model(said):
 async def test_what_was_found_this_turn_is_sent_not_the_reply_before():
     # "Get tomorrow's weather and send it to my phone", with both called at once: the
     # reply before had been sent in place of the weather.
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(content="The kitchen lights are on.")],
         [_chunk(tool_calls=[_tool(0, "get_weather", '{"when":"tomorrow"}', "a"),
                             _tool(1, "send_to_phone", "{}", "b")])],
@@ -259,7 +196,7 @@ async def test_what_was_found_this_turn_is_sent_not_the_reply_before():
 async def test_a_picture_taken_in_the_turn_is_sent_to_the_phone():
     # Asked in words of its own, which Hobo does not take for "take a picture and send it
     # to me" (`asks_for_a_picture`): the model calls both side by side.
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "look", "{}", "a"),
                             _tool(1, "send_to_phone", "{}", "b")])],
         [_chunk(content="Sent: a person at the door with a parcel.")])
@@ -269,7 +206,7 @@ async def test_a_picture_taken_in_the_turn_is_sent_to_the_phone():
 
 
 async def test_two_tool_calls_in_one_response():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":false}', "a")]),
          _chunk(tool_calls=[_tool(1, "sonos_control", '{"action":"pause"}', "b")])],
         [_chunk("Done.")],
@@ -285,7 +222,7 @@ async def test_two_tool_calls_in_one_response():
 
 
 async def test_errors_are_reported_to_the_model_not_raised():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"garage","on":true}', "a"),
                             _tool(1, "nope", "{}", "b"),
                             _tool(2, "set_lights", "{not json", "c")])],
@@ -303,7 +240,7 @@ async def test_no_tools_are_offered_after_a_final_error():
     async def play():
         raise ToolError("Music did NOT start.", final=True)
 
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "play", "{}", "a")])],
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "play", "{}", "a")])],
                             [_chunk("It did not start.")])
     assistant = Assistant(LLMConfig(model="m"), [Tool("play", "", {}, play)], "", client=client)
     turn = await assistant.ask("start the music")
@@ -312,7 +249,7 @@ async def test_no_tools_are_offered_after_a_final_error():
 
 
 async def test_the_model_can_ask_for_the_time():
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "get_time", "{}", "a")])],
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "get_time", "{}", "a")])],
                             [_chunk("Five past seven.")])
     assistant, _ = _assistant(client)
     turn = await assistant.ask("what time is it")
@@ -320,7 +257,7 @@ async def test_the_model_can_ask_for_the_time():
 
 
 async def test_a_long_conversation_loses_its_oldest_half_at_a_user_message():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("ok")],
         [_chunk(tool_calls=[_tool(0, "get_time", "{}", "a")])], [_chunk("Seven.")],
         [_chunk("ok")],
@@ -340,7 +277,7 @@ async def test_a_long_conversation_loses_its_oldest_half_at_a_user_message():
 
 
 async def test_a_conversation_starts_fresh_after_a_quiet_while():
-    client = ScriptedClient(*[[_chunk("ok")] for _ in range(3)])
+    client = ModelServer(*[[_chunk("ok")] for _ in range(3)])
     assistant, _ = _assistant(client, conversation=ConversationConfig(quiet_reset_s=180))
     await assistant.ask("q0")
     assistant._last_turn -= 60
@@ -351,7 +288,7 @@ async def test_a_conversation_starts_fresh_after_a_quiet_while():
 
 
 async def test_rude_mode_is_switched_on_by_the_model_and_off_without_it():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "rude"}', "a")])],
         [_chunk("Rude "), _chunk("mode is on.")],
         [_chunk("Rude mode is on, "), _chunk("dumbass. Happy now.")],
@@ -404,7 +341,7 @@ async def test_rude_mode_is_switched_on_by_the_model_and_off_without_it():
     "That's enough swearing.",
 ])
 async def test_rude_mode_ends_when_asked_to_whatever_the_model_would_make_of_it(said):
-    client = ScriptedClient()  # the model is not asked: it has nothing to answer with
+    client = ModelServer()  # the model is not asked: it has nothing to answer with
     assistant, actions = _assistant(client)
     assistant.rude = True
     spoken = []
@@ -424,14 +361,14 @@ def test_what_does_not_end_rude_mode(said):
 
 
 async def test_in_normal_mode_the_same_words_are_the_models_to_answer():
-    client = ScriptedClient([_chunk("I am in normal mode.")])
+    client = ModelServer([_chunk("I am in normal mode.")])
     assistant, _ = _assistant(client)
     turn = await assistant.ask("normal mode")
     assert turn.reply == "I am in normal mode." and not turn.calls
 
 
 async def test_rude_mode_ended_in_the_same_breath_as_a_command_leaves_that_to_the_model():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": true}', "a")])],
         [_chunk("The kitchen lights are on.")],
     )
@@ -447,7 +384,7 @@ async def test_rude_mode_ended_in_the_same_breath_as_a_command_leaves_that_to_th
 
 
 async def test_rude_mode_ended_by_the_model_leaves_the_conversation_before_it_out():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("Done. What do you want now?")], [],  # no rude wording comes
         [_chunk(tool_calls=[_tool(0, "set_mode", '{"mode": "normal"}', "a")])],
         [_chunk("I will be polite.")],
@@ -463,7 +400,7 @@ async def test_rude_mode_ended_by_the_model_leaves_the_conversation_before_it_ou
 
 
 async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}', "a")])],
         [_chunk("Kitchen is off.")],
         [_chunk("Kitchen is off, moron.")],
@@ -494,7 +431,7 @@ async def test_rude_mode_words_the_reply_and_leaves_the_tools_alone():
 ])
 async def test_a_rude_wording_that_fails_says_the_reply_as_it_was(worded, spoken, caplog):
     # The command was done and the groan said, and then the turn failed: nothing more.
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen", "on": false}', "a")])],
         [_chunk("Kitchen is off.")],
         [*worded, ConnectionError("model server went away")],
@@ -513,7 +450,7 @@ async def test_a_rude_wording_that_fails_says_the_reply_as_it_was(worded, spoken
 async def test_a_rude_reply_cut_short_leaves_the_reply_in_the_conversation():
     waiting = asyncio.Event()
 
-    class Hangs(ScriptedClient):
+    class Hangs(ModelServer):
         async def _create(self, **kwargs):
             if "tools" not in kwargs:  # the request for the rude wording
                 self.requests.append(kwargs)
@@ -548,7 +485,7 @@ async def test_a_rude_reply_cut_short_leaves_the_reply_in_the_conversation():
 
 
 async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_path):
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "remember",
                                   '{"note": "The spare key is in the blue bowl."}', "a")])],
         [_chunk("I will remember that.")],
@@ -556,7 +493,7 @@ async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_pa
     assistant, _ = _assistant(client, memory=Memory(tmp_path / "memory.json"))
     await assistant.ask("remember that the spare key is in the blue bowl")
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("In the blue bowl.")],
         [_chunk(tool_calls=[_tool(0, "forget", '{"note": "spare key"}', "a")])],
         [_chunk("Forgotten.")],
@@ -571,7 +508,7 @@ async def test_a_note_is_remembered_across_restarts_until_it_is_forgotten(tmp_pa
 
 async def test_giving_up_after_too_many_rounds_is_said_aloud():
     again = [_chunk(tool_calls=[_tool(0, "get_lights", '{"target": "kitchen"}', "a")])]
-    assistant, _ = _assistant(ScriptedClient(*[again] * MAX_ROUNDS))
+    assistant, _ = _assistant(ModelServer(*[again] * MAX_ROUNDS))
     spoken = []
     turn = await assistant.ask("are the kitchen lights on", on_text=spoken.append)
     assert turn.reply == "Sorry, I got stuck on that." and spoken == [turn.reply]
@@ -582,7 +519,7 @@ async def test_a_bug_inside_a_tool_is_not_blamed_on_the_arguments(caplog):
     async def broken(target: str) -> str:
         return None + 1  # a TypeError of the tool's own making
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target": "kitchen"}', "a")])],
         [_chunk("Sorry.")],
     )
@@ -601,7 +538,7 @@ async def test_a_call_that_failed_is_logged_as_a_warning_and_one_that_worked_is_
     async def other() -> str:
         return "OK"
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "cancel", '{"name": "go sleep"}', "a"),
                             _tool(1, "other", "{}", "b")])],
         [_chunk("Which one?")],
@@ -615,7 +552,7 @@ async def test_a_call_that_failed_is_logged_as_a_warning_and_one_that_worked_is_
 
 
 async def test_wrong_argument_names_are_still_reported_as_such():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"room": "kitchen"}', "a")])],
         [_chunk("Sorry.")],
     )
@@ -636,7 +573,7 @@ async def test_arguments_that_are_not_a_json_object_are_refused_and_not_kept(raw
         return "OK"
 
     assistant = Assistant(LLMConfig(model="m"), [Tool("tool", "", {}, handler)], "",
-                          client=ScriptedClient())
+                          client=ModelServer())
     call = await assistant._run_tool("tool", raw)
     assert not call.ok and call.arguments == {} and raw in call.result and ran == []
 
@@ -652,7 +589,7 @@ async def test_how_long_a_tool_took_is_kept_whether_it_worked_or_not():
 
     assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow),
                                                   Tool("fails", "", {}, fails)], "",
-                          client=ScriptedClient())
+                          client=ModelServer())
     for name, ok in (("slow", True), ("fails", False)):
         call = await assistant._run_tool(name, "{}")
         assert call.ok is ok and 0.015 < call.took < 1
@@ -671,7 +608,7 @@ async def test_a_tool_call_after_a_final_error_is_not_carried_out():
         ran.append("other")
         return "OK"
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "play", "{}", "a")])],
         [_chunk("It did not start."), _chunk(tool_calls=[_tool(0, "other", "{}", "b")])],
     )
@@ -681,7 +618,7 @@ async def test_a_tool_call_after_a_final_error_is_not_carried_out():
 
 
 async def test_a_turn_that_breaks_off_keeps_what_its_tools_did_and_no_call_unanswered():
-    class Broken(ScriptedClient):
+    class Broken(ModelServer):
         async def _create(self, **kwargs):
             if len(self.requests) == 1:  # the second request, carrying the tool result
                 self.requests.append(kwargs)
@@ -704,7 +641,7 @@ async def test_a_turn_that_breaks_off_keeps_what_its_tools_did_and_no_call_unans
 
 
 async def test_a_turn_that_breaks_off_before_doing_anything_leaves_nothing():
-    class Broken(ScriptedClient):
+    class Broken(ModelServer):
         async def _create(self, **kwargs):
             raise ConnectionError("model server went away")
 
@@ -725,7 +662,7 @@ async def test_a_reply_that_breaks_off_after_starting_a_tool_lets_it_finish_and_
         await finish.wait()
         return "OK: done"
 
-    class Breaking(ScriptedClient):
+    class Breaking(ModelServer):
         async def _create(self, **kwargs):
             self.requests.append(kwargs)
 
@@ -761,7 +698,7 @@ async def test_a_turn_that_is_cancelled_stops_its_tools_and_keeps_them_answered(
             stopped.append(n)
             raise
 
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "slow", '{"n": 0}', "a"),
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "slow", '{"n": 0}', "a"),
                                                 _tool(1, "slow", '{"n": 1}', "b")])],
                             [_chunk("ok")])
     assistant = Assistant(LLMConfig(model="m"), [Tool("slow", "", {}, slow)], "", client=client)
@@ -785,7 +722,7 @@ async def test_a_tool_done_before_the_model_had_finished_writing_is_kept():
     # Cut off while the model was writing its second call: the first had been done.
     writing = asyncio.Event()
 
-    class Client(ScriptedClient):
+    class Client(ModelServer):
         async def _create(self, **kwargs):
             stream = await super()._create(**kwargs)
 
@@ -844,7 +781,7 @@ async def test_an_answer_to_a_question_is_heard_with_what_was_asked_for():
         return "OK"
 
     call = [_chunk(tool_calls=[_tool(0, "note", "{}", "a")])]
-    client = ScriptedClient(call, [_chunk("Which room?")], call, [_chunk("Done.")],
+    client = ModelServer(call, [_chunk("Which room?")], call, [_chunk("Done.")],
                             call, [_chunk("Done.")])
     tool = Tool("note", "", {"type": "object", "properties": {}}, note)
     assistant = Assistant(LLMConfig(model="m"), [tool], "", client=client)
@@ -890,7 +827,7 @@ async def test_a_command_after_an_offer_of_more_is_heard_alone():
         return "OK"
 
     call = [_chunk(tool_calls=[_tool(0, "note", "{}", "a")])]
-    client = ScriptedClient(call, [_chunk("Done. What do you want now?")],
+    client = ModelServer(call, [_chunk("Done. What do you want now?")],
                             [_chunk("Nothing. What do you want now?")],
                             call, [_chunk("Done.")])
     tool = Tool("note", "", {"type": "object", "properties": {}}, note)
@@ -901,7 +838,7 @@ async def test_a_command_after_an_offer_of_more_is_heard_alone():
 
 
 async def test_a_question_turned_down_is_not_answered_by_the_next_command():
-    client = ScriptedClient([_chunk("Which room?")], [_chunk("Done.")])
+    client = ModelServer([_chunk("Which room?")], [_chunk("Done.")])
     assistant, _ = _assistant(client)
     await assistant.ask("start my playlist music")
     assistant.declined("No.")
@@ -911,7 +848,7 @@ async def test_a_question_turned_down_is_not_answered_by_the_next_command():
 
 
 async def test_emoji_are_neither_spoken_nor_kept():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("Done. "), _chunk("\U0001f3b8"), _chunk(" Enjoy \u2764\ufe0f!")])
     assistant, _ = _assistant(client)
     spoken = []
@@ -924,7 +861,7 @@ async def test_an_interrupted_turn_keeps_what_was_asked_done_and_said():
     # "No, the kitchen" needs to know what it is correcting.
     saying = asyncio.Event()
 
-    class Client(ScriptedClient):
+    class Client(ModelServer):
         async def _create(self, **kwargs):
             stream = await super()._create(**kwargs)
 
@@ -960,7 +897,7 @@ SEEN = "A person in a red jacket is standing at the door, holding a parcel."
 
 
 async def test_what_a_tool_that_speaks_found_is_the_reply_without_asking_the_model_again():
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])])
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])])
     assistant, _ = _assistant(client)
     spoken = []
     turn = await assistant.ask("is anyone at the door", on_text=spoken.append)
@@ -977,7 +914,7 @@ async def test_what_a_tool_that_speaks_found_is_the_reply_without_asking_the_mod
     "Me, look at the cameras, what are you saying?",  # as it was heard
 ])
 async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
-    client = ScriptedClient()  # the model is not asked: it has nothing to answer with
+    client = ModelServer()  # the model is not asked: it has nothing to answer with
     assistant, actions = _assistant(client)
     # After small talk answered with a stock line or two, the model took "what are you
     # seeing?" for more of it and said that it had no camera.
@@ -1002,7 +939,7 @@ async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
 async def test_a_picture_sent_with_a_question_is_looked_at_without_the_model(said):
     from hobo.tools.base import shown
 
-    assistant, actions = _assistant(ScriptedClient())  # the model has nothing to answer with
+    assistant, actions = _assistant(ModelServer())  # the model has nothing to answer with
     reset = shown.set(b"\xff\xd8 a picture")
     try:
         turn = await assistant.ask(said, on_text=lambda text: None)
@@ -1013,7 +950,7 @@ async def test_a_picture_sent_with_a_question_is_looked_at_without_the_model(sai
 
 async def test_a_picture_sent_before_pointed_at_is_looked_at_without_the_model():
     # Told nothing of it, the model said it could not see pictures.
-    assistant, actions = _assistant(ScriptedClient())
+    assistant, actions = _assistant(ModelServer())
     turn = await assistant.ask("what was in the photo I sent?", on_text=lambda text: None)
     assert turn.reply == SEEN and actions == [("info", "look", {})]
 
@@ -1024,7 +961,7 @@ async def test_a_picture_taken_and_sent_is_done_without_the_model(said):
     # The model called look alone, which ends the turn, or send_to_phone alone, which sent
     # the picture before; and after a few looks at a picture sent from the phone it said it
     # had no camera, and said it again each time it was asked.
-    assistant, actions = _assistant(ScriptedClient())  # the model has nothing to answer with
+    assistant, actions = _assistant(ModelServer())  # the model has nothing to answer with
     assistant.history += [{"role": "user", "content": "Use the bedroom camera."},
                           {"role": "assistant", "content": "I don't have access to a camera."}]
     spoken = []
@@ -1039,7 +976,7 @@ async def test_a_picture_taken_and_sent_is_done_without_the_model(said):
 
 
 async def test_a_picture_that_cannot_be_taken_is_explained_and_nothing_sent():
-    client = ScriptedClient([_chunk("The bedroom bindle is not connected.")])
+    client = ModelServer([_chunk("The bedroom bindle is not connected.")])
     assistant, actions = _assistant(client)
 
     async def away(**_):
@@ -1053,7 +990,7 @@ async def test_a_picture_that_cannot_be_taken_is_explained_and_nothing_sent():
 
 
 async def test_a_picture_that_cannot_be_sent_is_explained_after_what_it_shows():
-    client = ScriptedClient([_chunk(" But Telegram did not answer, so it was not sent.")])
+    client = ModelServer([_chunk(" But Telegram did not answer, so it was not sent.")])
     assistant, actions = _assistant(client)
 
     async def unsent(**_):
@@ -1068,7 +1005,7 @@ async def test_a_picture_that_cannot_be_sent_is_explained_after_what_it_shows():
 
 
 async def test_in_rude_mode_a_picture_taken_and_sent_is_worded_rudely():
-    client = ScriptedClient([_chunk("Sent it, numbnuts. A parcel at the door.")])
+    client = ModelServer([_chunk("Sent it, numbnuts. A parcel at the door.")])
     assistant, actions = _assistant(client, pick=lambda options: options[0])
     assistant.rude = True
     spoken = []
@@ -1080,7 +1017,7 @@ async def test_in_rude_mode_a_picture_taken_and_sent_is_worded_rudely():
 
 
 async def test_asked_again_it_looks_again():
-    assistant, actions = _assistant(ScriptedClient())
+    assistant, actions = _assistant(ModelServer())
     for _ in range(2):  # the model gave its first answer a second time, of an old picture
         await assistant.ask("what are you seeing", on_text=lambda text: None)
     assert actions == [("info", "look", {})] * 2
@@ -1096,7 +1033,7 @@ def test_what_is_not_taken_for_a_request_to_look(said):
 
 
 async def test_a_look_asked_for_with_something_else_is_left_to_the_model():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":false}', "a")]),
          _chunk(tool_calls=[_tool(1, "look", "{}", "b")])],
         [_chunk("The office is off, and someone is at the door.")],
@@ -1107,7 +1044,7 @@ async def test_a_look_asked_for_with_something_else_is_left_to_the_model():
 
 
 async def test_a_look_that_fails_is_explained_by_the_model_which_may_try_nothing_else():
-    client = ScriptedClient([_chunk("I cannot see right now.")])
+    client = ModelServer([_chunk("I cannot see right now.")])
     assistant, _ = _assistant(client)
 
     async def blind(**_):
@@ -1124,7 +1061,7 @@ async def test_a_look_that_fails_is_explained_by_the_model_which_may_try_nothing
 
 
 async def test_without_a_camera_tool_the_question_is_the_models():
-    client = ScriptedClient([_chunk("I have no eyes.")])
+    client = ModelServer([_chunk("I have no eyes.")])
     assistant, _ = _assistant(client)
     del assistant.tools["look"]  # no vision model is set
     turn = await assistant.ask("what do you see")
@@ -1132,7 +1069,7 @@ async def test_without_a_camera_tool_the_question_is_the_models():
 
 
 async def test_a_tool_that_speaks_does_not_when_more_was_asked_for():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"office","on":false}', "a")]),
          _chunk(tool_calls=[_tool(1, "look", "{}", "b")])],
         [_chunk("The office is off, and someone is at the door.")],
@@ -1148,7 +1085,7 @@ async def test_a_tool_that_speaks_does_not_when_more_was_asked_for():
     ("is anyone at the door", [[_chunk(tool_calls=[_tool(0, "look", "{}", "a")])]]),
 ])
 async def test_in_rude_mode_what_was_seen_is_worded_rudely(said, model):
-    client = ScriptedClient(*model, [_chunk("A parcel, numbnuts. Answer your own door.")])
+    client = ModelServer(*model, [_chunk("A parcel, numbnuts. Answer your own door.")])
     assistant, actions = _assistant(client, pick=lambda options: options[0])
     assistant.rude = True
     spoken = []
@@ -1164,7 +1101,7 @@ async def test_in_rude_mode_what_was_seen_is_worded_rudely(said, model):
 
 
 async def test_in_rude_mode_a_look_that_fails_groans_once():
-    client = ScriptedClient([_chunk("I cannot see right now.")],
+    client = ModelServer([_chunk("I cannot see right now.")],
                             [_chunk("I cannot see, you prick.")])
     assistant, _ = _assistant(client, pick=lambda options: options[0])
     assistant.rude = True
@@ -1180,7 +1117,7 @@ async def test_in_rude_mode_a_look_that_fails_groans_once():
 
 
 async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
-    client = ScriptedClient([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])],
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "look", "{}", "a")])],
                             [_chunk("I cannot see right now.")])
     assistant, _ = _assistant(client)
 
@@ -1193,7 +1130,7 @@ async def test_a_tool_that_speaks_and_fails_is_explained_by_the_model():
     assert spoken == ["I cannot see right now."] == [turn.reply]
 
 
-class Refusing(ScriptedClient):
+class Refusing(ModelServer):
     """A model server that refuses any prompt of more than `fits` messages."""
 
     def __init__(self, fits, *responses):
@@ -1228,7 +1165,7 @@ async def test_a_conversation_is_cut_back_before_it_fills_the_models_context(cap
     def answer(text, used):  # with the server's count of the tokens, as the last chunk
         return [_chunk(text), NS(choices=[], usage=NS(total_tokens=used))]
 
-    client = ScriptedClient(answer("One.", 300), answer("Two.", 700), answer("Three.", 400),
+    client = ModelServer(answer("One.", 300), answer("Two.", 700), answer("Three.", 400),
                             answer("Four.", 500))
     assistant, _ = _assistant(client)
     assistant.cfg.context = 1000
@@ -1250,7 +1187,7 @@ def _thinks(text, field="reasoning_content"):
 
 
 async def test_a_model_that_thinks_first_is_said_to_once_and_until_it_stops(caplog):
-    client = ScriptedClient(
+    client = ModelServer(
         [_thinks("\n"), _thinks("Okay, the user"), _thinks(" wants it off."), _chunk("Done.")],
         [_thinks("Hmm.", field="reasoning"), _chunk("Done.")],  # as Ollama sends them
         [_thinks("\n"), _chunk("Done.")],  # all a model told not to think writes there
@@ -1302,7 +1239,7 @@ async def test_the_warm_up_at_the_start_sees_whether_the_model_thinks():
 
 
 async def test_the_conversation_as_the_model_is_given_it_for_the_dashboard():
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_light", '{"target": "kitchen", "on": true}', "a")])],
         [_chunk("The kitchen lights are on.")])
     assistant, _ = _assistant(client)
@@ -1322,7 +1259,7 @@ async def test_it_says_how_full_the_conversation_is_for_the_dashboard():
     def answer(text, used):
         return [_chunk(text), NS(choices=[], usage=NS(total_tokens=used))]
 
-    assistant, _ = _assistant(ScriptedClient(answer("One.", 300), answer("Two.", 450)))
+    assistant, _ = _assistant(ModelServer(answer("One.", 300), answer("Two.", 450)))
     assistant.cfg.context = 1000
     assert assistant.status() == {"rude": False, "messages": 0, "max_messages": 40,
                                   "used": 0, "context": 1000, "full": 0.6}
@@ -1359,7 +1296,7 @@ def test_a_bare_greeting_is_given_the_part_of_the_day():
 
 
 async def test_the_model_is_told_the_part_of_the_day_with_a_greeting_and_only_then():
-    client = ScriptedClient([_chunk("Good morning.")], [_chunk("Off.")])
+    client = ModelServer([_chunk("Good morning.")], [_chunk("Off.")])
     assistant, _ = _assistant(client)  # at five past seven
     await assistant.ask("Hello.")
     await assistant.ask("turn off the kitchen lights")
@@ -1375,7 +1312,7 @@ async def test_a_command_said_again_is_asked_of_the_model_anew():
     async def cancel(**_) -> str:
         return "OK: cancelled alarm"
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "cancel_timer", "{}", "a")])], [_chunk("Deleted.")],
         [_chunk("Set for 21:00.")],
         [_chunk(tool_calls=[_tool(0, "cancel_timer", "{}", "b")])], [_chunk("Deleted.")],
@@ -1392,7 +1329,7 @@ async def test_a_command_said_again_is_asked_of_the_model_anew():
 
 
 async def test_an_answer_goes_with_its_command_and_is_no_command_itself():
-    client = ScriptedClient([_chunk("Which room?")], [_chunk("Playing in the kitchen.")],
+    client = ModelServer([_chunk("Which room?")], [_chunk("Playing in the kitchen.")],
                             [_chunk("Which room?")], [_chunk("Playing in the kitchen.")])
     assistant = Assistant(LLMConfig(model="m"), [], "", client=client)
     for said in ("Play music.", "Kitchen.", "Play music.", "Kitchen."):
@@ -1402,7 +1339,7 @@ async def test_an_answer_goes_with_its_command_and_is_no_command_itself():
 
 
 async def test_a_command_with_another_number_is_another_command():
-    client = ScriptedClient([_chunk("Set.")], [_chunk("Set.")])
+    client = ModelServer([_chunk("Set.")], [_chunk("Set.")])
     assistant = Assistant(LLMConfig(model="m"), [], "", client=client)
     await assistant.ask("Remind me at 7.")
     await assistant.ask("Remind me at 8.")
@@ -1412,7 +1349,7 @@ async def test_a_command_with_another_number_is_another_command():
 async def test_two_turns_asked_at_once_are_taken_one_after_the_other():
     # A turn of a connection that has gone may still be ending when its bindle's next
     # connection asks: the history is to be each turn's whole, one after the other.
-    class Thinking(ScriptedClient):
+    class Thinking(ModelServer):
         async def _create(self, **kwargs):
             await asyncio.sleep(0.01)  # as a model does before its first word
             return await super()._create(**kwargs)
@@ -1424,7 +1361,7 @@ async def test_two_turns_asked_at_once_are_taken_one_after_the_other():
 
 
 async def test_each_call_made_without_the_model_has_an_id_of_its_own():
-    assistant, _ = _assistant(ScriptedClient())
+    assistant, _ = _assistant(ModelServer())
     turn = Answer()
     for _ in range(2):
         await assistant._call(turn, 0.0, "get_time", {})
@@ -1435,7 +1372,7 @@ async def test_each_call_made_without_the_model_has_an_id_of_its_own():
 async def test_a_call_left_without_its_result_is_refused_by_the_stand_in_model_server():
     # So that the check of every request in these tests (`every_call_has_its_result`)
     # finds what it is there to find.
-    assistant, _ = _assistant(ScriptedClient([_chunk("Hello.")]))
+    assistant, _ = _assistant(ModelServer([_chunk("Hello.")]))
     assistant.history += [{"role": "user", "content": "lights off"},
                           {"role": "assistant", "content": None, "tool_calls": [
                               {"id": "a", "type": "function",
@@ -1461,7 +1398,7 @@ async def test_every_way_a_call_goes_into_the_conversation_keeps_it_with_its_res
     async def broken():
         raise ToolError("The music did NOT start.", final=True)
 
-    client = ScriptedClient(
+    client = ModelServer(
         [_chunk("Sent.")],  # what came of the send
         [_chunk(tool_calls=[_tool(0, "play", "{}", "p")])],
         [_chunk("It did not start.")],
@@ -1469,7 +1406,6 @@ async def test_every_way_a_call_goes_into_the_conversation_keeps_it_with_its_res
                             _tool(1, "set_lights", '{"target": "kitch', "k")]),
          ConnectionError("connection reset")],
         [_chunk(tool_calls=[_tool(0, "slow", "{}", "s")])],
-        [_chunk("ok")],  # the warm-up
         [_chunk("You are welcome.")],
     )
     assistant, actions = _assistant(client)

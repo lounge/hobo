@@ -14,8 +14,9 @@ from hobo import server, tls
 from hobo.config import Config, ConfigError, bindle_token, bindle_tokens
 from hobo.devices import fake_home
 from hobo.llm import Assistant
-from hobo.pipeline import Engine
 from hobo.server import MOST_UNKNOWN, Door, handle, listen
+from hobo_rig import ModelServer, chunk
+from hobo_rig import engine as rig_engine
 from protocol import Msg, encode
 from websockets.exceptions import ConnectionClosedError, InvalidMessage, InvalidStatus
 
@@ -60,8 +61,7 @@ class HungUp(FakeSocket):
 def _engine(token=""):
     cfg = Config()
     cfg.server.token = token
-    return Engine(cfg=cfg, stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                  new_assistant=lambda: NS())
+    return rig_engine(cfg=cfg)
 
 
 @pytest.mark.parametrize("token", ["hemlig-nyckel-åäö", "wrong"])
@@ -292,33 +292,6 @@ class Speaks(StaysOpen):
         self.sent.append(message if isinstance(message, bytes) else json.loads(message))
 
 
-class ModelServer:
-    """Stands in for the model server: each request that streams is answered with the
-    next of `answers`, a list of chunks, or never, for None. The warm-up gets nothing."""
-
-    def __init__(self, *answers):
-        self.answers, self.requests = list(answers), []
-        self.chat = NS(completions=NS(create=self.create))
-
-    async def create(self, **request):
-        if not request.get("stream"):
-            return NS(choices=[])
-        self.requests.append(request)
-        answer = self.answers.pop(0)
-
-        async def stream():
-            if answer is None:
-                await asyncio.Event().wait()
-            for chunk in answer:
-                yield chunk
-
-        return stream()
-
-
-def _chunk(content=None, tool_calls=None):
-    return NS(choices=[NS(delta=NS(content=content, tool_calls=tool_calls))])
-
-
 async def test_a_bindle_come_back_stops_what_its_old_connection_was_doing():
     # Back on Wi-Fi before its old connection was found to have gone. The old one's turn
     # ran on: the new one's first command waited for it, for as long as the model server
@@ -326,7 +299,7 @@ async def test_a_bindle_come_back_stops_what_its_old_connection_was_doing():
     home, actions = fake_home()
     lights_off = NS(index=0, id="a", function=NS(
         name="set_lights", arguments='{"target": "kitchen", "on": false}'))
-    model = ModelServer([_chunk(tool_calls=[lights_off])], None, [_chunk("It is ten.")])
+    model = ModelServer([chunk(tool_calls=[lights_off])], None, [chunk("It is ten.")])
     engine = _engine()
     assistant = Assistant(engine.cfg.llm, home.tools, home.description, client=model)
     heard = iter(["kitchen off", "what time is it"])

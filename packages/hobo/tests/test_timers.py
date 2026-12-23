@@ -8,9 +8,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 
 import pytest
-from hobo.config import Config
 from hobo.fakes import fake_timers
-from hobo.pipeline import Engine, Session
+from hobo.pipeline import Session
 from hobo.timer_words import (
     EVERY_DAY,
     WEEKDAYS,
@@ -29,6 +28,8 @@ from hobo.timers import (
     doing,
 )
 from hobo.tools.base import ToolError, asker, utterance
+from hobo_rig import engine as rig_engine
+from hobo_rig import until
 
 NOON = datetime(2026, 12, 17, 12, 0)
 
@@ -250,12 +251,6 @@ async def test_timers_outlast_a_restart(tmp_path, caplog):
     assert _timers(path=path)[0].timers == [] and "cannot be read" in caplog.text
 
 
-async def _until(done, seconds=2.0):
-    async with asyncio.timeout(seconds):
-        while not done():
-            await asyncio.sleep(0.001)
-
-
 async def test_a_timer_rings_when_it_runs_out_and_not_before():
     timers = Timers()
     rang = []
@@ -270,7 +265,7 @@ async def test_a_timer_rings_when_it_runs_out_and_not_before():
     await timers.set_timer(minutes=5, name="pasta")
     await asyncio.sleep(0.02)
     assert rang == []
-    await _until(lambda: rang)
+    await until(lambda: rang)
     assert rang == ["egg timer"] and [t.name for t in timers.timers] == ["pasta"]
     running.cancel()
 
@@ -286,13 +281,13 @@ async def test_a_timer_nobody_could_be_told_of_is_kept_until_a_bindle_is_there()
     timers.ring = ring
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
-    await _until(lambda: rang)
+    await until(lambda: rang)
     await asyncio.sleep(0.05)
     assert rang == ["egg timer"] and len(timers.timers) == 1  # kept, and not tried over and over
 
     there = True
     timers.retry()  # a bindle connects
-    await _until(lambda: not timers.timers)
+    await until(lambda: not timers.timers)
     assert rang == ["egg timer", "egg timer"]
     running.cancel()
 
@@ -313,10 +308,10 @@ async def test_one_whose_bindle_came_back_as_it_rang_is_rung_again_at_once():
     timers.ring = ring
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
-    await _until(lambda: rang)
+    await until(lambda: rang)
     timers.retry()  # the bindle connects anew
     came_back.set()
-    await _until(lambda: not timers.timers)
+    await until(lambda: not timers.timers)
     assert rang == ["egg timer", "egg timer"]
     running.cancel()
 
@@ -334,7 +329,7 @@ async def test_one_that_could_not_be_rung_is_tried_again_by_itself(monkeypatch):
     timers.ring = ring
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
-    await _until(lambda: not timers.timers)
+    await until(lambda: not timers.timers)
     assert rang == ["egg timer", "egg timer"]
     running.cancel()
 
@@ -345,9 +340,8 @@ async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(mo
     monkeypatch.setattr("hobo.pipeline.ring", lambda rate, sound, times: bytes(rate * 2))
     monkeypatch.setattr("hobo.pipeline.chime", lambda rate, sound: b"")
     timers = Timers()
-    engine = Engine(cfg=Config(), stt=NS(), tts=NS(sample_rate=24000, synthesize=str.encode),
-                    new_endpointer=lambda: None, new_assistant=lambda: NS(room=""),
-                    timers=timers)
+    engine = rig_engine(tts=NS(sample_rate=24000, synthesize=str.encode),
+                        new_assistant=lambda: NS(room=""), timers=timers)
     engine.cfg.timers.alarm_minutes = 1.0  # sixty rings of a second
     sent = []
 
@@ -358,11 +352,11 @@ async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(mo
     timers.timers.append(Timer(time.time(), "bedroom", kind="alarm"))
     running = asyncio.create_task(timers.run())
     try:
-        await _until(lambda: any(isinstance(m, bytes) for m in sent))
+        await until(lambda: any(isinstance(m, bytes) for m in sent))
         asker.set("kitchen")
         assert await timers.cancel_timer() == "OK: cancelled alarm"
         cancelled = time.monotonic()
-        await _until(lambda: sent[-1:] == [{"type": "stop", "listen": False}])
+        await until(lambda: sent[-1:] == [{"type": "stop", "listen": False}])
         assert time.monotonic() - cancelled < 0.6
         rung = sum(len(m) for m in sent if isinstance(m, bytes)) / 48000
         assert rung < 5  # seconds of it, of the minute it was to ring
@@ -386,7 +380,7 @@ async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
     await timers.set_timer(seconds=0.02, name="tea")
-    await _until(lambda: rang)
+    await until(lambda: rang)
     assert rang == ["tea timer"] and "could not ring the egg timer" in caplog.text
     running.cancel()
 
@@ -423,7 +417,7 @@ async def test_a_timer_rings_on_time_after_the_machine_has_slept(monkeypatch):
     await asyncio.sleep(0.05)
     # An hour passes asleep. The clock waits are counted on stands still meanwhile.
     clock.now = NOON + timedelta(hours=1)
-    await _until(lambda: rang, seconds=0.5)
+    await until(lambda: rang, seconds=0.5)
     running.cancel()
 
 
@@ -441,10 +435,10 @@ async def test_one_timer_being_said_does_not_hold_up_the_others():
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
     await timers.set_timer(seconds=0.02, name="tea")
-    await _until(lambda: "tea timer" in rang)
+    await until(lambda: "tea timer" in rang)
     assert [t.name for t in timers.timers] == ["egg"]  # rung once, and still waiting
     busy.set()
-    await _until(lambda: not timers.timers)
+    await until(lambda: not timers.timers)
     assert rang == ["egg timer", "tea timer"]
     running.cancel()
 
@@ -462,14 +456,13 @@ async def test_timers_ring_on_when_they_cannot_be_written_down(tmp_path, caplog)
     running = asyncio.create_task(timers.run())
     assert await timers.set_timer(seconds=0.01, name="egg") == "OK: egg timer set"
     await timers.set_timer(seconds=0.03, name="tea")
-    await _until(lambda: len(rang) == 2)
+    await until(lambda: len(rang) == 2)
     assert not timers.timers and "cannot be kept" in caplog.text
     running.cancel()
 
 
 def _engine(timers):
-    return Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                  new_assistant=lambda: None, timers=timers)
+    return rig_engine(new_assistant=lambda: None, timers=timers)
 
 
 class Bindle:
@@ -555,8 +548,7 @@ async def test_a_named_timer_with_something_to_do_still_rings():
         done.append(text)
         return NS(reply="Done.", calls=[NS(name="set_lights", ok=True)])
 
-    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: NS(ask=ask, room=""), timers=Timers())
+    engine = rig_engine(new_assistant=lambda: NS(ask=ask, room=""), timers=Timers())
     kitchen = engine.sessions["kitchen"] = Bindle()
     pasta.bindle = "kitchen"
     assert await engine.timers.ring(pasta)
@@ -578,9 +570,8 @@ def _doing(reply="Done.", calls=None, error=None):
             raise error
         return NS(reply=reply, calls=list(calls))
 
-    engine = Engine(cfg=Config(), stt=NS(), tts=NS(), new_endpointer=lambda: None,
-                    new_assistant=lambda: assistants.append(NS(ask=ask, room=""))
-                    or assistants[-1], timers=Timers())
+    engine = rig_engine(new_assistant=lambda: assistants.append(NS(ask=ask, room=""))
+                        or assistants[-1], timers=Timers())
     engine.assistants = assistants
 
     async def announce(text, wanted, sound="chime", failed=False):
@@ -975,7 +966,7 @@ async def test_one_that_comes_back_and_was_missed_is_not_rung_late():
     alarm = timers.timers[0]
     clock.now = _at(18, 10)  # Hobo was not running until ten on Friday
     running = asyncio.create_task(timers.run())
-    await _until(lambda: rang)
+    await until(lambda: rang)
     await asyncio.sleep(0.02)
     # One that rings once is said late, as it will not come again; one that comes back
     # waits for its next day.
@@ -1479,18 +1470,18 @@ async def test_one_that_could_not_be_rung_is_not_tried_over_and_over_beside_anot
     running = asyncio.create_task(timers.run())
     await timers.set_timer(seconds=0.01, name="egg")
     await timers.set_timer(minutes=5, name="pasta")
-    await _until(lambda: rang)
+    await until(lambda: rang)
     await asyncio.sleep(0.1)
     assert rang == ["egg timer"]
     there = True
     timers.retry()  # a bindle connects
-    await _until(lambda: len(timers.timers) == 1)
+    await until(lambda: len(timers.timers) == 1)
     assert rang == ["egg timer", "egg timer"]
     # And by itself, a while later, should no bindle connect.
     there = False
     monkeypatch.setattr("hobo.timers.RETRY_S", 0.05)
     await timers.set_timer(seconds=0.01, name="tea")
-    await _until(lambda: rang.count("tea timer") == 2)
+    await until(lambda: rang.count("tea timer") == 2)
     running.cancel()
 
 
@@ -1533,7 +1524,7 @@ async def test_one_that_rings_once_is_not_done_hours_late():
     await timers.set_timer(at="13:00", reminder="call mom")
     clock.now = _at(17, 16)  # Hobo was not running until four
     running = asyncio.create_task(timers.run())
-    await _until(lambda: len(rang) == 2)
+    await until(lambda: len(rang) == 2)
     # The reminder is said late; the music is not played, and its bindle told why.
     late = "I did not play some jazz: that was for 13:00, and it is too late now."
     assert sorted(rang) == [("'play some jazz'", True, late), ("reminder: call mom", False, "")]

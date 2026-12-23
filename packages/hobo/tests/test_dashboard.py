@@ -28,6 +28,7 @@ from hobo.telegram import Chat
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
 from hobo.turns import kept_turn
+from hobo_rig import until
 from yarl import URL
 
 
@@ -350,13 +351,6 @@ async def test_a_page_that_leaves_is_no_longer_sent_to(shown, monkeypatch):
     assert not dashboard._streams
 
 
-async def _until(done, seconds=2.0):
-    started = time.monotonic()
-    while not done() and time.monotonic() - started < seconds:
-        await asyncio.sleep(0.01)
-    assert done()
-
-
 class Calendar:
     """Stands in for the calendar's copy of the coming week, which is asked each time what
     is shown is made: it counts them. Fails while `broken`."""
@@ -392,7 +386,7 @@ async def test_what_is_shown_is_made_once_a_tick_for_all_pages_and_never_without
         assert 0 < calendar.asked - asked <= ticks + 1
         for page in pages:
             page.close()
-        await _until(lambda: not dashboard._streams and dashboard._producer.done())
+        await until(lambda: not dashboard._streams and dashboard._producer.done())
     asked = calendar.asked
     await asyncio.sleep(0.1)
     assert calendar.asked == asked
@@ -495,7 +489,7 @@ async def test_a_page_that_takes_in_nothing_holds_up_no_other_and_is_let_go_of(
                     return handler.transport.get_write_buffer_size()
             return None
 
-        await _until(lambda: (waiting() or 0) > 0)
+        await until(lambda: (waiting() or 0) > 0)
         async with aiohttp.ClientSession(read_bufsize=2**20) as http, \
                 http.get(url + "/events") as reading:
             seen, most = set(), 0
@@ -504,7 +498,7 @@ async def test_a_page_that_takes_in_nothing_holds_up_no_other_and_is_let_go_of(
                 most = max(most, waiting() or 0)
             # A message or two, not all it fell behind by: it is sent one at a time.
             assert most < 1_000_000
-            await _until(lambda: waiting() is None and len(dashboard._streams) == 1, 5)
+            await until(lambda: waiting() is None and len(dashboard._streams) == 1, 5)
             assert "took in nothing for 1.5 s and is let go of" in caplog.text
             assert "home" in await _message(reading.content)
     finally:
