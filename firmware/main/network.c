@@ -108,8 +108,11 @@ static void start(const settings_t *s) {
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_address, NULL));
     // Copied whole, and without their end where they fill their fields: a name of 32 bytes,
-    // and a key of 64 hex digits, which Wi-Fi tells from a passphrase by its length.
-    wifi_config_t config = {0};
+    // and a key of 64 hex digits, which Wi-Fi tells from a passphrase by its length. All of
+    // it nought first: `= {0}` is of the union's first member, `.ap`, and leaves what `.sta`
+    // has beyond it as it was on the stack.
+    wifi_config_t config;
+    memset(&config, 0, sizeof(config));
     memcpy(config.sta.ssid, s->wifi_ssid, strnlen(s->wifi_ssid, sizeof(config.sta.ssid)));
     memcpy(config.sta.password, s->wifi_pass,
            strnlen(s->wifi_pass, sizeof(config.sta.password)));
