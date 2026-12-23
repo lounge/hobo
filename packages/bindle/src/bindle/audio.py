@@ -30,6 +30,12 @@ RETRY_SECONDS = 1.0
 # or its device gone, which its stream does not say. Left at that, the bindle was deaf.
 MIC_QUIET_SECONDS = 2.0
 MIC_RETRY_SECONDS = 1.0  # between tries to open a microphone that has gone
+# sounddevice's own names for starting PortAudio anew (`_list_devices`): private, so
+# pyproject.toml keeps it below the next minor version, which may take them away.
+RESTARTS_PORTAUDIO = ("_initialized", "_terminate", "_initialize")
+# What a try to open the microphone fails with that is a bug, not a microphone that is not
+# there: said with its traceback, also while the microphone is gone.
+BUGS = (AttributeError, NameError, TypeError)
 
 
 class Audio(Protocol):
@@ -93,6 +99,7 @@ class SoundDeviceAudio:
         # Held by the player while it has the speaker open: PortAudio started anew, to find
         # a microphone plugged in again (`_list_devices`), closes every stream it has.
         self._speaker_open = threading.Lock()
+        self._lists_devices = True  # until sounddevice is found without the way to
         self._playback: queue.Queue = queue.Queue()
         # Seconds of audio put in, in all, and how many of them drain() has seen played or
         # dropped: what a drain() cut short was waiting for, the next one waits for too.
@@ -135,13 +142,19 @@ class SoundDeviceAudio:
             loop.call_soon_threadsafe(put, data)
 
         gone = False  # the microphone has failed, and the log has said so
+        bug = ""  # the last failure that was a bug, said once
         while True:
             try:
                 if gone:
                     self._list_devices(sd)
                 stream = _open_microphone(sd, self._in, callback)
-            except Exception as e:  # noqa: BLE001 - not there yet: tried again
-                if not gone:
+            except Exception as e:  # not there yet, or a bug: tried again
+                if isinstance(e, BUGS):
+                    if repr(e) != bug:
+                        log.exception("could not open the microphone, by a bug; trying "
+                                      "again until it is there")
+                        bug = repr(e)
+                elif not gone:
                     log.warning("cannot open the microphone (%s): trying again until it is "
                                 "there", e)
                 gone = True
@@ -168,9 +181,20 @@ class SoundDeviceAudio:
     def _list_devices(self, sd) -> None:
         """Start PortAudio anew, for it to list the devices again: it lists them only as it
         starts, so a microphone plugged in again since, or another made the default, is
-        not found. sounddevice has no other way to do it than its own two functions. Not
-        while the speaker is open, whose stream this would close under the player: then
-        at the next try."""
+        not found. sounddevice has no other way to do it than its own private names
+        (`RESTARTS_PORTAUDIO`). One without them is said so once, and the microphone opened
+        as PortAudio listed it before: found again if it comes back as it was. Tried
+        without them, the bindle was deaf for good, and the log said nothing. Not while
+        the speaker is open, whose stream this would close under the player: then at the
+        next try."""
+        if not self._lists_devices:
+            return
+        if missing := [name for name in RESTARTS_PORTAUDIO if not hasattr(sd, name)]:
+            self._lists_devices = False
+            log.warning("this sounddevice has no %s to list the devices again by: a "
+                        "microphone is found only as it was when the bindle started",
+                        ", ".join(missing))
+            return
         if not self._speaker_open.acquire(blocking=False):
             return
         try:

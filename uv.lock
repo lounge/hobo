@@ -1083,7 +1083,7 @@ requires-dist = [
     { name = "opencv-python-headless", specifier = ">=4.10" },
     { name = "openwakeword", specifier = ">=0.6" },
     { name = "pymicro-wakeword", specifier = ">=2.5" },
-    { name = "sounddevice", specifier = ">=0.5" },
+    { name = "sounddevice", specifier = ">=0.5,<0.6" },
     { name = "websockets", specifier = ">=13" },
 ]
 

@@ -231,6 +231,55 @@ async def test_a_microphone_not_there_at_the_start_is_waited_for(sd, speaker, mi
                     "until it is there")
 
 
+class NewerSoundDevice(FakeSoundDevice):
+    """A sounddevice without the private names PortAudio is started anew by, as a release
+    may come."""
+
+    def __getattribute__(self, name):
+        if name in ("_initialized", "_terminate", "_initialize"):
+            raise AttributeError(f"module 'sounddevice' has no attribute '{name}'")
+        return super().__getattribute__(name)
+
+
+async def test_a_sounddevice_without_its_private_names_is_said_so_and_done_without(
+        monkeypatch, mic_fails_fast, caplog):
+    # The microphone was never opened again, and the log said nothing.
+    sd = NewerSoundDevice()
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    first, back = bytes([1]) * 2560, bytes([2]) * 2560
+    sd.openings = [[first], GONE, GONE, [back], GONE, [back]]
+    audio = SoundDeviceAudio()
+    try:
+        frames = audio.frames()
+        async with asyncio.timeout(2):
+            assert [await anext(frames) for _ in range(3)] == [first, back, back]
+        await frames.aclose()
+    finally:
+        audio.close()
+    stopped, cannot_list, stopped_again = _warnings(caplog)  # said once, not at every try
+    assert "the microphone has stopped" in stopped and "the microphone has stopped" in (
+        stopped_again)
+    assert cannot_list == ("this sounddevice has no _initialized, _terminate, _initialize to "
+                           "list the devices again by: a microphone is found only as it was "
+                           "when the bindle started")
+
+
+async def test_a_bug_in_opening_the_microphone_is_said_while_it_is_gone(
+        sd, speaker, mic_fails_fast, caplog):
+    first, back = bytes([1]) * 2560, bytes([2]) * 2560
+    bug = AttributeError("'NoneType' object has no attribute 'start'")
+    sd.openings = [[first], GONE, bug, bug, [back]]
+    frames = speaker.frames()
+    async with asyncio.timeout(2):
+        assert [await anext(frames) for _ in range(2)] == [first, back]
+    await frames.aclose()
+    stopped, said = _warnings(caplog)
+    assert "the microphone has stopped" in stopped
+    assert said == "could not open the microphone, by a bug; trying again until it is there"
+    [record] = [r for r in caplog.records if r.exc_info]  # with where it is, once
+    assert record.exc_info[1] is bug
+
+
 async def test_the_devices_are_not_listed_anew_while_the_speaker_plays(sd, speaker,
                                                                       mic_fails_fast):
     # Starting PortAudio anew closes every stream it has: the reply's under the player.

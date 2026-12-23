@@ -9,7 +9,9 @@ dependencies = [
     "openwakeword>=0.6",
     "onnxruntime>=1.17",  # runs the wake word models; openwakeword is told to use ONNX
     "pymicro-wakeword>=2.5",  # runs a microWakeWord model, as a microcontroller would
-    "sounddevice>=0.5",
+    # Below 0.6: the microphone is found again by sounddevice's private names
+    # (`audio.RESTARTS_PORTAUDIO`), which a release may take away.
+    "sounddevice>=0.5,<0.6",
     "websockets>=13",
     "livekit>=1.0",
     "opencv-python-headless>=4.10",
