@@ -13,6 +13,7 @@ uv sync
 uv run pytest                                        # ~30 s, no hardware or network
 uv run pytest packages/hobo/tests/test_llm.py -k rude_mode
 uv run ruff check                                    # line length 100
+uv run basedpyright                                  # standard mode, against its baseline
 
 uv run hobo --dry-run                                # pretend home; needs the LLM server and speech models
 uv run bindle                                        # start Hobo first
@@ -31,15 +32,21 @@ uv run firmware/qemu.py qemu-bindle                  # Hobo at host = "0.0.0.0";
 ```
 
 `uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
-are installed (it builds the firmware first), and skips it elsewhere. CI on GitHub
-(`.github/workflows/ci.yml`) runs all of it on Linux, the dashboard's lint and build, and
-the firmware in Espressif's image.
+are installed (it builds the firmware first), and skips it elsewhere;
+`test_firmware_on_host.py` builds `bindle.c` for this machine with `cc` and puts it through
+`protocol.cases` in under a second. A test that runs past 60 s fails (`pytest-timeout`).
+CI on GitHub (`.github/workflows/ci.yml`) runs all of it on Linux, basedpyright, the
+dashboard's lint, tests and build, and the firmware in Espressif's image.
+
+basedpyright fails on a type error not in `.basedpyright/baseline.json`, which holds what
+was there when it came in. Code moved to another file shows its errors as new: once they
+are seen to be the ones moved, `uv run basedpyright --writebaseline`.
 
 `hobo`, `hobo-cli` and `hobo-eval` need an OpenAI-compatible LLM server at
 `[llm] base_url`; the tests do not.
 
 The dashboard's page (`packages/hobo/dashboard/`, its README) is on Node 24
-(`fnm exec -- npm ...` where the shell's Node is older): `npm run dev|build|lint|typecheck`.
+(`fnm exec -- npm ...` where the shell's Node is older): `npm run dev|build|lint|typecheck|test`.
 The built page is in git, so Hobo runs without Node: after changing the page, build it
 and commit `dashboard_dist/` with the change.
 
@@ -68,9 +75,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     connection gets a `Session`. `home_assistant` makes every assistant, each bindle's,
     each timer command's and `hobo-eval`'s, so that what is scored is what runs. `Door`
     lets a bindle in by its own token (`[bindles]`) or Hobo's, slowly
-    after a wrong one, and holds back only that address, as it does one that opens many
-    connections without a hello; what runs for as long as Hobo does (timers, `Keeper`, the
-    calendar's copy, `Home.jobs`) runs `supervised`, started again on failure.
+    after a wrong one, and holds back only that address (`tokens.py`, as the dashboard's
+    login does), as it does one that opens many connections without a hello; what runs for
+    as long as Hobo does (timers, `Keeper`, `Home.jobs`) runs `supervised`, started again
+    on failure, a setting broken meanwhile (`ConfigError`) too.
   - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
     sentence by sentence while the LLM writes, listening for "stop" over it. Its state is
     a `Phase` (idle, listening, answering), the `Turn` that runs (a command, or words
@@ -88,18 +96,25 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `timer_words.py` the same for timers, where `read_call` reads a call to `set_timer`
     into what was asked for (`Asked`) before anything is set; `day_words.py` the day said
     ("tomorrow", "friday", "the 3rd") for timers, the calendar and the weather alike, with
-    "tomorrow" before `SMALL_HOURS` the day about to begin.
+    "tomorrow" before `SMALL_HOURS` the day about to begin. `words.py` is what they are
+    all made of: `squash` and `plain` to compare by, `DAYS`, `WEEKDAY`, and the numbers
+    said as words (`NUMBERS`, `NUMBER_WORDS`).
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
     and starts each tool as soon as its arguments are complete; one turn at a time
-    (`_asking`). Every tool call goes into the conversation with its result through
+    (`_asking`), whose `Answer` is the reply and what came of it (`number`, the turn's).
+    `ask(text, on_text, asker=, shown=)` sets the context variables for the turn's tools,
+    and puts them back after it. Every tool call goes into the conversation with its result
+    through
     `_keep_calls`, a model's round once its tools are done; a shortcut calls its tool
     through `_call`. `Thinking` (one, in `Engine`) notices a model that thinks though told
     not to: the log and the dashboard.
   - `devices.py`: `connect_home` connects Hue, Plejd, Sonos and the iCloud calendar side by
     side, carrying on without any that fail, into a `Home` (tools and a description for the
     prompt). Hue and Sonos may come later or go: `Home.jobs`, run `supervised` by `serve`
-    (not by `hobo-cli`), connect the bridge again (`_keep_hue`) and look for the speakers
-    again (`Sonos.look_again`, also for a room asked for that none known is in).
+    (not by `hobo-cli`), connect the bridge again (`_keep_hue`), look for the speakers
+    again (`Sonos.look_again`, also for a room asked for that none known is in) and read
+    the calendar (`Calendars.run`). A system says what is wrong, and that it is right
+    again, through `Home.note`, which replaces its note.
     `Home.follow` offers the light and Sonos tools only while there is something for
     them, and tells `Home.changed` (each `Assistant.offer`, from `build_engine`) only when
     the tools or the description change. A system not set up is not tried (Sonos needs
@@ -107,9 +122,13 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     does. `fake_home` is the pretend home.
   - `tools/`: one module per integration, each with `tools()` and usually `describe()`.
     `lights.py` is one interface over Hue and Plejd (`PartlyDone` when one system fails).
-    `sonos.py` is the speakers, `sonos_queue.py` what is queued on them, `sonos_words.py`
-    which room and genre were said. `base.py` has the shared helpers: `whole_number` for
-    a number the model may pass as `"40%"`, `squash`, `DAYS`. `calendars.py` is iCloud's
+    `sonos.py` is the speakers, `sonos_music.py` finding what was asked for on Spotify and
+    in the favourites (`Finding`), `sonos_queue.py` what is queued on them,
+    `sonos_words.py` which room and genre were said. `info.py` is the time, the weather
+    (`weather.py`), the news and Wikipedia (`news.py`) and sums (`sums.py`), fetched by
+    `web.py` (`http_get`, from public addresses alone). `base.py` has the shared helpers:
+    `whole_number` for a number the model may pass as `"40%"`, `cap` for text cut to a
+    length, `reason` for what a failure says. `calendars.py` is iCloud's
     calendar over CalDAV, by a client of its own on `requests` (the `caldav` package brings
     urllib3-future, which replaces urllib3 for every package): `day_words.day_said`
     settles the day from the words, and `Calendars.run` keeps the coming week for
@@ -123,15 +142,18 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `connect_home`. Much of it corrects the model's calls from what was said
     (`timer_words.py`); the cases are in `test_timers.py`. `reach` (from `Engine`) gives
     it the bindles to ring on and the assistants that do a timer's command
-    (`_ring_on_bindles`, `_do`). A timer keeps the clock time it was set for
-    (`Timer.at`): a repeating one goes by it, not by when it last rang.
+    (`_ring_on_bindles`, `_do`), as `bindles.py`'s `Bindle`, which the camera and the
+    intercom are given too. A timer keeps the clock time it was set for (`Timer.at`,
+    `Timer.clock`): a repeating one goes by it, not by when it last rang. `Timers.shown` is
+    what the dashboard shows of them, as `Chat.shown` is of the Telegram chat.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`, through the
     bindles `reach` gives it), or from the room's named in what was said
     (`heard.rooms_to_look_in`, `Vision._camera`), or at the picture last sent from the
     phone, for an hour, when what was said points at it (`asks_about_sent`,
     `Vision.keep_sent`), answered by
     `[vision] model`, which is now the model that talks. The last picture is kept in memory,
-    by who asked, for the command after (`taken`), for `send_to_phone`, which `build_engine`
+    by who asked and in which turn, for the command after (`taken`), for `send_to_phone`,
+    which `build_engine`
     hands it to, and for the Telegram chat's reply.
   - `telegram.py`: Hobo's own bot, on `aiohttp`. `Bot` is the few Bot API calls (it keeps
     the token, which is in every address, out of what a failure says); `Chat` takes the
@@ -239,7 +261,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   `called` (the turn's tools so far, so that "look it up and send it" is not sent the reply
   before), `turn_number` (to tell the turn before from earlier ones: `Info.read_last`) and
   `shown` (a picture sent from the Telegram chat, which `look` looks at in place of a
-  camera's).
+  camera's). `Assistant.ask` alone sets them, for its turn, and puts them back after.
 - **Speaking unasked.** `Session.announce` (timers, through `Timers._ring_on_bindles`, and
   messages from another room, through `Intercom._tell`) waits until the bindle is free and its
   speaker quiet (`Speaker.wait`), and after a reply that listens on, for the bindle's
@@ -276,7 +298,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   changes only when a system comes or goes, or its rooms do (`Home.follow`).
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan
   (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
-  conversation keeps the reply as first given (`Turn.kept`), which is said when the
+  conversation keeps the reply as first given (`Answer.kept`), which is said when the
   rewording fails, and starts afresh from the turn that ends rude mode. Insults in the
   system prompt cost commands: the roadmap has the numbers.
 - **The dashboard's page** keeps the rules in its README (read it before changing the
@@ -284,7 +306,12 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   two), shadcn's `src/components/ui/` is never edited by hand, what is shown goes in as
   text, never HTML, and the palette.
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
-  `--dry-run` and `hobo-eval`), with a log of actions to assert on.
+  `--dry-run` and `hobo-eval`), with a log of actions to assert on. `hobo/tests/hobo_rig.py`
+  has what Hobo's tests share: a stand-in model server that refuses a call left without
+  its result (`ModelServer`), `engine`, `until`, `FakeAssistant`. A test that a line is
+  not logged names it in `test_absent_log_lines.py`, which checks it is still in the code.
+  `test_firmware_constants.py` reads what the firmware and the Python side share from
+  its C.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
   `test_bindle_with_hobo.py` runs the real bindle against the real server in memory, and
   `firmware/tests/test_firmware.py` the firmware under QEMU against it over TLS.
@@ -305,8 +332,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - `load_config` refuses a key that is not a field of its section's dataclass, or a value
   of another type: a new setting is a field there, with its type. One that is a key, a
   password or leads to someone is a `secret()` field, which `config.toml` may not hold
-  (the bindle's loader checks its keys and types the same way, and refuses its tokens
-  there too). `[bindles]` is checked by `config._own_tokens`, at start and as it is read
+  (the bindle's loader checks its keys and types the same way, through
+  `protocol.settings`, and refuses its tokens there too). A setup saves its answers in
+  one write (`save_secrets`), once all are given. `[bindles]` is checked by `config._own_tokens`, at start and as it is read
   again while Hobo runs. A setting taken away goes in `config.GONE`, with what took its
   place: warned of and passed over, so that Hobo still starts after the update.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv

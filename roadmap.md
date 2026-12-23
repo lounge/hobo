@@ -50,6 +50,7 @@ before.
 - Plejd's connection, gone without a word when Bluetooth is reset under it over a sleep, is let go of once a ping goes unanswered for 10 s, and made again when the lights are back in range; a command waits 15 s at most for the mesh, and is refused at once while the keep-alive finds them out of reach, as Hue's are. bleak on macOS waited for ever: the lights showed as last reported, a command for them hung the turn, and nothing connected again until Hobo restarted. Out of reach and back are each logged once, not every minute
 - Hue and Sonos come back on their own: a bridge away at startup or lost later is connected to again every 30 s, by mDNS where it has moved, and its lights are refused at once while it is away, as Plejd's are; the speakers are looked for every 5 minutes, and for a room asked for with none known. The model's tools and the home's description follow, changed only when what is there has. With Hue paired, Hobo starts while the bridge is away
 - A Hue bridge that says no (Hobo's key not taken, too busy, its own error, an HTTP status) is said so to the model, as final, with why: it was a tool that broke, to be tried again, with a traceback in the log
+- From the code review of 22 December 2026: music asked for again in another turn plays (`_together` goes by the turn, B6); "what's playing?" says every room unless one was named (B17); Plejd out of reach and back, and a calendar that failed and was then read, are said so on the dashboard and then no longer (`Home.note`, B16); closing Plejd no longer waits for ever on a link gone silent (B15)
 
 ### Timers
 
@@ -73,6 +74,7 @@ before.
 - "In ten seconds, turn on the lights" is put off, with Qwen3.5 35B: an earlier model did it at once. A case in `hobo-eval`
 - "Set an alarm for 7 and turn on the bedroom lights" is the lights now, and an alarm that does nothing more: the model turned them on now and put them on the alarm too (`done_now`; "it should", "then", "to turn on" leave them the alarm's). Nor is the alarm named after what it does and when ("for 7 and turn on the lights alarm"), as it came again for "Set an alarm for 7 o'clock. It should turn on the bedroom lights"
 - "A new alarm" is not named "new": "set a new alarm for seven tomorrow" rang as the "new for seven tomorrow alarm", and "cancel the new for seven alarm", heard as "new 4-7", found none
+- An alarm the clocks skip is listed and cancelled by the time it was set for (`Timer.clock`, B13); "the workday alarm" and "the weekday alarm" are the one on weekdays (B18); while a timer's command asks the model, Hobo is not idle, and LM Studio does not reload the model under it (B22); `hobo-eval` notes no timer for a call that set none, and a case the model fails to answer fails alone (B23)
 
 ### Information
 
@@ -95,6 +97,7 @@ before.
 - "Look up Africa and send it to my phone", with both called at once, sent the reply before: an empty text is refused once another tool was called that turn (`called`), and the model sends what was found
 - "Take a picture and send it to my phone" was answered by the camera's model, given the whole sentence, that it could not. It is told the sending is done for it, and the picture goes, as with "send that" after "what do you see". Messages sent it from `~/Pictures`, where it sends a file from a script; the bot uploads it as it is
 - In `hobo-eval`, 12 cases more, none lost, about as fast (482 ms to the tool call, 661 a turn, against 475 and 642). A hint in `look`'s description to call `send_to_phone` too cost 20 ms a command and was not needed; one example more in `send_to_phone`'s, 20 more
+- An event added again after an add that took too long is added once: the same uid for ten minutes, and iCloud's 412 for one there already (B14). "At 3 maybe" and "4 marching band" are no dates: a month is its whole name or its short form (B10). `hobo-icloud-setup` stopped half way keeps what was saved before (B28)
 
 ### Telegram
 
@@ -104,6 +107,7 @@ before.
 - The chat's turns on the dashboard, as a bindle's are: in the Turns panel and `turns.jsonl`, with their tools and timings (from the message's coming to the reply sent; left out of the chart of time to the first spoken word), and the chat beside the bindles, with its conversation and what keeps it from Telegram (`Engine.chat`). They were in the log alone. Both kinds are made by one function (`turns.kept_turn`)
 - Voice messages: heard by the bindles' Whisper (`Engine.transcribe`), in its turn beside them, and answered in Hobo's voice (`Engine.synthesize`, sentence by sentence), as a voice message with what was heard and the reply as its caption, so a mishearing is seen. Telegram's Ogg Opus is read and made by PyAV, which faster-whisper brings with FFmpeg's libraries in it (`opus.py`): no program to install. faster-whisper's own `decode_audio` passes PyAV 19 an argument it no longer takes. One over a minute long is not heard. Kokoro, the encoding and Whisper add about a third of a second to a short command
 - `hobo-telegram-setup` tries the token, finds the user from their pressing Start and asks whether it is them, sends a message to show it works, and takes out the old `[icloud] phone`. An `[icloud] phone` left in `secrets.toml` is warned of and passed over, not refused, so Hobo still starts after the update. The token is kept out of what is logged of a failure
+- A picture or a voice message Telegram refuses sends the reply as text (B7); a Telegram that does not answer is said to give no answer, not "()" (B21). The picture a turn took goes with that turn's reply (`Answer.number`)
 
 ### Camera
 
@@ -111,6 +115,7 @@ before.
 - The model that talks also looks: it read a whole shopping list where `qwen3.5-9b` read half, and begins in 0.3 s, not 0.9
 - Another room's camera, named in what was said ("what do you see in the bedroom", "take a picture from the bedrrom camera" typed): from any bindle, and from the Telegram chat, which has none of its own, the one camera there is. Read from the words, not the model's (`heard.rooms_to_look_in`), so the tool is as it was. Asked from the chat, the picture comes back with what was seen. It was "the bindle is not connected", and the model offered to check the other devices
 - A room with a number ("bedroom 1", "bedroom one") is looked in through its own camera: the digits went from what was said and not from the names, and it was Bedroom 2's. Rooms named alike ("the bedroom", of two) are asked which, unless one alone has a camera; a name with letters not in English ("Kök") is found
+- Two looks at once: one that gives up leaves the picture to the one that waits (B11)
 
 ### Rude mode
 
@@ -131,6 +136,7 @@ before.
 - A message the page cannot read opens the stream anew, not taking the next for the whole; tool arguments that are not a JSON object, or hold NaN, are refused as not JSON. Only what counts time is drawn again each second
 - What is shown is made once a tick for all pages, and only while one is open (0.2 to 0.6 ms a tick, which each page cost before); a page slower than the ticks is sent what changed since it last took one in, not each tick, and one that takes in nothing for 30 s is let go. The turns are made into JSON only once another is added: 0.05 ms a tick with 50, not 0.13
 - Each browser let in has a cookie of its own, kept as HMAC(it, the token) in `config/logins.json`: `hobo-logins` lists them and forgets one or all, also while Hobo runs, and a new token forgets them all. The cookie had been HMAC(the token, a constant), the same for every browser, from which a short token could be found by trying
+- From the code review of 22 December 2026: its assets cached for a year, as their names change with them (B25); two alarms at one time are two rows (B19); tooltips open on a tap, for a timer's command on a phone, and each state is said in words beside its colour (S6); linted with types and checked by Prettier, with tests of its own (`npm test`), and its types held to what Hobo sends, not its keys alone (S5); the time to the first word worked out one way (`firstWord`, D7)
 
 ### ESP32-S3 bindle
 
@@ -148,6 +154,7 @@ before.
 - From the code review: a message nested deeper than 8 is refused (cJSON's limit, set in `CMakeLists.txt`), where 2048 deep overflowed the stack and restarted the board; keys as written, as the Python bindle reads them; messages and audio in WebSocket fragments taken whole; each task's creation checked; `main.c` logs as `main`. The main task's stack sized by hand, 5 KB (2.2 KB at most under QEMU, with Wi-Fi's start up to `esp_wifi_start`), and checked by `#error`. The WebSocket client waits up to 5 s for its lock (`CONFIG_ESP_WS_CLIENT_TX_LOCK_TIMEOUT_MS`), longer than the sender holds it (twice 2 s), so it no longer gives up the link for want of it; 4 s for the network, not 10; a ping every 20 s, answered within 20, as the Python bindle and Hobo do
 - A link that stalls mid-reply no longer hangs the board for good, as a send that failed and the WebSocket's task each waited on the other (`put_in`; forced under QEMU). A 32-byte network name and a 64-hex-digit key are taken whole; an address of Hobo's it cannot use stops it, red, saying what to do; a rate it cannot play is warned of once; a reply held before it begins shows held, as on the dashboard. `esp_websocket_client` pinned to 1.9
 - After a turn Hobo broke off on, what it says unasked (a timer) is not said to have failed too, nor shown amber for: only the bindle's own turns are, as in the Python bindle (`_own_turn`). A timer's command that failed, said unasked, is still amber. A case of `protocol.cases` holds it, and the firmware's count of "Hobo failed"
+- From the code review of 22 December 2026: a `stop` that listens on after a question shows violet for the answer, as the dashboard does (B12); Wi-Fi's settings zeroed whole (B20); a message read as strictly as the Python bindle reads it, which now reads `listen` and the rate as a board does (S8). Its turns built for this machine and put through `protocol.cases` in under a second (`test_firmware_on_host.py`, which found `log_memory` reading what was left on the stack), and the constants it shares with the Python side read from its C (`test_firmware_constants.py`) (A7)
 
 ### Security and keeping going
 
@@ -171,6 +178,7 @@ before.
 - A turn that breaks off (the model server down) says "Something went wrong." in Hobo's own voice, with `failed` (amber on a board): `BROKE_OFF` went in an `error`, which both bindles only log. A model call given up on, or a reply's speaking, that fails is logged once, not lost or left to asyncio's warning
 - The Mac bindle opens its microphone again when it stops (PortAudio started anew between replies to find it), and does without echo cancelling that fails, said once each: it was deaf, and the log said nothing. `--wav-in` ends with its own reply, not with what is said unasked; a `hobo_url` that can never work is refused at start; a picture from a file is sent as the camera's are (over 4 MiB, Hobo closed the connection); its settings are checked as Hobo's are; and turned away, it says which token is wrong
 - The Mac bindle plays to the end a reply playing out as the link drops, and what Hobo says unasked as a reply plays out, which can be stopped; a chime the speaker failed on no longer loses the reply after it. The chime's notes no longer click
+- From the code review of 22 December 2026: a `hobo-signer.pem` whose `hobo-ca.pem` was moved away stops Hobo, saying to put it back, where a new authority was made that every device needed anew; one that is not its authority's is refused (B8). The bindles' tokens read as Hobo starts are kept, for a `secrets.toml` broken before any bindle connects (B9); a setting broken while Hobo runs no longer ends it from a job that reads it (B27); a client that hangs up after its hello is no error (B26). The Mac bindle says what is wrong with a wake word or a `--wav-in` it cannot use (B24), logs a bug in taking a message with its traceback (B29), and finds its microphone again only with the sounddevice that was tried (B30). Ctrl-C in any setup ends it without a traceback (S3)
 
 ### LM Studio
 
@@ -189,6 +197,8 @@ before.
 - `hobo-eval` builds its assistant as Hobo does (`home_assistant`: the conversation's settings, a memory of its own kept nowhere, `[timers] clock`), and works each day out as the case is checked (`On`), not at import
 - CI on GitHub (`.github/workflows/ci.yml`): pytest and ruff on Linux, the dashboard's lint and build (and that the build in git is the one its source makes), and the firmware built and run under QEMU
 - `Engine` holds what all bindles share and hands the timers, camera and intercom the bindles (`reach`); what they do with them moved to `timers.py`, `vision.py` and `intercom.py`. Every tool call goes into the conversation with its result through one helper (`Assistant._keep_calls`), a round once its tools are done: a warm-up sent as the wake word cut a turn's tools off no longer carries their calls without results. The tests' model server refuses any request that leaves a call unpaired, as a real one does
+- From the code review of 22 December 2026: basedpyright in CI, in standard mode, with what was there in a baseline (`.basedpyright/baseline.json`); ruff's `BLE`, `B905`, `RUF043` and `ASYNC`; a test that hangs fails after 60 s; `checkout` and `setup-node` pinned by commit; the firmware's host test and the dashboard's tests in CI. Shared test helpers in `hobo_rig.py` (one model server, which refuses a call without its result, `engine`, `until`, `FakeAssistant`), and one reader of settings for both sides (`protocol.settings`)
+- And its architecture: what the tools are told of a turn is set by `Assistant.ask` alone, and put back after (A4); the dashboard asks each part what it shows (`shown()`, A6); what the timers, the camera and the intercom need of a bindle is one protocol (`bindles.py`, A9); `info.py` in `web`, `weather`, `news` and `sums`, finding music in `sonos_music`, `which` in `timer_words`, and the Sonos tests in `test_sonos.py` (A8); the words the rules are made of in `words.py` (A1); every system kept by one of `Home.jobs`, the calendar too (A5)
 
 ## Tried and dropped
 
@@ -289,3 +299,12 @@ All its items are done (above). What they left open:
 
 Its findings, each with an id and what has become of it, are in
 [docs/code-review-2026-12-22.md](docs/code-review-2026-12-22.md); those fixed are under Done.
+What they left open:
+
+- The four rules for which room was said (A1): `sonos_words.room_said` finds "Hall" in
+  "hallway", `Lights._rooms_said` does not. One rule changes which commands are taken: try
+  it with `hobo-eval`
+- `Session` and `Assistant` (A2, A3), under System above; with them, the tests that read
+  `session._turn`
+- A Mac bindle's `--wav-in` turn broken by a bug in the bindle says the connection to Hobo
+  was lost

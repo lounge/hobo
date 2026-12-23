@@ -78,7 +78,8 @@ The other docs:
   none (`kitchen = 123`).
 - The setup commands (`hobo-hue-setup`, `hobo-icloud-setup`, `hobo-telegram-setup`,
   `hobo-bindle-token`, `hobo-board-setup`) write `secrets.toml` anew: its values are kept,
-  its comments and blank lines are not.
+  its comments and blank lines are not. A setup left with Ctrl-C stops there, and keeps
+  what it had saved before.
 
 ### The model
 
@@ -127,8 +128,8 @@ The calendar is iCloud's, over CalDAV.
    (Sign-In and Security, App-Specific Passwords).
 2. Run `uv run hobo-icloud-setup`. It asks for the Apple ID and that password and tries
    them on iCloud, then which calendars Hobo reads (all of them, unless you choose) and
-   which one it adds to. They are kept under `[icloud]` in `secrets.toml`. Run it again to
-   change any of them: Enter keeps each answer.
+   which one it adds to. They are kept under `[icloud]` in `secrets.toml` once all are
+   answered. Run it again to change any of them: Enter keeps each answer.
 
 - Hobo keeps the coming week, read every five minutes and just after an event is added:
   questions about it are answered at once, later days in about a second.
@@ -312,7 +313,8 @@ One made before December 2026 vouches for every private address, Tailscale's
 (100.64.0.0/10) among them. On a new network Hobo is reached by its `.local` name, and says
 which addresses it cannot vouch for. To start over, move both files away, give every device
 the new `hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the day it was
-made>").
+made>"). With `hobo-signer.pem` there and `hobo-ca.pem` moved away alone, Hobo does not start,
+and says to put it back: it would have made a new authority, and every device would need it.
 
 ### Wake word
 
@@ -359,7 +361,8 @@ uv run bindle --wav-in command.wav --wav-out reply.wav   # 16 kHz mono
 ```
 
 With `--wav-in`, the run ends after the reply to its own command, whatever Hobo says
-unasked meanwhile.
+unasked meanwhile. A recording at another rate is refused with how to make one: on a Mac,
+`afconvert -f WAVE -d LEI16@16000 -c 1 in.m4a command.wav`.
 
 ## Development
 
