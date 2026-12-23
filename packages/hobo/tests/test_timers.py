@@ -17,6 +17,7 @@ from hobo.timer_words import (
     clock_time,
     read_call,
     repeat_days,
+    which,
 )
 from hobo.timers import (
     DO_IT_NOW,
@@ -1160,7 +1161,8 @@ async def test_one_of_several_alarms_is_cancelled_by_its_time_its_days_or_its_na
     assert await timers.cancel_timer("8 o'clock alarm") == "OK: cancelled alarm"
     assert await timers.cancel_timer("alarm, at 21:00") == "OK: cancelled alarm"
     await timers.set_timer(at="21:00")
-    assert [t.label() for t in timers._which("alarm, at 09:00 every day")] == ["alarm every day"]
+    named = which("alarm, at 09:00 every day", timers.timers)
+    assert [t.label() for t in named] == ["alarm every day"]
     # "Nine" is two of them, until it is said which.
     with pytest.raises(ToolError, match="which one"):
         await timers.cancel_timer("the nine o'clock alarm")
@@ -1377,8 +1379,8 @@ async def test_an_alarm_with_no_name_among_named_ones_is_the_alarm():
         utterance.set(heard)
         await timers.set_timer(at=at, repeat=repeat)
     utterance.set("")
-    assert [t.title() for t in timers._which("alarm")] == ["alarm"]
-    assert [t.title() for t in timers._which("Alarm")] == ["alarm"]
+    assert [t.title() for t in which("alarm", timers.timers)] == ["alarm"]
+    assert [t.title() for t in which("Alarm", timers.timers)] == ["alarm"]
     assert await timers.cancel_timer(at="8 o'clock on weekends") == (
         "OK: cancelled alarm on weekends")
     with pytest.raises(ToolError, match="None that is set is that one"):

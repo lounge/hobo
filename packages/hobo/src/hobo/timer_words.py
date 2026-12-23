@@ -10,11 +10,16 @@ cases are in test_timers.py, those of `read_call` in a table there (`ASKED`).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from .day_words import day_names, tomorrow
-from .tools.base import ToolError
+from .tools.base import ToolError, match_name
+
+if TYPE_CHECKING:
+    from .timers import Timer
 
 # A command that is the timer itself and nothing to do when it runs out: "wake me up",
 # "remind me to ...", "start a timer for three seconds", "turn on the alarm". The last
@@ -508,3 +513,64 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
         name = ""  # its time is said with it already: "the for 12 midnight alarm"
     return Asked(kind, at, length, days, on, weekly, asked, name, reminder,
                  command, bool(called), no_command, not_again, now)
+
+
+def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer]:
+    """The `timers` `said` names, as the model passes on what the user said: by name,
+    or by what it is, its time of day and the days it rings on ("the 8 o'clock alarm",
+    "alarm, at 08:00" from the list, "the weekday alarm", "the Sunday reminder"). Two
+    alarms both called "alarm" were told apart by nothing, and neither could be
+    cancelled. With `every`, all of those it names ("all the timers")."""
+    # Its name as it is, first: "alarm" is the one with no name, not every alarm.
+    bare = re.sub(r"[^a-z0-9]", "", re.sub(r"^(the|my)\s+", "", said.lower()))
+    if len(exact := [t for t in timers if bare in (
+            re.sub(r"[^a-z0-9]", "", t.title().lower()),
+            re.sub(r"[^a-z0-9]", "", t.label().lower()))]) == 1:
+        return exact
+    found = list(timers)
+    words = said.lower()
+    # What it is, if any is: "the lights timer" may be a command.
+    kinds = {k for k in ("alarm", "timer", "reminder") if re.search(rf"\b{k}s?\b", words)}
+    of_kind = [t for t in found if t.kind in kinds
+               or every and "timer" in kinds and t.kind == "command"]
+    # One that is not of the kind named may still be the one meant ("the lights timer"
+    # is a command), but not all of them: "cancel all the timers" with none set took
+    # every alarm and reminder there was. All timers are the commands set for later too.
+    found = of_kind if every and kinds else of_kind or found
+    if clock := next((m for m in HOUR.finditer(words) if m[1] or m[3] or m[5]
+                      or not m[2].isalpha()), None):
+        hour = int(clock[2]) if clock[2].isdigit() else NUMBERS[clock[2]]
+        half = re.match(r"\s*([ap])", clock[5] or "")
+        # "21:00", and "09:00" as the list gives it, are of the 24 hours: one of them.
+        whole = hour > 12 or clock[2].startswith("0")
+        # By the clock it was set for (`Timer.clock`), not when it is due: "the 2:30 alarm"
+        # was none on the night it rings at 03:30.
+        found = [t for t in found if not t.length and (
+            (set_for := tuple(map(int, t.clock().split(":"))))[0] % 12 == hour % 12
+            and set_for[1] == int(clock[4] or 0)
+            and (not whole or set_for[0] == hour)
+            and (not half or (set_for[0] >= 12) == (half[1] == "p")))]
+    # Or the days it is for, said of it: "the weekday alarm", "the workday one".
+    of_days = sorted({*(WEEKDAYS if re.search(r"\b(week ?days?|work ?days?)\b", words)
+                        else []),
+                      *(WEEKENDS if re.search(r"\bweek ?ends?\b", words) else [])})
+    if days := repeats_said(words) or of_days:
+        found = [t for t in found if t.days == days]
+    elif on := day_names(words, whole=True):
+        # Or a day it rings on, once or not: "the Sunday reminder" was none that was set,
+        # as one that rings once has no days, and its day was taken for its name.
+        found = [t for t in found
+                 if set(on) & set(t.days or [datetime.fromtimestamp(t.due).weekday()])]
+    # What is left of it is a name: "the wake up alarm", "pasta".
+    rest = HOUR.sub(" ", re.sub(
+        r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
+        r"one|called|named|call(ed)? it|name(d)? it|"
+        r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days?|week ?ends?|"
+        r"work ?days?|day|"
+        r"(mon|tues|wednes|thurs|fri|satur|sun)days?)\b",
+        " ", words))
+    if rest := "".join(re.findall(r"[a-z0-9]+", rest)):
+        named = [t for t in found if rest in re.sub(r"[^a-z0-9]", "", t.label().lower())]
+        fuzzy = match_name(said, found, lambda t: t.label())
+        found = named or ([fuzzy] if fuzzy else [])
+    return found

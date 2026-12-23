@@ -9,7 +9,6 @@ import asyncio
 import json
 import logging
 import math
-import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -20,24 +19,21 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import set_aside, write_private
-from .day_words import day_names
 from .timer_words import (
     ALARMS,
     CANCELLING,
     EVERY,
     EVERY_DAY,
-    HOUR,
-    NUMBERS,
     TIMERS,
     WEEKDAYS,
     WEEKENDS,
     clock_time,
     on_days,
     read_call,
-    repeats_said,
     tidy,
+    which,
 )
-from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
+from .tools.base import DAYS, Tool, ToolError, asker, utterance
 
 if TYPE_CHECKING:
     from .bindles import Bindles
@@ -125,6 +121,12 @@ class Timer:
         if self.called():
             return f"{self.called()} timer"
         return f"{_length(self.length)} timer" if self.length else "timer"
+
+    def clock(self) -> str:
+        """The time of day it is set for: "07:00". As it was set, where that is kept: one for
+        02:30 rings at 03:30 on the night the clocks go forward, and is not the one for
+        03:30."""
+        return self.at or f"{datetime.fromtimestamp(self.due):%H:%M}"
 
     def again(self) -> str:
         """When it comes back, in words: "every day", "on weekdays"; "" if it does not."""
@@ -216,12 +218,6 @@ def _day(when: datetime, now: datetime) -> str:
     """Which day `when` is, said from `now`: "today", "tomorrow", "on Monday"."""
     ahead = (when.date() - now.date()).days
     return "today" if ahead == 0 else "tomorrow" if ahead == 1 else f"on {when:%A}"
-
-
-def _clock(timer: Timer) -> str:
-    """The time of day it is set for: "07:00". As it was set, where that is kept: one for
-    02:30 rings at 03:30 on the night the clocks go forward, and is not the one for 03:30."""
-    return timer.at or f"{datetime.fromtimestamp(timer.due):%H:%M}"
 
 
 def _date(timer: Timer):
@@ -422,7 +418,7 @@ class Timers:
                             log.info("the %s was missed; too late to %s", timer.label(),
                                      timer.command)
                             self.did(timer, f"I did not {timer.command}: that was for "
-                                            f"{_clock(timer)}, and it is too late now.")
+                                            f"{timer.clock()}, and it is too late now.")
                     ringing[timer] = task = asyncio.create_task(self._ring(timer))
 
                     def rung(_, timer=timer) -> None:
@@ -521,7 +517,7 @@ class Timers:
         # Nor one that rings once on another day: 7 tomorrow and 7 on Saturday are two.
         replaced = [t for t in self.timers
                     if at and not t.length and t.bindle == timer.bindle and t.kind == kind
-                    and _clock(t) == _clock(timer)
+                    and t.clock() == timer.clock()
                     and (kind == "alarm" or t.title() == timer.title())
                     and (set(t.days) & set(days or asked.asked_days) if t.days
                          else bool(days) or _date(t) == _date(timer))]
@@ -542,7 +538,7 @@ class Timers:
         # both rang, the one after the other had been stopped. Unless it does more than that.
         rings = next((t for t in self.timers
                       if kind == "alarm" and at and not days and t.kind == "alarm" and t.days
-                      and t.bindle == timer.bindle and _clock(t) == _clock(timer)
+                      and t.bindle == timer.bindle and t.clock() == timer.clock()
                       and due.weekday() in t.days and timer.command in ("", t.command)), None)
         if rings:
             return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
@@ -581,9 +577,9 @@ class Timers:
         # time: one for Sunday at 8 was listed as "at 08:00", and taken for tomorrow's.
         first = on_days(datetime.combine(now.date(), when.time()), [], now)
         day = f" {_day(when, now)}" if not timer.days and first.date() != when.date() else ""
-        # By the clock it was set for (`_clock`): on the night the clocks go forward, one
+        # By the clock it was set for (`Timer.clock`): on the night the clocks go forward, one
         # for 02:30 was listed at 03:30, when it rings.
-        return f"{timer.title()}, at {_clock(timer)}{day}{again}{also}"
+        return f"{timer.title()}, at {timer.clock()}{day}{again}{also}"
 
     async def list_timers(self) -> str:
         if not self.timers:
@@ -603,7 +599,7 @@ class Timers:
         # All of them, by the name the model gave, not by the days it passed on: `repeat:
         # "every day"` cancelled every timer, alarm and reminder that was set.
         every = bool(EVERY.match(said))
-        found = self._which(name, every) if name else list(self.timers)
+        found = which(name, self.timers, every) if name else list(self.timers)
         if not found:
             # Not "which one": there is none to choose, as one cancelled already was not.
             known = "; ".join(self._describe(t) for t in self.timers)
@@ -611,7 +607,7 @@ class Timers:
         if len(found) > 1 and not every and (heard := utterance.get()):
             # The model passes on less than was said: "cancel the 8 o'clock alarm" came as
             # "alarm", which both alarms were, and the user was asked which.
-            said = [t for t in self._which(CANCELLING.sub(" ", heard).strip())
+            said = [t for t in which(CANCELLING.sub(" ", heard).strip(), self.timers)
                     if any(t is f for f in found)]
             if len(said) == 1:
                 found = said
@@ -621,66 +617,6 @@ class Timers:
         self.timers = [t for t in self.timers if not any(t is f for f in found)]
         self._save()
         return "OK: cancelled " + ", ".join(t.label() for t in found)
-
-    def _which(self, said: str, every: bool = False) -> list[Timer]:
-        """The timers `said` names, as the model passes on what the user said: by name,
-        or by what it is, its time of day and the days it rings on ("the 8 o'clock alarm",
-        "alarm, at 08:00" from the list, "the weekday alarm", "the Sunday reminder"). Two
-        alarms both called "alarm" were told apart by nothing, and neither could be
-        cancelled. With `every`, all of those it names ("all the timers")."""
-        # Its name as it is, first: "alarm" is the one with no name, not every alarm.
-        bare = re.sub(r"[^a-z0-9]", "", re.sub(r"^(the|my)\s+", "", said.lower()))
-        if len(exact := [t for t in self.timers if bare in (
-                re.sub(r"[^a-z0-9]", "", t.title().lower()),
-                re.sub(r"[^a-z0-9]", "", t.label().lower()))]) == 1:
-            return exact
-        found = list(self.timers)
-        words = said.lower()
-        # What it is, if any is: "the lights timer" may be a command.
-        kinds = {k for k in ("alarm", "timer", "reminder") if re.search(rf"\b{k}s?\b", words)}
-        of_kind = [t for t in found if t.kind in kinds
-                   or every and "timer" in kinds and t.kind == "command"]
-        # One that is not of the kind named may still be the one meant ("the lights timer"
-        # is a command), but not all of them: "cancel all the timers" with none set took
-        # every alarm and reminder there was. All timers are the commands set for later too.
-        found = of_kind if every and kinds else of_kind or found
-        if clock := next((m for m in HOUR.finditer(words) if m[1] or m[3] or m[5]
-                          or not m[2].isalpha()), None):
-            hour = int(clock[2]) if clock[2].isdigit() else NUMBERS[clock[2]]
-            half = re.match(r"\s*([ap])", clock[5] or "")
-            # "21:00", and "09:00" as the list gives it, are of the 24 hours: one of them.
-            whole = hour > 12 or clock[2].startswith("0")
-            # By the clock it was set for (`_clock`), not when it is due: "the 2:30 alarm"
-            # was none on the night it rings at 03:30.
-            found = [t for t in found if not t.length and (
-                (set_for := tuple(map(int, _clock(t).split(":"))))[0] % 12 == hour % 12
-                and set_for[1] == int(clock[4] or 0)
-                and (not whole or set_for[0] == hour)
-                and (not half or (set_for[0] >= 12) == (half[1] == "p")))]
-        # Or the days it is for, said of it: "the weekday alarm", "the workday one".
-        of_days = sorted({*(WEEKDAYS if re.search(r"\b(week ?days?|work ?days?)\b", words)
-                            else []),
-                          *(WEEKENDS if re.search(r"\bweek ?ends?\b", words) else [])})
-        if days := repeats_said(words) or of_days:
-            found = [t for t in found if t.days == days]
-        elif on := day_names(words, whole=True):
-            # Or a day it rings on, once or not: "the Sunday reminder" was none that was set,
-            # as one that rings once has no days, and its day was taken for its name.
-            found = [t for t in found
-                     if set(on) & set(t.days or [datetime.fromtimestamp(t.due).weekday()])]
-        # What is left of it is a name: "the wake up alarm", "pasta".
-        rest = HOUR.sub(" ", re.sub(
-            r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
-            r"one|called|named|call(ed)? it|name(d)? it|"
-            r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days?|week ?ends?|"
-            r"work ?days?|day|"
-            r"(mon|tues|wednes|thurs|fri|satur|sun)days?)\b",
-            " ", words))
-        if rest := "".join(re.findall(r"[a-z0-9]+", rest)):
-            named = [t for t in found if rest in re.sub(r"[^a-z0-9]", "", t.label().lower())]
-            fuzzy = match_name(said, found, Timer.label)
-            found = named or ([fuzzy] if fuzzy else [])
-        return found
 
     def tools(self) -> list[Tool]:
         number = {"type": "number"}
