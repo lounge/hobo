@@ -597,6 +597,26 @@ async def test_the_files_the_page_is_made_of_are_served(shown):
         assert kind in headers["Content-Type"]
 
 
+async def test_the_files_the_page_is_made_of_are_kept_by_the_browser_and_the_page_is_not(
+        shown):
+    # Each was fetched again at every load, some 924 kB, with `no-store`. They are named by
+    # what is in them, so a new build is new names in the page, which is never kept.
+    _, url = await shown(_engine(FakeAssistant("")))
+    _, headers, body = await _get(url + "/")
+    assert headers["Cache-Control"] == "no-store"
+    built = sorted(p.name for p in (dashboard_module.BUILT / "assets").iterdir())
+    assert built and all(re.search(r"-[\w-]{8}\.\w+$", name) for name in built), built
+    for file in re.findall(r'(?:src|href)="\./(assets/[^"]+)"', body):
+        status, headers, _ = await _get(f"{url}/{file}")
+        assert status == 200 and headers["Cache-Control"] == dashboard_module.KEPT_ASSET
+        assert "default-src 'none'" in headers["Content-Security-Policy"]
+    # Nor what is not there, or what is said for the page itself.
+    status, headers, _ = await _get(url + "/assets/nothing-12345678.js")
+    assert status == 404 and headers["Cache-Control"] == "no-store"
+    for asked in ("/state", "/login"):
+        assert (await _get(url + asked))[1]["Cache-Control"] == "no-store"
+
+
 @pytest.mark.parametrize("name", ["nothing.js", "%2e%2e%2findex.html", "..%2findex.html",
                                   "..%2f..%2fdashboard.py", "..%5c..%5cdashboard.py"])
 async def test_no_other_file_is_served(shown, name):

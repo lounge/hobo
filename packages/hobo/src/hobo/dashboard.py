@@ -87,6 +87,11 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inlin
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
            "Content-Security-Policy": POLICY}
+# The files the page is made of, kept by the browser for a year and not asked for again:
+# each is named by what is in it (`index-BI4TlaBH.js`, as Vite names them), so a new build
+# is new names in a new index.html, which is never kept. With `no-store` they were all
+# fetched again at every load, some 924 kB, on a phone too.
+KEPT_ASSET = "max-age=31536000, immutable"
 
 
 class Recent(logging.Handler):
@@ -481,7 +486,8 @@ class Dashboard:
     async def _guard(self, request: web.Request, handler):
         """This machine sees all; served beyond it, a browser that has given the token
         does too, and any other the page alone, which asks for the token. Every answer
-        has `HEADERS`, a refusal too: it is a page of Hobo's as much as any."""
+        has `HEADERS`, a refusal too: it is a page of Hobo's as much as any. Only how long
+        it may be kept is the handler's to say, where it says (`_asset`)."""
         try:
             if not self._may(request):
                 if not self.tls:
@@ -490,10 +496,13 @@ class Dashboard:
                     raise web.HTTPUnauthorized(text="Hobo's token is needed to see this.")
             response = await handler(request)
         except web.HTTPException as refused:
-            refused.headers.update(HEADERS)
+            refused.headers.update(HEADERS)  # a file not found is not kept: no-store
             raise
         if not response.prepared:  # the stream sent its own with its first line
+            kept = response.headers.get("Cache-Control")
             response.headers.update(HEADERS)
+            if kept:
+                response.headers["Cache-Control"] = kept
         return response
 
     def _may(self, request: web.Request) -> bool:
@@ -577,7 +586,7 @@ class Dashboard:
         path = (assets / request.match_info["name"]).resolve()
         if path.parent != assets or not path.is_file():
             raise web.HTTPNotFound
-        return web.FileResponse(path)
+        return web.FileResponse(path, headers={"Cache-Control": KEPT_ASSET})
 
     async def _state(self, request: web.Request) -> web.Response:
         return web.json_response(self.state())
