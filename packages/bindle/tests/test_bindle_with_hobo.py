@@ -66,7 +66,7 @@ class Assistant:
     async def warm_up(self):
         pass
 
-    async def ask(self, text, on_text=None):
+    async def ask(self, text, on_text=None, **told):
         self.asked.append(text)
         on_text("Done.")
         return Answer(reply="Done.")
@@ -379,7 +379,7 @@ async def test_a_pause_in_what_is_said_over_a_held_reply_does_not_end_it():
 
 def _slow(assistant, seconds=0.4):
     """Have the assistant take its time, so that there is work to talk over."""
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         assistant.asked.append(text)
         await asyncio.sleep(seconds)
         on_text("Done.")
@@ -426,7 +426,7 @@ async def test_hobo_looks_through_the_bindles_camera_to_answer():
     vision.reach(rig.engine.sessions)
     rig.bindle.camera = NS(snap=lambda: b"\xff\xd8 a picture")
 
-    async def ask(text, on_text=None):  # as the model does, when it calls the tool
+    async def ask(text, on_text=None, **told):  # as the model does, calling the tool
         seen = await vision.look("What is the user holding?")
         on_text(seen)
         return Answer(reply=seen)

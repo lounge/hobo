@@ -14,8 +14,10 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from .config import ConversationConfig, LLMConfig
 from .heard import (
@@ -29,17 +31,8 @@ from .heard import (
     leaves_rude,
 )
 from .memory import Memory
-from .tools.base import (
-    Tool,
-    ToolError,
-    answered,
-    called,
-    here,
-    say,
-    shown,
-    turn_number,
-    utterance,
-)
+from .tools import base
+from .tools.base import Tool, ToolError, say
 
 log = logging.getLogger(__name__)
 
@@ -258,6 +251,9 @@ class Answer:
     done_at: float | None = None
     first_text_at: float | None = None
     total: float = 0.0
+    # Which of its assistant's turns it was (`turn_number`), for what is asked of the tools
+    # once it is over: the picture `look` took in it (`Vision.taken`).
+    number: int = 0
 
     def add(self, call: ToolCall, start: float) -> None:
         """Keep a call the turn made, with when it was done."""
@@ -416,7 +412,7 @@ class Assistant:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
         # Before the first await: a call the model made after this one, in the same message,
         # starts after it, and so finds it here.
-        if (names := called.get()) is not None:
+        if (names := base.called.get()) is not None:
             names.append(name)
         speaks = bool(tool.speaks and speak)
         if speaks:
@@ -481,17 +477,32 @@ class Assistant:
             # Neither: cut off before it showed. A turn will tell.
         return getattr(getattr(answer, "usage", None), "prompt_tokens", None)
 
-    async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Answer:
+    async def ask(self, text: str, on_text: Callable[[str], None] | None = None, *,
+                  asker: str = "", shown: bytes = b"") -> Answer:
         """Handle one user request. `on_text` receives reply text as it is generated.
+        `asker` is who asked, a bindle by its id or the Telegram chat ("" for no one:
+        `hobo-cli`, `hobo-eval`), and `shown` the picture they sent with it, if any.
+
+        What the tools are told of the turn (the context variables in `tools/base.py`) is
+        set here alone, and put back as it was once the turn is over: set by each caller
+        apart, and left set after, one turn's could reach into what the caller did next.
 
         One at a time. A bindle's conversation outlives its connection
         (`Engine.assistant_for`), and a turn of the connection before may still be
         ending when the next one's first begins: two at once would write the history
         in turns."""
         async with self._asking:
-            return await self._ask(text, on_text)
+            tokens: list[tuple[ContextVar[Any], Token[Any]]] = [
+                (base.asker, base.asker.set(asker)), (base.shown, base.shown.set(shown))]
+            try:
+                return await self._ask(text, on_text, tokens)
+            finally:
+                for var, token in reversed(tokens):
+                    var.reset(token)
 
-    async def _ask(self, text: str, on_text: Callable[[str], None] | None) -> Answer:
+    async def _ask(self, text: str, on_text: Callable[[str], None] | None,
+                   tokens: list[tuple[ContextVar[Any], Token[Any]]]) -> Answer:
+        """The turn, with what the tools are told of it set, each into `tokens`."""
         start = time.perf_counter()
         turn = Answer()
         self._forget_old()
@@ -500,13 +511,15 @@ class Assistant:
         last = self.history[-1] if self.history else {}
         answering = last.get("role") == "assistant" and awaits_answer(last.get("content") or "")
         self._said = f"{self._said} {text}" if answering else text
-        utterance.set(self._said)
-        here.set(self.room)
-        answered.set(next((m["content"] for m in reversed(self.history)
-                           if m["role"] == "assistant" and m.get("content")), ""))
         self._turns += 1
-        turn_number.set(self._turns)
-        called.set([])
+        turn.number = self._turns
+        last_reply = next((m["content"] for m in reversed(self.history)
+                           if m["role"] == "assistant" and m.get("content")), "")
+        tokens += [(base.utterance, base.utterance.set(self._said)),
+                   (base.here, base.here.set(self.room)),
+                   (base.answered, base.answered.set(last_reply)),
+                   (base.turn_number, base.turn_number.set(self._turns)),
+                   (base.called, base.called.set([]))]
         if not answering:
             self._forget_asked_before(text)
         before = len(self.history)
@@ -526,7 +539,7 @@ class Assistant:
             # A picture sent with a question ("what is this?"), or alone, is what it is
             # about; as one sent before is, pointed at ("what was in the photo I sent?").
             elif alone and "look" in self.tools and (
-                    shown.get() or asks_to_look(text) or asks_about_sent(text)):
+                    base.shown.get() or asks_to_look(text) or asks_about_sent(text)):
                 return await self._look(turn, start, on_text)
             # An answer too: told which room to look in, "the bedroom".
             elif {"look", "send_to_phone"} <= self.tools.keys() and (

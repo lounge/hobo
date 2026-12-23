@@ -15,28 +15,8 @@ from hobo.config import Config
 from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in, may_take_an_object
 from hobo.llm import Answer, ToolCall
 from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker, exclusive
-from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
-from hobo_rig import until
-
-
-class FakeAssistant:
-    def __init__(self, reply):
-        self.reply, self.asked, self.warmed, self.turned_down = reply, [], 0, []
-        self.kept = ""  # the reply before rude mode worded it, if it did
-        self.calls = []  # the tools it called, each with whether it worked
-
-    async def warm_up(self):
-        self.warmed += 1
-
-    def declined(self, text):
-        self.turned_down.append(text)
-
-    async def ask(self, text, on_text=None):
-        self.asked.append(text)
-        for word in self.reply.split(" "):
-            on_text(word + " ")
-        return Answer(reply=self.reply, kept=self.kept, calls=list(self.calls))
+from hobo_rig import FakeAssistant, until
 
 
 def _session(heard, reply, results, played=False):
@@ -216,9 +196,9 @@ async def test_the_light_is_amber_for_a_reply_that_says_what_was_not_done(monkey
     assistant.calls = [ToolCall("set_lights", {}, "", ok=False)]
     working, ask = asyncio.Event(), assistant.ask
 
-    async def slowly(text, on_text=None):
+    async def slowly(text, on_text=None, **told):
         await working.wait()
-        return await ask(text, on_text)
+        return await ask(text, on_text, **told)
 
     assistant.ask = slowly
     await session.on_wake()
@@ -301,7 +281,7 @@ async def test_a_bindle_leaving_mid_reply_ends_the_turn_quietly(caplog):
 
     session.engine.tts.synthesize = slow
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("One. Two. Three. ")
         await asyncio.sleep(3600)  # the model is still writing
 
@@ -324,7 +304,7 @@ async def test_a_new_wake_word_abandons_the_answer_still_in_progress():
     # A bindle only reports a wake word when idle, so it gave up on that answer.
     session, _, assistant = _session("lights off", "Done.", [None, "end"])
 
-    async def never(text, on_text=None):
+    async def never(text, on_text=None, **told):
         await asyncio.sleep(3600)
 
     assistant.ask = never
@@ -344,7 +324,7 @@ async def test_an_abandoned_reply_is_not_ended_with_idle():
     # and would take an `idle` as the end of that one.
     session, sent, assistant = _session("lights off", "One. Two.", ["end"])
 
-    async def halfway(text, on_text=None):
+    async def halfway(text, on_text=None, **told):
         on_text("One. ")
         await asyncio.sleep(3600)
 
@@ -479,7 +459,7 @@ async def test_a_reply_that_could_not_be_said_is_logged_once_however_the_turn_en
     session, _, assistant = _session("lights off", "unused", ["end"])
     broke = asyncio.Event()
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("One. ")
         await broke.wait()
         if ends == "the model fails":
@@ -524,7 +504,7 @@ async def test_a_turn_that_fails_says_so_aloud(caplog):
     # with silence. Hobo's own voice still works then.
     session, sent, assistant = _session("lights off", "unused", ["end"])
 
-    async def broken(text, on_text=None):
+    async def broken(text, on_text=None, **told):
         raise RuntimeError("model server went away")
 
     assistant.ask = broken
@@ -547,7 +527,7 @@ async def test_a_turn_that_fails_and_cannot_say_so_goes_idle():
     # Without the `idle` the bindle would wait for a reply that never comes.
     session, sent, assistant = _session("lights off", "unused", ["end"])
 
-    async def broken(text, on_text=None):
+    async def broken(text, on_text=None, **told):
         raise RuntimeError("model server went away")
 
     def voiceless(text):
@@ -563,7 +543,7 @@ async def test_a_turn_that_fails_and_cannot_say_so_goes_idle():
 async def test_a_reply_that_breaks_off_half_way_ends_by_saying_so():
     session, sent, assistant = _session("tell me about africa", "unused", ["end"])
 
-    async def breaks(text, on_text=None):
+    async def breaks(text, on_text=None, **told):
         on_text("It is big. ")
         await until(lambda: b"It is big." in sent)
         raise RuntimeError("model server went away")
@@ -665,7 +645,7 @@ async def test_the_wake_word_over_a_command_still_being_answered_ends_that_one()
     session, sent, assistant = _session("what is stockholm", "unused", ["end", "end"])
     thinking, asked = asyncio.Event(), []
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         asked.append(text)
         on_text("Stockholm is the capital. ")
         thinking.set()
@@ -704,7 +684,7 @@ def _long_reply(heard_over_it):
     session, sent, assistant = _session("what is stockholm", "unused", ["end", None, "end"])
     saying, asked = asyncio.Event(), []
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         asked.append(text)
         on_text("Stockholm is the capital of Sweden. It lies on ")
         saying.set()
@@ -756,7 +736,7 @@ async def test_a_reply_that_says_stop_does_not_stop_itself():
     session, _, _, start = _long_reply("Stop.")
     original = session.assistant.ask
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("To end it, say: stop. ")
         return await original(text, on_text)
 
@@ -774,7 +754,7 @@ async def test_its_own_voice_is_what_it_is_saying_now_not_all_of_the_reply():
     session.engine.tts.synthesize = (lambda text: bytes(48000 * 10)
                                      if text.startswith("Here is") else text.encode())
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("Here is the forecast for the week, day by day. There is no rain today. ")
         return await original(text, on_text)
 
@@ -791,7 +771,7 @@ async def test_its_own_voice_is_told_by_words_and_not_by_letters():
     session, sent, _, start = _long_reply("No.")
     original = session.assistant.ask
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("Not now. ")
         return await original(text, on_text)
 
@@ -836,7 +816,7 @@ async def test_stop_is_obeyed_while_the_person_is_still_saying_it():
     session, sent, assistant = _session("what is stockholm", "unused", ["end"])
     saying = asyncio.Event()
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         on_text("Stockholm is the capital of Sweden. It lies on ")
         saying.set()
         await asyncio.sleep(3600)
@@ -1207,8 +1187,8 @@ async def test_the_tools_are_told_which_bindle_is_asking():
     session, _, assistant = _session("set a timer", "Done.", ["end"])
     session.name, seen = "kitchen", []
 
-    async def ask(text, on_text=None):
-        seen.append(asker.get())
+    async def ask(text, on_text=None, *, asker="", shown=b""):
+        seen.append(asker)  # which the tools are told, for the turn (`base.asker`)
         on_text("Done.")
         return Answer(reply="Done.")
 
@@ -1238,7 +1218,7 @@ def _talked_over(heard_over_it, reply_seconds=0.0, so_far=None):
     session.engine.tts.synthesize = lambda text: bytes(int(48000 * reply_seconds)) or b"pcm"
     asked = []
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         asked.append(text)
         on_text("Stockholm is the capital of Sweden. ")
         return Answer(reply="Stockholm is the capital of Sweden.")
@@ -1481,7 +1461,7 @@ async def test_a_turn_that_fails_while_its_reply_is_held_lets_the_hold_go(unaske
     session, sent, asked, _, _ = _talked_over("unused", so_far="No")
     failing, held = asyncio.Event(), asyncio.Event()
 
-    async def ask(text, on_text=None):
+    async def ask(text, on_text=None, **told):
         asked.append(text)
         held.set()
         await failing.wait()

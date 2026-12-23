@@ -544,7 +544,7 @@ async def test_a_named_timer_with_something_to_do_still_rings():
     assert (pasta.kind, pasta.sound, lights.kind) == ("timer", "ring", "command")
     done = []
 
-    async def ask(text):
+    async def ask(text, **told):
         done.append(text)
         return NS(reply="Done.", calls=[NS(name="set_lights", ok=True)])
 
@@ -564,8 +564,8 @@ def _doing(reply="Done.", calls=None, error=None):
 
     assistants = []
 
-    async def ask(text):
-        asked.append((text, asker.get()))
+    async def ask(text, asker=""):
+        asked.append((text, asker))
         if error:
             raise error
         return NS(reply=reply, calls=list(calls))

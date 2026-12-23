@@ -28,7 +28,6 @@ from .heard import (
     may_take_an_object,
 )
 from .llm import BROKE_OFF, Assistant, Thinking
-from .tools.base import asker
 from .tts import Sentences
 from .turns import KEPT_TURNS, kept_turn
 from .vad import Endpointer
@@ -1108,7 +1107,6 @@ class Session:
             await self._idle(no)
             return
         text = rest or text
-        asker.set(self.name)  # for the tools; this task's own, as each turn is one
 
         # Speech is synthesized sentence by sentence while the LLM is still writing.
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
@@ -1150,7 +1148,7 @@ class Session:
 
         waited = False  # the speaking is waited for: what breaks it then breaks the turn
         try:
-            answered = await self.assistant.ask(text, on_text=on_text)
+            answered = await self.assistant.ask(text, on_text=on_text, asker=self.name)
             for sentence in splitter.flush():
                 sentences.put_nowait(sentence)
             sentences.put_nowait(None)

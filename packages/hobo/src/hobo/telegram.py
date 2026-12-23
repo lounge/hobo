@@ -28,7 +28,7 @@ import aiohttp
 
 from . import opus
 from .llm import BROKE_OFF
-from .tools.base import asker, reason, shown
+from .tools.base import reason
 from .turns import kept_turn
 
 if TYPE_CHECKING:
@@ -271,7 +271,8 @@ class Chat:
 
     def __init__(self, bot: Bot, user: int, assistant_for: Callable[[str], Assistant],
                  now: Callable[[], float] = time.time,
-                 pictures: Callable[[], Awaitable[tuple[bytes, int] | None]] | None = None,
+                 pictures: Callable[[str, int], Awaitable[tuple[bytes, int] | None]]
+                 | None = None,
                  keep: Callable[[bytes], None] = lambda picture: None,
                  record: Callable[[dict], None] = lambda turn: None,
                  hear: Callable[[bytes], Awaitable[str]] | None = None,
@@ -297,7 +298,6 @@ class Chat:
     async def run(self) -> None:
         """Take what the user sends and answer it, for as long as Hobo runs; or until
         Telegram refuses the bot's token, which only a new one puts right."""
-        asker.set(BINDLE)  # this task's own, for the tools of every command it answers
         failures = 0
         while True:
             try:
@@ -457,17 +457,17 @@ class Chat:
         shown meanwhile; the picture it looked at through a camera, or b"" for none; and
         the turn, or None where it broke."""
         typing = asyncio.create_task(self._typing(to))
-        showing = shown.set(sent)  # for `look`, in the tools' tasks, which copy it
         try:
             # Taken as said: what a tool that speaks found (`look`) is the reply as it is,
-            # not put into the model's words in another request.
-            turn = await self.assistant_for(BINDLE).ask(text, on_text=lambda piece: None)
+            # not put into the model's words in another request. What was `sent` is what
+            # `look` looks at.
+            turn = await self.assistant_for(BINDLE).ask(text, on_text=lambda piece: None,
+                                                        asker=BINDLE, shown=sent)
             picture = b"" if sent else await self._picture(turn)  # not theirs back to them
         except Exception:  # the model server is away, for one
             log.exception("[%s] could not answer %r", BINDLE, text)
             return BROKE_OFF, b"", None
         finally:
-            shown.reset(showing)
             typing.cancel()
         log.info("[%s] %r -> %r [%s]", BINDLE, text, turn.reply, turn.timing())
         # Nothing said, and something done: the lights going out says it in the home.
@@ -479,7 +479,7 @@ class Chat:
         done = {call.name for call in turn.calls if call.ok}
         if not self.pictures or "look" not in done or "send_to_phone" in done:
             return b""
-        taken = await self.pictures()  # by `asker`, and the turn's number, both this task's
+        taken = await self.pictures(BINDLE, turn.number)  # the chat's, in this turn
         return taken[0] if taken and taken[1] == 0 else b""
 
     async def _typing(self, to: int, action: str = "typing") -> None:

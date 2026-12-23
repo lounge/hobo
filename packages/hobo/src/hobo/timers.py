@@ -340,7 +340,6 @@ class Timers:
     async def _do(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, as if it were said now. Returns
         what to tell the user if it could not be done, and "" if it was."""
-        asker.set(timer.bindle)
         could_not = f"I could not {timer.command}, as you asked me to do now."
         # A timer set from here would be the command putting itself off for ever, so
         # `set_timer` refuses while this is on.
@@ -354,7 +353,7 @@ class Timers:
             session = self._sessions.get(timer.bindle)
             if session and session.room:
                 assistant.room = session.room
-            turn = await assistant.ask(timer.command)
+            turn = await assistant.ask(timer.command, asker=timer.bindle)
         except Exception:  # the model server is away, for one
             log.exception("could not '%s', set for now", timer.command)
             return could_not

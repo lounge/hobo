@@ -1,6 +1,7 @@
 """The tool loop, driven by a scripted stand-in for the model server."""
 
 import asyncio
+import dataclasses
 import logging
 from datetime import datetime
 from types import SimpleNamespace as NS
@@ -26,7 +27,7 @@ from hobo.llm import (
     with_the_hour,
 )
 from hobo.memory import Memory
-from hobo.tools.base import Tool, ToolError, here, utterance
+from hobo.tools.base import Tool, ToolError, asker, here, shown, turn_number, utterance
 from hobo_rig import REFUSED, ModelServer, Unpaired
 from hobo_rig import chunk as _chunk
 from hobo_rig import tool_call as _tool
@@ -51,6 +52,19 @@ def _assistant(client, **kwargs):
 
 def _said(request):
     return [m["content"] for m in request["messages"] if m["role"] == "user"]
+
+
+def _hearing(assistant, name: str) -> list[str]:
+    """What the tool `name` is told was said (`utterance`), each time it is called: in the
+    turn, as it is put back once the turn is over."""
+    heard, tool = [], assistant.tools[name]
+
+    async def noting(**arguments):
+        heard.append(utterance.get())
+        return await tool.handler(**arguments)
+
+    assistant.tools[name] = dataclasses.replace(tool, handler=noting)
+    return heard
 
 
 async def test_tool_call_split_across_chunks_then_reply():
@@ -837,14 +851,34 @@ async def test_a_command_after_an_offer_of_more_is_heard_alone():
     assert heard == ["Turn off the bedroom light.", "Play music."]
 
 
+async def test_what_the_tools_are_told_of_a_turn_is_for_that_turn_alone():
+    # Set by each caller apart, and left set after, one turn's reached into what its caller
+    # did next: the Telegram chat's picture into its next turn, had it not put it back.
+    seen = []
+
+    async def note(**_) -> str:
+        seen.append((asker.get(), shown.get(), utterance.get(), turn_number.get()))
+        return "OK"
+
+    client = ModelServer([_chunk(tool_calls=[_tool(0, "note", "{}", "a")])], [_chunk("Done.")])
+    tool = Tool("note", "", {"type": "object", "properties": {}}, note)
+    assistant = Assistant(LLMConfig(model="m"), [tool], "", client=client)
+    turn = await assistant.ask("note it", asker="kitchen", shown=b"a picture")
+    assert seen == [("kitchen", b"a picture", "note it", 1)] and turn.number == 1
+    assert (asker.get(), shown.get(), utterance.get(), turn_number.get()) == ("", b"", "", 0)
+
+
 async def test_a_question_turned_down_is_not_answered_by_the_next_command():
-    client = ModelServer([_chunk("Which room?")], [_chunk("Done.")])
+    client = ModelServer([_chunk("Which room?")],
+                         [_chunk(tool_calls=[_tool(0, "sonos_control", '{"action": "pause"}',
+                                                   "a")])], [_chunk("Done.")])
     assistant, _ = _assistant(client)
+    heard = _hearing(assistant, "sonos_control")
     await assistant.ask("start my playlist music")
     assistant.declined("No.")
     assert [m["content"] for m in assistant.history[-2:]] == ["No.", "Okay."]
     await assistant.ask("pause")
-    assert utterance.get() == "pause"
+    assert heard == ["pause"]  # not "start my playlist music pause"
 
 
 async def test_emoji_are_neither_spoken_nor_kept():
@@ -920,12 +954,13 @@ async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
     # seeing?" for more of it and said that it had no camera.
     assistant.history += [{"role": "user", "content": "what are you doing"},
                           {"role": "assistant", "content": "I'm here to help."}] * 3
-    spoken = []
+    spoken, heard = [], _hearing(assistant, "look")
     turn = await assistant.ask(said, on_text=spoken.append)
     assert turn.reply == SEEN and spoken == [SEEN] and [c.name for c in turn.calls] == ["look"]
     assert turn.first_tool_at is not None and turn.first_text_at is not None
     # Asked what the person said, not a wording of the model's.
-    assert actions == [("info", "look", {})] and utterance.get() == said
+    assert actions == [("info", "look", {})] and heard == [said]
+    assert utterance.get() == ""  # and only in the turn
     # In the conversation as if the model had called it: the call with its result, which
     # the model server insists on having together, and what was said.
     call, result, reply = assistant.history[-3:]
@@ -937,14 +972,8 @@ async def test_a_plain_request_to_look_is_not_left_to_the_model(said):
 
 @pytest.mark.parametrize("said", ["What is this?", "what's wrong with it", "translate it"])
 async def test_a_picture_sent_with_a_question_is_looked_at_without_the_model(said):
-    from hobo.tools.base import shown
-
     assistant, actions = _assistant(ModelServer())  # the model has nothing to answer with
-    reset = shown.set(b"\xff\xd8 a picture")
-    try:
-        turn = await assistant.ask(said, on_text=lambda text: None)
-    finally:
-        shown.reset(reset)
+    turn = await assistant.ask(said, on_text=lambda text: None, shown=b"\xff\xd8 a picture")
     assert turn.reply == SEEN and actions == [("info", "look", {})]
 
 

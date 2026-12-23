@@ -99,3 +99,42 @@ async def until(check, seconds=2.0) -> None:
     async with asyncio.timeout(seconds):
         while not check():
             await asyncio.sleep(0.002)
+
+
+class FakeAssistant:
+    """Answers each command with `reply`, given to `on_text` a word at a time, after
+    `calls`; waits for `go` first, if given. Notes what it was asked (`asked`), each
+    warm-up (`warmed`) and each bare "no" it was told of (`turned_down`). `kept` is the
+    reply before rude mode worded it, if it did."""
+
+    def __init__(self, reply="", calls=(), go=None):
+        self.reply, self.calls, self.go = reply, list(calls), go
+        self.asked, self.warmed, self.turned_down = [], 0, []
+        self.kept = ""
+
+    async def warm_up(self):
+        self.warmed += 1
+
+    def declined(self, text):
+        self.turned_down.append(text)
+
+    def status(self):
+        return {"rude": False, "messages": 2}
+
+    def transcript(self):
+        return {"system": "You are Hobo.", "messages": [
+            {"role": "user", "content": "hello", "calls": []}]}
+
+    async def ask(self, text, on_text=None, *, asker="", shown=b""):
+        from hobo.llm import Answer
+
+        self.asked.append(text)
+        if self.go:
+            await self.go.wait()
+        words = self.reply.split(" ")
+        for n, word in enumerate(words, 1):
+            on_text(word if n == len(words) else word + " ")
+        # Done once the calls that worked had run, one after another.
+        worked = [c.took for c in self.calls if c.ok]
+        return Answer(reply=self.reply, kept=self.kept, calls=list(self.calls),
+                    done_at=sum(worked) if worked else None)

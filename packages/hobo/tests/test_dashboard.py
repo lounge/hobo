@@ -28,33 +28,8 @@ from hobo.telegram import Chat
 from hobo.timers import Timer, Timers
 from hobo.tools.base import Tool
 from hobo.turns import kept_turn
-from hobo_rig import until
+from hobo_rig import FakeAssistant, until
 from yarl import URL
-
-
-class FakeAssistant:
-    """Answers each command with `reply`, after `calls`; waits for `go` first if given."""
-
-    def __init__(self, reply, calls=(), go=None):
-        self.reply, self.calls, self.go = reply, list(calls), go
-
-    async def warm_up(self):
-        pass
-
-    def status(self):
-        return {"rude": False, "messages": 2}
-
-    def transcript(self):
-        return {"system": "You are Hobo.", "messages": [
-            {"role": "user", "content": "hello", "calls": []}]}
-
-    async def ask(self, text, on_text=None):
-        if self.go:
-            await self.go.wait()
-        on_text(self.reply)
-        # Done once the calls that worked had run, one after another.
-        worked = [c.took for c in self.calls if c.ok]
-        return Answer(reply=self.reply, calls=self.calls, done_at=sum(worked) if worked else None)
 
 
 def _engine(assistant, heard="turn on the kitchen lights", timers=None):

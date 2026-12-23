@@ -103,19 +103,21 @@ class Vision:
             raise LookError("the bindle is not connected")
         return await session.look()
 
-    async def taken(self) -> tuple[bytes, int] | None:
-        """The picture last taken for this asker, a bindle or the Telegram chat, through
-        whichever camera, and how many of its turns ago: 0 in this one, 1 in the one
-        before. None for none, or one older, which is let go of then. One being taken now
-        is waited for."""
-        who = asker.get()
+    async def taken(self, who: str | None = None,
+                    turn: int | None = None) -> tuple[bytes, int] | None:
+        """The picture last taken for `who`, a bindle or the Telegram chat, through
+        whichever camera, and how many of its turns ago, from `turn`: 0 in this one, 1 in
+        the one before. Both are the turn's being answered (`asker`, `turn_number`) unless
+        given, as by the chat once its turn is over. None for none, or one older, which is
+        let go of then. One being taken now is waited for."""
+        who = asker.get() if who is None else who
         if (taking := self._taking.get(who)) is not None:
             try:
                 await asyncio.wait_for(taking.wait(), TAKING_S)
             except TimeoutError:
                 return None
-        turn, picture = self._taken.get(who, (0, b""))
-        ago = turn_number.get() - turn
+        taken_in, picture = self._taken.get(who, (0, b""))
+        ago = (turn_number.get() if turn is None else turn) - taken_in
         if not picture or not 0 <= ago <= 1:
             self._taken.pop(who, None)
             return None

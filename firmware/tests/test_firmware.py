@@ -86,7 +86,7 @@ class Assistant:
         self.replies = replies or {}  # what it says to a command, if not "Done."
         self.thinks = thinks  # seconds before it answers
 
-    async def ask(self, text, on_text=None):
+    async def ask(self, text, on_text=None, **told):
         self.asked.append(text)
         await asyncio.sleep(self.thinks)
         reply = self.replies.get(text, "Done.")

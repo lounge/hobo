@@ -27,7 +27,7 @@ from hobo.telegram import (
     _pieces,
     _size,
 )
-from hobo.tools.base import asker, shown
+from hobo.tools.base import shown
 
 TOKEN = "123456:ABC-hobos-own-bot"
 ME = 4242  # the user's Telegram id
@@ -128,16 +128,17 @@ class Assistant:
         self.busy: list[bool] = []
         self.shown: list[bytes] = []
 
-    async def ask(self, text: str, on_text=None) -> Answer:
+    async def ask(self, text: str, on_text=None, *, asker="", shown=b"") -> Answer:
         self.asked.append(text)
-        self.askers.append(asker.get())
+        self.askers.append(asker)
         if self.chat:
             self.busy.append(self.chat.busy())
-        self.shown.append(shown.get())
+        self.shown.append(shown)
         await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
         if self.fails:
             raise RuntimeError("the model server is away")
-        return Answer(reply=self.reply or f"You said: {text}", calls=self.calls)
+        return Answer(reply=self.reply or f"You said: {text}", calls=self.calls,
+                      number=len(self.asked))  # its turns, counted, as an Assistant's
 
 
 class Ears:
@@ -424,8 +425,8 @@ def _looked(*names: str) -> list[ToolCall]:
 
 def _taken(ago: int):
     """Stands in for `Vision.taken`, as it is asked by the chat: the picture's turn."""
-    async def taken():
-        assert asker.get() == "telegram"
+    async def taken(who, turn):
+        assert (who, turn) == ("telegram", 1)  # the chat's first turn
         return JPEG, ago
     return taken
 
