@@ -20,7 +20,7 @@ from hobo import tls
 from hobo.config import Config, LLMConfig
 from hobo.dashboard import QUIET_S, STUCK_S, Dashboard
 from hobo.devices import Home, fake_home
-from hobo.llm import Assistant, ToolCall, Turn
+from hobo.llm import Answer, Assistant, ToolCall
 from hobo.logins import Logins
 from hobo.pipeline import Engine, Session
 from hobo.server import Door
@@ -53,7 +53,7 @@ class FakeAssistant:
         on_text(self.reply)
         # Done once the calls that worked had run, one after another.
         worked = [c.took for c in self.calls if c.ok]
-        return Turn(reply=self.reply, calls=self.calls, done_at=sum(worked) if worked else None)
+        return Answer(reply=self.reply, calls=self.calls, done_at=sum(worked) if worked else None)
 
 
 def _engine(assistant, heard="turn on the kitchen lights", timers=None):
@@ -962,7 +962,7 @@ async def test_what_hobo_sends_is_what_the_page_reads():
         session = await _say(engine)
         await session._turn.task
         # And one from the Telegram chat, which says what a bindle's leaves out.
-        engine.turns.append(kept_turn("telegram", "hi", Turn(reply="Hello."), stt_ms=0.0,
+        engine.turns.append(kept_turn("telegram", "hi", Answer(reply="Hello."), stt_ms=0.0,
                                       first_audio_ms=None, total_ms=5.0, chat=True))
         dashboard.recent.handle(logging.makeLogRecord(
             {"msg": "a line for the log", "levelno": logging.WARNING, "levelname": "WARNING",

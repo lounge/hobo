@@ -9,7 +9,7 @@ import pytest
 from bindle.client import State
 from bindle_rig import Rig, until
 from hobo.config import Config
-from hobo.llm import Turn
+from hobo.llm import Answer
 from hobo.pipeline import Engine
 from hobo.server import handle
 from hobo.timers import Timers
@@ -69,7 +69,7 @@ class Assistant:
     async def ask(self, text, on_text=None):
         self.asked.append(text)
         on_text("Done.")
-        return Turn(reply="Done.")
+        return Answer(reply="Done.")
 
 
 def _kinds(messages):
@@ -383,7 +383,7 @@ def _slow(assistant, seconds=0.4):
         assistant.asked.append(text)
         await asyncio.sleep(seconds)
         on_text("Done.")
-        return Turn(reply="Done.")
+        return Answer(reply="Done.")
 
     assistant.ask = ask
 
@@ -429,7 +429,7 @@ async def test_hobo_looks_through_the_bindles_camera_to_answer():
     async def ask(text, on_text=None):  # as the model does, when it calls the tool
         seen = await vision.look("What is the user holding?")
         on_text(seen)
-        return Turn(reply=seen)
+        return Answer(reply=seen)
 
     assistant.ask = ask
     await rig.turn(timeout=5)

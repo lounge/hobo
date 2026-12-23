@@ -32,7 +32,7 @@ from .tools.base import asker, shown
 from .turns import kept_turn
 
 if TYPE_CHECKING:
-    from .llm import Assistant, Turn
+    from .llm import Answer, Assistant
 
 log = logging.getLogger(__name__)
 
@@ -439,7 +439,7 @@ class Chat:
             recording.cancel()
 
     async def _answer(self, text: str, to: int,
-                      sent: bytes = b"") -> tuple[str, bytes, Turn | None]:
+                      sent: bytes = b"") -> tuple[str, bytes, Answer | None]:
         """The reply to `text`, and to the picture `sent` with it, if any, with "typing"
         shown meanwhile; the picture it looked at through a camera, or b"" for none; and
         the turn, or None where it broke."""

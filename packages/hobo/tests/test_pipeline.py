@@ -13,7 +13,7 @@ from types import SimpleNamespace as NS
 import pytest
 from hobo.config import Config
 from hobo.heard import cuts_in, declines, is_command, is_stop, may_cut_in, may_take_an_object
-from hobo.llm import ToolCall, Turn
+from hobo.llm import Answer, ToolCall
 from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker, exclusive
 from hobo.tools.base import asker
 from hobo.tts import Sentences, accent, spoken
@@ -35,7 +35,7 @@ class FakeAssistant:
         self.asked.append(text)
         for word in self.reply.split(" "):
             on_text(word + " ")
-        return Turn(reply=self.reply, kept=self.kept, calls=list(self.calls))
+        return Answer(reply=self.reply, kept=self.kept, calls=list(self.calls))
 
 
 def _session(heard, reply, results, played=False):
@@ -1217,7 +1217,7 @@ async def test_the_tools_are_told_which_bindle_is_asking():
     async def ask(text, on_text=None):
         seen.append(asker.get())
         on_text("Done.")
-        return Turn(reply="Done.")
+        return Answer(reply="Done.")
 
     assistant.ask = ask
     await session.on_wake()
@@ -1248,7 +1248,7 @@ def _talked_over(heard_over_it, reply_seconds=0.0, so_far=None):
     async def ask(text, on_text=None):
         asked.append(text)
         on_text("Stockholm is the capital of Sweden. ")
-        return Turn(reply="Stockholm is the capital of Sweden.")
+        return Answer(reply="Stockholm is the capital of Sweden.")
 
     assistant.ask = ask
     endpointer = session.engine.new_endpointer()

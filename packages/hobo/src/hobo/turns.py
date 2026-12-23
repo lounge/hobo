@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from .config import write_private
 
 if TYPE_CHECKING:
-    from .llm import Turn
+    from .llm import Answer
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ KEPT_TURNS = 50  # the last commands answered, which the dashboard shows
 KEPT_RESULT = 2000  # characters of what each tool gave, as the dashboard shows it
 
 
-def kept_turn(bindle: str, heard: str, turn: Turn, *, stt_ms: float,
+def kept_turn(bindle: str, heard: str, turn: Answer, *, stt_ms: float,
               first_audio_ms: float | None, total_ms: float, reply: str | None = None,
               chat: bool = False) -> dict:
     """A turn as the dashboard shows it, and `KeptTurns` keeps it: what was heard and

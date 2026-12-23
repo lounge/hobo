@@ -226,7 +226,7 @@ class ToolCall:
     final: bool = False  # failed with nothing else worth trying
     spoken: bool = False  # the result was said as it is: it is the reply
     took: float = 0.0  # seconds the tool itself ran, for the dashboard
-    ended: float = 0.0  # time.perf_counter() as it finished, for `Turn.done_at`
+    ended: float = 0.0  # time.perf_counter() as it finished, for `Answer.done_at`
 
 
 def _level(call: ToolCall) -> int:
@@ -243,7 +243,10 @@ def _then(said: str, more: str) -> str:
 
 
 @dataclass
-class Turn:
+class Answer:
+    """What the model made of a command: the reply and the calls that did it, with when
+    each came. Not `pipeline.Turn`, the turn of a bindle that a command is one part of."""
+
     reply: str = ""
     partial: str = ""  # the reply as far as it has been written, if the turn is cut short
     kept: str = ""  # the reply as the conversation keeps it, where rude mode said it otherwise
@@ -478,7 +481,7 @@ class Assistant:
             # Neither: cut off before it showed. A turn will tell.
         return getattr(getattr(answer, "usage", None), "prompt_tokens", None)
 
-    async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Turn:
+    async def ask(self, text: str, on_text: Callable[[str], None] | None = None) -> Answer:
         """Handle one user request. `on_text` receives reply text as it is generated.
 
         One at a time. A bindle's conversation outlives its connection
@@ -488,9 +491,9 @@ class Assistant:
         async with self._asking:
             return await self._ask(text, on_text)
 
-    async def _ask(self, text: str, on_text: Callable[[str], None] | None) -> Turn:
+    async def _ask(self, text: str, on_text: Callable[[str], None] | None) -> Answer:
         start = time.perf_counter()
-        turn = Turn()
+        turn = Answer()
         self._forget_old()
         # An answer to a question belongs with what was asked for: "Bedroom." alone
         # no longer says that a playlist was meant.
@@ -597,7 +600,7 @@ class Assistant:
         self.history += [{"role": "user", "content": text},
                          {"role": "assistant", "content": "Okay."}]
 
-    async def _call(self, turn: Turn, start: float, name: str, arguments: dict,
+    async def _call(self, turn: Answer, start: float, name: str, arguments: dict,
                     speak: Callable[[str], None] | None = None) -> ToolCall:
         """Call a tool that the model was not asked about: what was said left no doubt.
         The conversation gets the call and its result as the model would have put them
@@ -617,23 +620,23 @@ class Assistant:
                 call.arguments, call.result)
         return call
 
-    def _said_as_it_is(self, turn: Turn, start: float, reply: str) -> Turn:
+    def _said_as_it_is(self, turn: Answer, start: float, reply: str) -> Answer:
         """End a turn with a reply the model did not write."""
         self.history.append({"role": "assistant", "content": reply})
         turn.reply = turn.partial = reply
         turn.first_text_at = turn.total = time.perf_counter() - start
         return turn
 
-    async def _back_to_normal(self, turn: Turn, start: float,
-                              on_text: Callable[[str], None] | None) -> Turn:
+    async def _back_to_normal(self, turn: Answer, start: float,
+                              on_text: Callable[[str], None] | None) -> Answer:
         """End rude mode and say so, without the model."""
         await self._call(turn, start, "set_mode", {"mode": "normal"})
         if on_text:
             on_text(BACK_TO_NORMAL)
         return self._said_as_it_is(turn, start, BACK_TO_NORMAL)
 
-    async def _look(self, turn: Turn, start: float,
-                    on_text: Callable[[str], None] | None) -> Turn:
+    async def _look(self, turn: Answer, start: float,
+                    on_text: Callable[[str], None] | None) -> Answer:
         """Look through the camera and answer with what is seen, without the model: the
         tool says it while it is being made, as when the model calls it alone. In rude
         mode it is worded rudely first, and the groan, said at once, covers the look."""
@@ -649,8 +652,8 @@ class Assistant:
         turn.total = time.perf_counter() - start
         return turn
 
-    async def _look_and_send(self, turn: Turn, start: float,
-                             on_text: Callable[[str], None] | None) -> Turn:
+    async def _look_and_send(self, turn: Answer, start: float,
+                             on_text: Callable[[str], None] | None) -> Answer:
         """Take a picture, say what it shows and send the two to the phone, without the
         model (`heard.asks_for_a_picture`). What is seen is said while it is being made, as
         `_look` says it, and the picture goes with it as its caption. A picture that cannot
@@ -680,8 +683,8 @@ class Assistant:
         turn.total = time.perf_counter() - start
         return turn
 
-    async def _send(self, turn: Turn, start: float,
-                    on_text: Callable[[str], None] | None) -> Turn:
+    async def _send(self, turn: Answer, start: float,
+                    on_text: Callable[[str], None] | None) -> Answer:
         """Send the reply before to the phone, and have the model say what came of it: it
         had said it sent what it never did. Tools again only for a failure that it can put
         right, a picture asked for with none taken."""
@@ -689,7 +692,7 @@ class Assistant:
         return await self._answer(turn, start, on_text,
                                   allow_tools=not call.ok and not call.final)
 
-    def _hearer(self, turn: Turn, start: float,
+    def _hearer(self, turn: Answer, start: float,
                 on_text: Callable[[str], None] | None) -> Callable[..., str]:
         def hear(text: str, so_far: str = "") -> str:
             """Pass on a piece of the reply that is said. Returns the reply with it."""
@@ -702,13 +705,13 @@ class Assistant:
 
         return hear
 
-    def _groan(self, turn: Turn, hear: Callable[..., str]) -> str:
+    def _groan(self, turn: Answer, hear: Callable[..., str]) -> str:
         """Say the groan a rude reply opens with, now. Returns it, as the reply so far."""
         groan = hear(self.pick(GROANS) + " ")
         turn.partial = ""  # no reply to keep, should the turn end here
         return groan
 
-    async def _found(self, turn: Turn, start: float, call: ToolCall, groan: str,
+    async def _found(self, turn: Answer, start: float, call: ToolCall, groan: str,
                      hear: Callable[..., str]) -> None:
         """End a turn with what a tool that speaks found as the reply: said already, as
         the tool gave it, or in rude mode now, worded rudely after the `groan`. The
@@ -742,7 +745,7 @@ class Assistant:
                    for c in calls]
         self.history += [calling, *results]
 
-    def _keep_started(self, turn: Turn, begun: int, content: str, pending: dict[int, dict],
+    def _keep_started(self, turn: Answer, begun: int, content: str, pending: dict[int, dict],
                       running: dict[int, asyncio.Task]) -> None:
         """Keep the tool calls of a round that was cut off, each with what came of it.
 
@@ -830,9 +833,9 @@ class Assistant:
         return rude if rude != groan else hear(reply, rude)
 
     async def _answer(
-        self, turn: Turn, start: float, on_text: Callable[[str], None] | None,
+        self, turn: Answer, start: float, on_text: Callable[[str], None] | None,
         allow_tools: bool = True, groan: str = "",
-    ) -> Turn:
+    ) -> Answer:
         """`groan` is one said already, in rude mode."""
         hear = self._hearer(turn, start, on_text)
         # What the rounds before this one said aloud, with their tool calls: "Let me check

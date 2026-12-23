@@ -31,7 +31,7 @@ import pytest
 import websockets
 from hobo import board, tls
 from hobo.config import Config
-from hobo.llm import Turn
+from hobo.llm import Answer
 from hobo.pipeline import Engine
 from hobo.server import listen
 from hobo.vad import Endpointer
@@ -91,7 +91,7 @@ class Assistant:
         await asyncio.sleep(self.thinks)
         reply = self.replies.get(text, "Done.")
         on_text(reply)
-        return Turn(reply=reply)
+        return Answer(reply=reply)
 
 
 class Board:

@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from hobo import opus, telegram
-from hobo.llm import BROKE_OFF, ToolCall, Turn
+from hobo.llm import BROKE_OFF, Answer, ToolCall
 from hobo.telegram import (
     ABOUT_IT,
     HELLO,
@@ -123,7 +123,7 @@ class Assistant:
         self.busy: list[bool] = []
         self.shown: list[bytes] = []
 
-    async def ask(self, text: str, on_text=None) -> Turn:
+    async def ask(self, text: str, on_text=None) -> Answer:
         self.asked.append(text)
         self.askers.append(asker.get())
         if self.chat:
@@ -132,7 +132,7 @@ class Assistant:
         await asyncio.sleep(0.05)  # as long as "typing" takes to be sent
         if self.fails:
             raise RuntimeError("the model server is away")
-        return Turn(reply=self.reply or f"You said: {text}", calls=self.calls)
+        return Answer(reply=self.reply or f"You said: {text}", calls=self.calls)
 
 
 class Ears:

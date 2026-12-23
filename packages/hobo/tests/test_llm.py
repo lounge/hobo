@@ -18,9 +18,9 @@ from hobo.llm import (
     RUDE,
     SENT_PICTURE,
     THINKING_SHOWS,
+    Answer,
     Assistant,
     Thinking,
-    Turn,
     new_client,
     part_of_day,
     with_the_hour,
@@ -1425,7 +1425,7 @@ async def test_two_turns_asked_at_once_are_taken_one_after_the_other():
 
 async def test_each_call_made_without_the_model_has_an_id_of_its_own():
     assistant, _ = _assistant(ScriptedClient())
-    turn = Turn()
+    turn = Answer()
     for _ in range(2):
         await assistant._call(turn, 0.0, "get_time", {})
     ids = [m["tool_call_id"] for m in assistant.history if m["role"] == "tool"]
