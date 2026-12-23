@@ -8,15 +8,9 @@ import pytest
 from hobo.config import WeatherConfig
 from hobo.fakes import FAKE_FEEDS, fake_fetch
 from hobo.tools.base import ToolError, asker, turn_number
-from hobo.tools.info import (
-    FEED_TTL_S,
-    LONG,
-    Info,
-    Story,
-    article_text,
-    parse_feed,
-    work_out,
-)
+from hobo.tools.info import FEED_TTL_S, LONG, Info
+from hobo.tools.news import Story, article_text, parse_feed
+from hobo.tools.sums import work_out
 
 HOME = WeatherConfig(59.33, 18.07)
 

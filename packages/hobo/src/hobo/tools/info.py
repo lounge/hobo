@@ -1,4 +1,6 @@
-"""Answers from outside the home: weather, news, Wikipedia and sums.
+"""Answers from outside the home: weather, news, Wikipedia and sums, as tools (`Info`).
+Each kind has a module of its own (`weather`, `news`, `sums`), and what is fetched comes
+through `web.http_get`.
 
 Everything a tool returns here is read by the LLM and then spoken, so results
 are short and written in words: "4 degrees", never "4°C".
@@ -6,31 +8,26 @@ are short and written in words: "4 degrees", never "4°C".
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
 import logging
-import math
-import operator
 import re
 import time
-import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import date, datetime
-from html.parser import HTMLParser
+from datetime import datetime
 from urllib.parse import quote
 
 from ..config import WeatherConfig
-from ..day_words import tomorrow
 from .base import DAYS, Tool, ToolError, asker, cap, match_name, turn_number
+from .news import Story, article_text, parse_feed
+from .sums import work_out
+from .weather import describe_weather
 from .web import http_get
 
 log = logging.getLogger(__name__)
 
 Fetch = Callable[[str, dict | None], Awaitable[bytes]]
 
-TITLE_CHARS = 200  # a headline is a line, not an article
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -51,270 +48,9 @@ PAGES_KEPT = 2 * MATCHES  # looked-up pages that can still be read more of
 WHEN = ("now", "today", "tomorrow", "week", *DAYS)
 HERE = ("", "home", "here", "at home", "my home", "outside")  # places that mean no place
 
-# Open-Meteo's weather codes (WMO 4677), in words.
-SKY = {
-    0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast",
-    45: "fog", 48: "freezing fog",
-    51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
-    56: "light freezing drizzle", 57: "freezing drizzle",
-    61: "light rain", 63: "rain", 65: "heavy rain",
-    66: "light freezing rain", 67: "freezing rain",
-    71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
-    80: "light showers", 81: "showers", 82: "heavy showers",
-    85: "light snow showers", 86: "snow showers",
-    95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with heavy hail",
-}
-
 
 def _wikipedia(title: str) -> str:
     return WIKIPEDIA_PAGE + quote(title.replace(" ", "_"))
-
-
-# --- weather -----------------------------------------------------------------
-
-
-def _degrees(value: float) -> str:
-    n = round(value)
-    return f"minus {-n}" if n < 0 else str(n)
-
-
-def _wind(value: float) -> str:
-    return f"wind {round(value)} metres per second"
-
-
-def _day(daily: dict, i: int) -> str:
-    low, high = daily["temperature_2m_min"][i], daily["temperature_2m_max"][i]
-    text = (f"{SKY.get(daily['weather_code'][i], 'unsettled')}, "
-            f"{_degrees(low)} to {_degrees(high)} degrees")
-    wet = daily["precipitation_sum"][i] or 0
-    if wet >= 0.5:
-        mm = max(1, round(wet))
-        text += f", {mm} millimetre{'' if mm == 1 else 's'} of precipitation"
-    return text
-
-
-def describe_weather(forecast: dict, when: str, asked: datetime | None = None) -> str:
-    """One of Open-Meteo's forecasts as a sentence or, for the week, a line per day, asked
-    for at `asked` by the clock at home."""
-    current, daily = forecast["current"], forecast["daily"]
-    now = (f"{_degrees(current['temperature_2m'])} degrees, "
-           f"{SKY.get(current['weather_code'], 'unsettled')}, {_wind(current['wind_speed_10m'])}")
-    if when == "now":
-        return f"Right now: {now}."
-    if when == "today":
-        return f"Right now: {now}. Today as a whole: {_day(daily, 0)}."
-    days = [date.fromisoformat(day) for day in daily["time"]]
-    # Today by its name too: left as "Today", a model retelling the week calls it some weekday.
-    names = [f"Today, {days[0]:%A}", *(f"{day:%A}" for day in days[1:])]
-    if when == "week":
-        return "\n".join(f"{name}: {_day(daily, i)}." for i, name in enumerate(names))
-    # The forecast is seven days long, so every weekday is in it once. Tomorrow by the
-    # day at home, where it was asked: in the small hours the day about to begin, and a
-    # place far ahead of home may already be in it.
-    coming = tomorrow(asked or datetime.now())
-    i = (days.index(coming) if coming in days else 1) if when == "tomorrow" else (
-        [day.weekday() for day in days].index(DAYS.index(when)))
-    name = "Tomorrow" if when == "tomorrow" else names[i]
-    return f"{name}: {_day(daily, i)}, {_wind(daily['wind_speed_10m_max'][i])} at most."
-
-
-# --- news --------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Story:
-    title: str
-    source: str
-    link: str = ""
-    summary: str = ""
-
-
-class _Text(HTMLParser):
-    """The paragraphs of a page, and which of them sit inside its <article>."""
-
-    # Their text is not the article's: menus, captions, scripts.
-    SKIP = frozenset({"script", "style", "noscript", "figure", "figcaption", "nav", "header",
-                      "footer", "aside", "form", "button"})
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.everything: list[str] = []  # all text, for a snippet with no paragraphs
-        self.paragraphs: list[str] = []
-        self.in_article: list[str] = []
-        self._skip = self._article = 0
-        self._open: list[str] | None = None
-
-    def _close_paragraph(self) -> None:
-        if self._open is not None:
-            text = " ".join("".join(self._open).split())
-            if text:
-                self.paragraphs.append(text)
-                if self._article:
-                    self.in_article.append(text)
-        self._open = None
-
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        if tag in self.SKIP:
-            self._skip += 1
-        elif tag == "article":
-            self._article += 1
-        elif tag == "p":
-            self._close_paragraph()  # a <p> may be left unclosed
-            self._open = []
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in self.SKIP:
-            self._skip = max(0, self._skip - 1)
-        elif tag == "article":
-            self._close_paragraph()
-            self._article = max(0, self._article - 1)
-        elif tag == "p":
-            self._close_paragraph()
-
-    def handle_data(self, data: str) -> None:
-        if self._skip:
-            return
-        self.everything.append(data)
-        if self._open is not None:
-            self._open.append(data)
-
-    def close(self) -> None:
-        super().close()
-        self._close_paragraph()
-
-
-def _parsed(html: str) -> _Text:
-    parser = _Text()
-    parser.feed(html)
-    parser.close()
-    return parser
-
-
-def plain_text(html: str) -> str:
-    """A feed's summary without its markup."""
-    return " ".join(" ".join(_parsed(html).everything).split())
-
-
-def article_text(html: str) -> str:
-    """The running text of a news page, as well as it can be told from the rest."""
-    page = _parsed(html)
-    inside = [p for p in page.in_article if len(p) >= 40]
-    # Short paragraphs are bylines, dates and buttons more often than prose.
-    if sum(map(len, inside)) < 200:
-        inside = [p for p in page.paragraphs if len(p) >= 40]
-    return "\n".join(inside)
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def parse_feed(body: bytes, source: str) -> list[Story]:
-    """The stories of an RSS or Atom feed, newest first as the feed lists them."""
-    stories = []
-    for entry in ET.fromstring(body).iter():
-        if _local(entry.tag) not in ("item", "entry"):
-            continue
-        title = link = summary = ""
-        for child in entry:
-            name, text = _local(child.tag), (child.text or "").strip()
-            if name == "title":
-                title = cap(plain_text(text), TITLE_CHARS)
-            elif name == "link":
-                # RSS has the address as text; Atom as an attribute, one link per purpose.
-                if text:
-                    link = text
-                elif child.get("rel", "alternate") == "alternate":
-                    link = child.get("href", "")
-            elif name in ("description", "summary") or (name == "content" and not summary):
-                summary = plain_text(text)
-        if title:
-            stories.append(Story(title, source, link, summary))
-    return stories
-
-
-# --- sums --------------------------------------------------------------------
-
-_OPERATORS = {
-    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
-    ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos,
-}
-_EXAMPLE = "Use numbers with + - * / ** and brackets, for example 0.15 * 240."
-# Every number on the way to an answer stays within this, so none is costly to work out
-# (each fits in a few hundred bits) and none is too long to say.
-LARGEST = 1e100
-MOST_PLACES = 15  # what round() may round to, either side of the decimal point
-
-
-def _round(value: float, places: float | None = None) -> float:
-    if places is None:
-        return round(value)
-    # round(1, -10**9) would first work out 10 to the power of a billion.
-    if not isinstance(places, int) or abs(places) > MOST_PLACES:
-        raise ToolError(f"Round to a whole number of places, at most {MOST_PLACES}.")
-    return round(value, places)
-
-
-_FUNCTIONS = {"sqrt": math.sqrt, "round": _round, "abs": abs}
-
-
-def _checked(value: float) -> float:
-    """A number that can be said, or a refusal."""
-    if isinstance(value, complex):  # (-8) ** (1/3)
-        raise ToolError("That has no answer in ordinary numbers. For the root of a negative "
-                        "number, take the root of the positive number and make it negative.")
-    if isinstance(value, float) and math.isnan(value) or abs(value) > LARGEST:
-        raise ToolError("The result is too large.", final=True)
-    return value
-
-
-def _value(node: ast.AST) -> float:
-    """Work out one part of a sum. Anything but arithmetic is refused, not run."""
-    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return _checked(node.value)
-    if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
-        left, right = _value(node.left), _value(node.right)
-        # A power's size is known before it is worked out: its number of digits.
-        if (isinstance(node.op, ast.Pow) and left
-                and right * math.log10(abs(left)) > math.log10(LARGEST)):
-            raise ToolError("That power is too large to work out.", final=True)
-        return _checked(_OPERATORS[type(node.op)](left, right))
-    if isinstance(node, ast.UnaryOp) and type(node.op) in _OPERATORS:
-        return _checked(_OPERATORS[type(node.op)](_value(node.operand)))
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id in _FUNCTIONS and not node.keywords):
-        return _checked(_FUNCTIONS[node.func.id](*(_value(a) for a in node.args)))
-    raise ToolError(f"Not a sum that can be worked out. {_EXAMPLE}")
-
-
-def _as_python(expression: str) -> str:
-    """The ways a sum gets written that are not Python's."""
-    s = expression.replace("×", "*").replace("÷", "/").replace("^", "**").replace("−", "-")
-    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)  # 1,000
-    s = re.sub(r"(\d+(?:\.\d+)?)\s*%\s*of\b", r"(\1/100)*", s, flags=re.IGNORECASE)  # 15% of 240
-    return re.sub(r"(\d+(?:\.\d+)?)\s*%(?!\s*[\d(])", r"(\1/100)", s)  # a percentage at the end
-
-
-def work_out(expression: str) -> str:
-    if len(expression) > 200:
-        raise ToolError("That is too long to work out.", final=True)
-    try:
-        value = _value(ast.parse(_as_python(expression).strip(), mode="eval").body)
-    except ToolError:
-        raise
-    except ZeroDivisionError:
-        raise ToolError("That divides by zero.", final=True) from None
-    except OverflowError:
-        raise ToolError("The result is too large.", final=True) from None
-    except Exception:  # noqa: BLE001 - a syntax error, sqrt(-1), too deep: all the same here
-        raise ToolError(f"Not a sum that can be worked out. {_EXAMPLE}") from None
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
-        value = int(value)
-    if isinstance(value, float):
-        tiny_or_huge = abs(value) >= 1e15 or 0 < abs(value) < 1e-6
-        return f"{value:.6g}" if tiny_or_huge else f"{value:.6f}".rstrip("0").rstrip(".")
-    return str(value)
 
 
 # --- the tools ---------------------------------------------------------------
