@@ -27,10 +27,15 @@ def config_dir() -> Path:
     return Path(os.environ.get("HOBO_CONFIG_DIR", Path.cwd() / "config"))
 
 
-def secret(default: str | int = ""):
+@typing.overload
+def secret(default: str = "") -> str: ...
+@typing.overload
+def secret(default: int) -> int: ...
+def secret(default: str | int = "") -> typing.Any:
     """A setting that is a key, a password or what leads to someone: taken from
     secrets.toml alone (`load_config`), as config.toml is in git, and never shown where
-    the settings are printed."""
+    the settings are printed. Typed as its default, a str or an int: as `str | int`, every
+    setting made with it was the wrong type to the type checker."""
     return field(default=default, repr=False, metadata={"secret": True})
 
 

@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import re
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 
 from .config import Config, load_config
@@ -359,7 +359,7 @@ def _matches(expected: tuple, actual: tuple, now: datetime) -> bool:
 
 
 def done_as_expected(expected: list, actions: list, now: datetime | None = None,
-                     left: list[Timer] = ()) -> bool:
+                     left: Sequence[Timer] = ()) -> bool:
     """Whether `actions` are what was expected, each met by an action of its own: two
     expected alike ("the kitchen", and any room) are not both met by one, with another
     action that meets neither let through beside it. A day (`On`) is the one it is at

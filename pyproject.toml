@@ -14,7 +14,7 @@ hobo-bindle = { workspace = true }
 hobo-protocol = { workspace = true }
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
+dev = ["basedpyright>=1.30", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -42,3 +42,14 @@ ignore = ["ASYNC109"]
 # openwakeword asks for tflite-runtime on Linux, which has no wheels for Python 3.12.
 # The bindle uses the ONNX models instead, so leave it out.
 exclude-dependencies = ["tflite-runtime"]
+
+[tool.basedpyright]
+# Standard, not basedpyright's own "all": soco has no types, and much of what that finds
+# is narrowing it cannot follow. What is there now is in `.basedpyright/baseline.json`, and
+# CI refuses anything new (`uv run basedpyright`).
+typeCheckingMode = "standard"
+include = ["packages", "tools", "firmware/tests", "firmware/qemu.py"]
+exclude = ["**/node_modules", "**/dashboard_dist", "**/.venv", "firmware/managed_components"]
+pythonVersion = "3.12"
+# As CI runs it, so that the Mac and CI find the same: `sys.platform` checks go one way.
+pythonPlatform = "Linux"
