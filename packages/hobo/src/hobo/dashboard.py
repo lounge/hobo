@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
     from .devices import Home
     from .pipeline import Engine
-    from .timers import Timer
 
 log = logging.getLogger(__name__)
 
@@ -121,18 +120,6 @@ def _loopback(address: str | None) -> bool:
         return address is not None and ipaddress.ip_address(address).is_loopback
     except ValueError:
         return False
-
-
-def _label(timer: Timer) -> str:
-    """What a timer is called beside its icon, which says what kind it is: a named alarm or
-    timer by its name alone ("wake up", "pasta"), a reminder by what it reminds of ("call
-    mom"). "Pasta timer" and "reminder: call mom" said it twice. The model is still told
-    them so (`Timer.title`): it has no icon."""
-    if timer.kind == "reminder":
-        return timer.reminder or "reminder"
-    if timer.kind in ("alarm", "timer") and timer.called():
-        return timer.called()
-    return timer.title()
 
 
 def _this_machine(request: web.Request) -> bool:
@@ -310,23 +297,11 @@ class Dashboard:
                  "refused": asdict(hello) if (hello := e.turned_away.get(n)) else None}
                 for n in self._known if n not in e.sessions]
 
-    def _chat(self) -> dict | None:
-        """The Telegram chat, shown beside the bindles: whether it is answering, what keeps
-        it from Telegram if anything does, and its conversation's figures. None without
-        [telegram]. Its turns are among the bindles' (`Chat.record`)."""
-        chat = self.engine.chat
-        if chat is None:
-            return None
-        return {"name": chat.name, "doing": "thinking" if chat.busy() else "idle",
-                "trouble": chat.trouble,
-                "talk": self.engine.assistant_for(chat.name).status()}
-
     def _parts(self) -> dict:
         """All that is shown but the log and the time, each under its name: what the
         streams send one by one as they change."""
         e = self.engine
         self._ask_speakers()
-        timers = e.timers.timers if e.timers else []
         return {
             "started": self.started,
             "pretend": self.pretend,
@@ -336,18 +311,9 @@ class Dashboard:
                     "thinks": e.thinking.thinks},
             "bindles": [s.status() for s in e.sessions.values()],
             "away": self._away(),
-            "chat": self._chat(),
+            "chat": e.chat.shown() if e.chat else None,  # None without [telegram]
             "turns": list(e.turns)[::-1],  # the latest first
-            # Each by its kind, and set by how long (counted down) or for a time of day
-            # (`length` 0), and when it comes back: an alarm looked like any timer. And
-            # what it does then, the command it runs or the words it says: a model can
-            # fill in a command no one asked for.
-            "timers": [{"label": _label(t),
-                        "kind": t.kind, "again": t.again(),
-                        "length": t.length, "due": t.due, "bindle": t.bindle,
-                        "command": t.command,
-                        "says": "" if t.kind == "command" else t.announcement()}
-                       for t in sorted(timers, key=lambda t: t.due)],
+            "timers": e.timers.shown() if e.timers else [],  # `Timer.shown`
             # The coming week as last read, not asked for here: this is made every quarter
             # of a second while a page is open. None without [icloud].
             "calendar": self.home.calendar.shown() if self.home.calendar else None,

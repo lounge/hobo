@@ -295,6 +295,13 @@ class Chat:
         """A command from the chat is being answered: the models are in use."""
         return self._answering
 
+    def shown(self) -> dict:
+        """For the dashboard, beside the bindles: whether it is answering, what keeps it
+        from Telegram if anything does, and its conversation's figures. Its turns are among
+        the bindles' (`record`)."""
+        return {"name": self.name, "doing": "thinking" if self.busy() else "idle",
+                "trouble": self.trouble, "talk": self.assistant_for(self.name).status()}
+
     async def run(self) -> None:
         """Take what the user sends and answer it, for as long as Hobo runs; or until
         Telegram refuses the bot's token, which only a new one puts right."""

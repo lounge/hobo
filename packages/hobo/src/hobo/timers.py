@@ -150,6 +150,27 @@ class Timer:
             return f"This is your {self.title()}."
         return f"Your {self.title()} is done."
 
+    def shown(self) -> dict:
+        """For the dashboard: its kind, and set by how long (counted down) or for a time of
+        day (`length` 0), and when it comes back: an alarm looked like any timer. And what
+        it does then, the command it runs or the words it says: a model can fill in a
+        command no one asked for.
+
+        Called beside its icon, which says what kind it is: a named alarm or timer by its
+        name alone ("wake up", "pasta"), a reminder by what it reminds of ("call mom").
+        "Pasta timer" and "reminder: call mom" said it twice. The model is still told them
+        so (`title`): it has no icon."""
+        if self.kind == "reminder":
+            label = self.reminder or "reminder"
+        elif self.kind in ("alarm", "timer") and self.called():
+            label = self.called()
+        else:
+            label = self.title()
+        return {"label": label, "kind": self.kind, "again": self.again(),
+                "length": self.length, "due": self.due, "bindle": self.bindle,
+                "command": self.command,
+                "says": "" if self.kind == "command" else self.announcement()}
+
 
 def _read(entry) -> Timer:
     """A timer as `timers.json` keeps it. Raises TypeError or ValueError for one that is
@@ -300,6 +321,10 @@ class Timers:
         timer.done_for, timer.failed = timer.due, failed
         if self.has(timer):
             self._save()
+
+    def shown(self) -> list[dict]:
+        """For the dashboard: each, the soonest first."""
+        return [t.shown() for t in sorted(self.timers, key=lambda t: t.due)]
 
     def reach(self, sessions: Bindles,
               new_assistant: Callable[[], Assistant]) -> None:
