@@ -557,7 +557,9 @@ class Timers:
         # time: one for Sunday at 8 was listed as "at 08:00", and taken for tomorrow's.
         first = on_days(datetime.combine(now.date(), when.time()), [], now)
         day = f" {_day(when, now)}" if not timer.days and first.date() != when.date() else ""
-        return f"{timer.title()}, at {when:%H:%M}{day}{again}{also}"
+        # By the clock it was set for (`_clock`): on the night the clocks go forward, one
+        # for 02:30 was listed at 03:30, when it rings.
+        return f"{timer.title()}, at {_clock(timer)}{day}{again}{also}"
 
     async def list_timers(self) -> str:
         if not self.timers:
@@ -624,11 +626,13 @@ class Timers:
             half = re.match(r"\s*([ap])", clock[5] or "")
             # "21:00", and "09:00" as the list gives it, are of the 24 hours: one of them.
             whole = hour > 12 or clock[2].startswith("0")
+            # By the clock it was set for (`_clock`), not when it is due: "the 2:30 alarm"
+            # was none on the night it rings at 03:30.
             found = [t for t in found if not t.length and (
-                (due := datetime.fromtimestamp(t.due)).hour % 12 == hour % 12
-                and due.minute == int(clock[4] or 0)
-                and (not whole or due.hour == hour)
-                and (not half or (due.hour >= 12) == (half[1] == "p")))]
+                (set_for := tuple(map(int, _clock(t).split(":"))))[0] % 12 == hour % 12
+                and set_for[1] == int(clock[4] or 0)
+                and (not whole or set_for[0] == hour)
+                and (not half or (set_for[0] >= 12) == (half[1] == "p")))]
         if days := repeats_said(words):
             found = [t for t in found if t.days == days]
         elif on := day_names(words, whole=True):

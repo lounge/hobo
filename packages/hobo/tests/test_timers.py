@@ -929,6 +929,20 @@ async def test_one_that_comes_back_keeps_its_time_after_the_clocks_skip_it(stock
     utterance.set("")
 
 
+async def test_one_the_clocks_skip_is_listed_and_cancelled_by_its_own_time(stockholm):
+    # Read from when it rings, the 02:30 alarm was listed at 03:30 that night, and
+    # "cancel the 2:30 alarm" found none.
+    timers, _ = _timers(now=datetime(2027, 3, 27, 12))
+    utterance.set("set an alarm for 2:30 every day")
+    await timers.set_timer(at="2:30", repeat="daily")
+    assert datetime.fromtimestamp(timers.timers[0].due) == datetime(2027, 3, 28, 3, 30)
+    assert "at 02:30" in await timers.list_timers()
+    utterance.set("cancel the 2:30 alarm")
+    assert (await timers.cancel_timer(name="2:30 alarm")).startswith("OK")
+    assert timers.timers == []
+    utterance.set("")
+
+
 async def test_one_that_comes_back_and_was_missed_is_not_rung_late():
     timers, clock = _timers()
     rang = []
