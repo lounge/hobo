@@ -20,7 +20,7 @@ import asyncio
 import base64
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from .config import VisionConfig
@@ -28,7 +28,7 @@ from .heard import asks_about_sent, rooms_to_look_in
 from .tools.base import Tool, ToolError, asker, say, shown, turn_number, utterance
 
 if TYPE_CHECKING:
-    from .pipeline import Session
+    from .bindles import Bindles
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class Vision:
         # and whether it has a camera: set by `reach`. Without, as for a stand-in of `see`,
         # the bindle asked is looked through.
         self.bindles: Callable[[], dict[str, tuple[str, bool]]] | None = None
-        self._sessions: Mapping[str, Session] = {}  # the bindles, once `reach` has them
+        self._sessions: Bindles = {}  # the bindles, once `reach` has them
         self._describe = describe or self._ask_model  # a stand-in, in the pretend home
         # Each bindle's last picture, with the turn it was taken in; and the ones being
         # taken now, for "take a picture and send it to my phone", whose two tools start
@@ -89,7 +89,7 @@ class Vision:
         self._sent = None  # let go of
         return b""
 
-    def reach(self, sessions: Mapping[str, Session]) -> None:
+    def reach(self, sessions: Bindles) -> None:
         """Look through the cameras of the bindles connected now, by their id, as whoever
         has them keeps them (`Engine.sessions`)."""
         self._sessions = sessions

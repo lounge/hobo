@@ -10,13 +10,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .tools.base import Tool, ToolError, asker, here, match_name
 
 if TYPE_CHECKING:
-    from .pipeline import Session
+    from .bindles import Bindles
 
 log = logging.getLogger(__name__)
 
@@ -36,10 +36,10 @@ class Intercom:
         self.bindles: Callable[[], dict[str, str]] = dict
         # Has the bindle of that name say the text, when it can, and returns at once.
         self.tell: Callable[[str, str], None] | None = None
-        self._sessions: Mapping[str, Session] = {}  # the bindles, once `reach` has them
+        self._sessions: Bindles = {}  # the bindles, once `reach` has them
         self._telling: set[asyncio.Task] = set()  # what is to be said on another bindle
 
-    def reach(self, sessions: Mapping[str, Session]) -> None:
+    def reach(self, sessions: Bindles) -> None:
         """Say things on the bindles connected now, by their id, as whoever has them keeps
         them (`Engine.sessions`): looked at again each time, so that one that went away
         and came back under a newer connection is found there."""

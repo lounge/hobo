@@ -11,7 +11,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -40,8 +40,8 @@ from .timer_words import (
 from .tools.base import DAYS, Tool, ToolError, asker, match_name, utterance
 
 if TYPE_CHECKING:
+    from .bindles import Bindles
     from .llm import Assistant
-    from .pipeline import Session
 
 log = logging.getLogger(__name__)
 
@@ -243,7 +243,7 @@ class Timers:
         self.ring: Callable[[Timer], Awaitable[bool]] | None = None
         # The bindles to ring on, and what makes an assistant to do a command, once
         # `reach` has them.
-        self._sessions: Mapping[str, Session] = {}
+        self._sessions: Bindles = {}
         self._new_assistant: Callable[[], Assistant] | None = None
         self._changed = asyncio.Event()
         # Those that could not be rung, and when (time.monotonic()): see `RETRY_S`.
@@ -301,7 +301,7 @@ class Timers:
         if self.has(timer):
             self._save()
 
-    def reach(self, sessions: Mapping[str, Session],
+    def reach(self, sessions: Bindles,
               new_assistant: Callable[[], Assistant]) -> None:
         """Ring on the bindles connected now, by their id, as whoever has them keeps them
         (`Engine.sessions`), and carry out what a timer was set to do with an assistant
