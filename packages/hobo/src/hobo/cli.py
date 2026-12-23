@@ -11,6 +11,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from typing import NoReturn
 
 from . import tls
 from .config import (
@@ -115,11 +116,25 @@ async def _hue_setup() -> int:
     return 1
 
 
+def _set_up(run: Callable[[], int]) -> NoReturn:
+    """Run a setup command, which asks the person something and waits: Ctrl-C, or the end
+    of what is typed, leaves it as a program is left, with no traceback."""
+    try:
+        sys.exit(run())
+    except (KeyboardInterrupt, EOFError):
+        print()
+        sys.exit(130)
+
+
 def hue_setup_main() -> None:
-    sys.exit(asyncio.run(_hue_setup()))
+    _set_up(lambda: asyncio.run(_hue_setup()))
 
 
 def spotify_setup_main() -> None:
+    _set_up(_spotify_setup)
+
+
+def _spotify_setup() -> int:
     """One-time: let Hobo browse Spotify through Sonos, as the Sonos app does."""
     from .config import config_dir
     from .tools.sonos import discover
@@ -147,6 +162,7 @@ def spotify_setup_main() -> None:
         if tokens.exists():
             tokens.chmod(0o600)
     print(f"Linked. Test search returned {len(found)} result(s).")
+    return 0
 
 
 async def _plejd_setup() -> int:
@@ -192,7 +208,7 @@ async def _plejd_setup() -> int:
 
 
 def plejd_setup_main() -> None:
-    sys.exit(asyncio.run(_plejd_setup()))
+    _set_up(lambda: asyncio.run(_plejd_setup()))
 
 
 def _pick(ask: Callable[[str], str], question: str, most: int, several: bool) -> list[int]:
@@ -278,11 +294,7 @@ def icloud_setup_main(argv: list[str] | None = None) -> None:
                     "and adds to. Run it again to change them: Enter keeps each answer saved "
                     "before.",
     ).parse_args(argv)
-    try:
-        sys.exit(icloud_setup())
-    except (KeyboardInterrupt, EOFError):
-        print()
-        sys.exit(130)
+    _set_up(icloud_setup)
 
 
 # How long `hobo-telegram-setup` waits for the user to press Start; and how long before it
@@ -403,11 +415,7 @@ def telegram_setup_main(argv: list[str] | None = None) -> None:
                     "(\"send that to my phone\"), found by your pressing Start. Run it "
                     "again to change them: Enter keeps what was saved before.",
     ).parse_args(argv)
-    try:
-        sys.exit(telegram_setup())
-    except (KeyboardInterrupt, EOFError):
-        print()
-        sys.exit(130)
+    _set_up(telegram_setup)
 
 
 def bindle_token_main(argv: list[str] | None = None) -> None:

@@ -3,8 +3,10 @@
 import os
 import stat
 import tomllib
+from types import SimpleNamespace as NS
 
 import pytest
+from hobo import cli
 from hobo.cli import icloud_setup, spotify_setup_main, telegram_setup
 from hobo.config import Config, forget_secret, load_config, save_secret, write_private
 from hobo.devices import connect_home
@@ -91,6 +93,23 @@ def test_the_spotify_token_is_private_even_when_linking_fails(tmp_path, monkeypa
         os.umask(mask)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
+
+
+@pytest.mark.parametrize("setup", ["hue", "plejd", "spotify"])
+def test_a_setup_left_with_ctrl_c_ends_as_a_program_does(monkeypatch, capsys, setup):
+    # Each waits for the person (the bridge's button, the account, the page approved), and
+    # Ctrl-C there was a traceback.
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("hobo.cli.load_config", interrupted)
+    monkeypatch.setattr("builtins.input", interrupted)
+    monkeypatch.setattr("hobo.tools.sonos.discover", lambda: ["speaker"])
+    monkeypatch.setattr("hobo.tools.spotify.spotify_service",
+                        lambda speaker: NS(begin_authentication=lambda: "https://link"))
+    with pytest.raises(SystemExit) as stopped:
+        getattr(cli, f"{setup}_setup_main")()
+    assert stopped.value.code == 130 and "Traceback" not in capsys.readouterr().err
 
 async def unreachable(links):
     raise OSError("network is down")
