@@ -41,19 +41,33 @@ esp_err_t settings_load(settings_t *out) {
                  "hobo-board-setup of the same age", layout, SETTINGS_LAYOUT);
         err = ESP_ERR_INVALID_VERSION;
     }
-    if (err == ESP_OK) err = text(h, "wifi_ssid", out->wifi_ssid, sizeof(out->wifi_ssid));
-    if (err == ESP_OK) err = text(h, "wifi_pass", out->wifi_pass, sizeof(out->wifi_pass));
-    if (err == ESP_OK) err = text(h, "id", out->id, sizeof(out->id));
-    if (err == ESP_OK) err = text(h, "room", out->room, sizeof(out->room));
+    if (err == ESP_OK) {
+        err = text(h, "wifi_ssid", out->wifi_ssid, sizeof(out->wifi_ssid));
+    }
+    if (err == ESP_OK) {
+        err = text(h, "wifi_pass", out->wifi_pass, sizeof(out->wifi_pass));
+    }
+    if (err == ESP_OK) {
+        err = text(h, "id", out->id, sizeof(out->id));
+    }
+    if (err == ESP_OK) {
+        err = text(h, "room", out->room, sizeof(out->room));
+    }
     // A board set up before it was a setting has none, and is not set up again for it.
     if (nvs_get_u8(h, "lights", &out->lights) != ESP_OK) {
         out->lights = SETTINGS_LIGHTS;
     }
     out->lights = out->lights > 100 ? 100 : out->lights;
-    if (err == ESP_OK) err = text(h, "hobo_url", out->hobo_url, sizeof(out->hobo_url));
-    if (err == ESP_OK) err = text(h, "token", out->token, sizeof(out->token));
+    if (err == ESP_OK) {
+        err = text(h, "hobo_url", out->hobo_url, sizeof(out->hobo_url));
+    }
+    if (err == ESP_OK) {
+        err = text(h, "token", out->token, sizeof(out->token));
+    }
     size_t size = 0;
-    if (err == ESP_OK) err = nvs_get_str(h, "ca", NULL, &size);
+    if (err == ESP_OK) {
+        err = nvs_get_str(h, "ca", NULL, &size);
+    }
     if (err == ESP_OK) {
         out->ca = malloc(size);
         err = out->ca ? nvs_get_str(h, "ca", out->ca, &size) : ESP_ERR_NO_MEM;

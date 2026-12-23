@@ -38,7 +38,7 @@ static tflite::MicroMutableOpResolver<13> s_ops;
 alignas(16) static uint8_t s_arena[WAKE_WORD_ARENA];
 alignas(16) static uint8_t s_variables[VARIABLES_ARENA];
 alignas(tflite::MicroInterpreter) static uint8_t s_room[sizeof(tflite::MicroInterpreter)];
-static tflite::MicroAllocator *s_state;          // of s_variables
+static tflite::MicroAllocator *s_allocator;      // of s_variables
 static tflite::MicroInterpreter *s_interpreter;  // NULL: deaf, if a reset failed
 static TfLiteTensor *s_input;
 static TfLiteTensor *s_output;
@@ -64,9 +64,9 @@ static bool load(void) {
         s_interpreter = nullptr;
     }
     s_sliced = s_next = s_answered = 0;
-    s_state = tflite::MicroAllocator::Create(s_variables, sizeof(s_variables));
+    s_allocator = tflite::MicroAllocator::Create(s_variables, sizeof(s_variables));
     tflite::MicroResourceVariables *resources =
-        s_state ? tflite::MicroResourceVariables::Create(s_state, MOST_VARIABLES) : nullptr;
+        s_allocator ? tflite::MicroResourceVariables::Create(s_allocator, MOST_VARIABLES) : nullptr;
     if (!resources) {
         ESP_LOGE(TAG, "no room for the model's state: raise VARIABLES_ARENA");
         return false;
@@ -160,7 +160,7 @@ void wake_word_start(void) {
     ESP_LOGI(TAG, "%s, %d slices at a time, its last %d answers above %.2f; %u of its %u "
              "bytes used, and %u of %u for its state", WAKE_WORD_MODEL, s_stride,
              WAKE_WORD_WINDOW, WAKE_WORD_CUTOFF, (unsigned)s_interpreter->arena_used_bytes(),
-             (unsigned)sizeof(s_arena), (unsigned)s_state->used_bytes(),
+             (unsigned)sizeof(s_arena), (unsigned)s_allocator->used_bytes(),
              (unsigned)sizeof(s_variables));
 }
 

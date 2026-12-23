@@ -16,6 +16,13 @@
 #error "The WebSocket's own lock for sending is off: firmware/sdkconfig was made before \
 sdkconfig.defaults turned it on, and ESP-IDF keeps what it says. Delete it and build again."
 #endif
+// Hobo is at its .local name, as hobo-board-setup gives it, which lwIP asks the network for
+// by mDNS only with this on.
+#if !CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES
+#error "lwIP does not ask for .local names: firmware/sdkconfig was made before \
+sdkconfig.defaults turned CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES on, and ESP-IDF keeps what it \
+says. Delete it and build again."
+#endif
 
 // What has come from Hobo and the bindle has not yet taken, in PSRAM. The bindle takes it at
 // once, as it never waits on the network (the sender sends for it): this holds what comes while
@@ -79,7 +86,9 @@ _Static_assert(MIC_FRAME_BYTES + 64 <= CONFIG_LWIP_TCP_SND_BUF_DEFAULT / 2,
 // or answer gives up after NETWORK_WAIT_MS for each of its pieces, and Hobo gives up on a
 // board that leaves its ping unanswered for 20 s.
 #define KEPT_FOR_MESSAGES (8 * 1024)
-// An item as the ring buffer keeps it: rounded up to 4 bytes, after a header of 8.
+// An item as the ring buffer keeps it: rounded up to 4 bytes, after a header of 8. As
+// freertos/ringbuf.h says of RINGBUF_TYPE_NOSPLIT, and ESP-IDF's guide to it: what it
+// promises, not its private header read, which no public name gives the size of.
 #define ITEM_BYTES(length) ((((sizeof(outgoing_t) + (length)) + 3) & ~(size_t)3) + 8)
 // A frame more than audio takes at most: a ring buffer that keeps each item whole leaves its
 // end unused when the next does not fit there.

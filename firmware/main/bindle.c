@@ -36,7 +36,8 @@ static const char *TAG = "bindle";
 // Back to idle if Hobo goes quiet mid-turn. While a reply plays this counts from the last
 // thing Hobo sent, so a long reply that keeps coming is not cut short.
 #define STUCK_US (30 * 1000000LL)
-#define SETTLE_US (250 * 1000LL)  // after a reply, before listening: its last echo must not be heard
+// After a reply, before listening: its last echo must not be heard.
+#define SETTLE_US (250 * 1000LL)
 #define VOICE_RATE 24000  // a reply's, unless speak_start says otherwise
 // How long it waits for something to do at most: an ending reply is looked at that often.
 #define LOOK_EVERY pdMS_TO_TICKS(40)

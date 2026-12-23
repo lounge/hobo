@@ -22,6 +22,9 @@ static const char *TAG = "network";
 static EventGroupHandle_t s_events;
 
 static void on_address(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg;
+    (void)base;
+    (void)id;  // the one event it is registered for
     const ip_event_got_ip_t *got = data;
     ESP_LOGI(TAG, "address " IPSTR, IP2STR(&got->ip_info.ip));
     xEventGroupSetBits(s_events, GOT_ADDRESS);
@@ -81,6 +84,8 @@ static const char *what_to_do(uint8_t reason) {
 }
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg;
+    (void)base;  // WIFI_EVENT, the one base it is registered for
     if (id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
