@@ -13,6 +13,9 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
 # The board's 8 MB of PSRAM, octal in the ESP32-S3R8: the reply waits there to be played.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
+# As deep as the bindle reads Hobo's messages (CMakeLists.txt), for the second cJSON, which
+# ESP-SR brings.
+CONFIG_CJSON_NESTING_LIMIT=8
 # The link's sender sends over the WebSocket while the client's own task receives: with one
 # lock for both, a send the network held up would hold up what Hobo sends as well. A send
 # that fails still takes the lock the client receives under, to say so (main/link.c).

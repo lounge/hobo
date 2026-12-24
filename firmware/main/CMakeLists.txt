@@ -3,8 +3,9 @@ idf_component_register(
          "lights.c" "wake_word.cc" "features.c"
     INCLUDE_DIRS "."
     REQUIRES nvs_flash esp_wifi esp_netif esp_eth esp_event esp_partition esp_app_format json
-             esp_timer esp_driver_uart esp_ringbuf esp_websocket_client esp-tflite-micro
-             esp-micro-speech-features led_strip
+             esp_timer esp_driver_uart esp_driver_i2c esp_driver_i2s esp_driver_gpio esp_ringbuf
+             esp_websocket_client esp-tflite-micro esp-micro-speech-features led_strip
+             esp_codec_dev esp-sr
     EMBED_FILES "command.pcm" "wake.pcm")
 
 # The wake word is the Mac bindle's microWakeWord model, run as its manifest says, so that

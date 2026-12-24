@@ -209,4 +209,7 @@ Two more need no QEMU, and take a second:
 - `dependencies.lock`: the versions of the components from Espressif's registry
   (`main/idf_component.yml`, fetched into `managed_components/`): the WebSocket client,
   TensorFlow Lite Micro with ESP-NN, ESPHome's esp-micro-speech-features (microWakeWord's
-  front end), and `led_strip`.
+  front end), `led_strip`, `esp_codec_dev` for the codecs, and ESP-SR for echo
+  cancelling. ESP-SR brings esp-dl, built though unused, and a cJSON of its own, held to
+  the bindle's limit (`CMakeLists.txt`). Both builds fetch them all: fetched for one and
+  not the other, they would be deleted and fetched again at each.

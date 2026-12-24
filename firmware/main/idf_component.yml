@@ -5,3 +5,8 @@ dependencies:
   espressif/esp-tflite-micro: "^1.4.4"
   esphome/esp-micro-speech-features: "^1.2.3"
   espressif/led_strip: "^3.0.0"
+  # The board's ES8311 (the speaker) and ES7210 (the microphones), over I2C and I2S.
+  espressif/esp_codec_dev: "~1.6.2"
+  # Its echo cancelling (aec_create), alone: no wake word, models or front end of its own.
+  # 2.6 over the newer 3.0, which changes the front end that this leaves out.
+  espressif/esp-sr: "~2.6.2"
