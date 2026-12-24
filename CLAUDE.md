@@ -210,10 +210,13 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   network. `settings.c` reads what `board.py` writes. `lights.c` draws the ring that
   `bindle.c` decides (`light_up`, from Hobo's `asked` and `failed` in `speak_end`; the
   Python bindle has no lights). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`,
-  built in from `packages/bindle`, with the Mac's features (`features.c`). Until the
-  board's microphone and speaker are read, `stand_in.c` stands in (`sound.h`): under QEMU
-  (`qemu.py`) it hears `wake` and `say` typed on the console, and on a board it says both
-  once Hobo is ready.
+  built in from `packages/bindle`, with the Mac's features (`features.c`). `sound.c` is the
+  board's microphone and speaker (`sound.h`), drafted from Waveshare's schematic and demo
+  and run on no board yet: one I2S port at 16 kHz both ways, what is played resampled to it
+  (`resample.c`), and ESP-SR's echo cancelling on the board's loopback. `stand_in.c` stands
+  in for both (menuconfig): under QEMU (`qemu.py`) it hears `wake` and `say` typed on the
+  console, and on a board it says both once Hobo is ready. ESP-SR brings a second cJSON,
+  whose nesting limit `CMakeLists.txt` holds to the bindle's.
 
 ## Things that span files
 

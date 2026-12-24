@@ -1,5 +1,6 @@
-// The board's microphone and speaker, as audio.c drives them: the board's own once they are
-// read (ES7210, ES8311), and until then the stand-ins in stand_in.c, which QEMU runs with.
+// The board's microphone and speaker, as audio.c drives them: the board's own (sound.c: the
+// ES7210 and the ES8311), or stand-ins for both (stand_in.c), which QEMU runs with. Which,
+// is "The microphone and speaker" under "Hobo's bindle" in menuconfig.
 #pragma once
 
 #include <stdbool.h>

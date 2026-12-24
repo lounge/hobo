@@ -49,6 +49,11 @@ def test_a_board_hears_and_plays_at_the_rates_the_python_bindle_does():
     # A reply's rate when speak_start gives none: the voice's, which the chime is at too.
     assert _defines("bindle.c")["VOICE_RATE"] == client.VOICE_RATE == client.CHIME_RATE
     assert client.CHIME_RATE == board.CHIME_RATE
+    # And the board's sound (sound.c) takes every rate it is given, resampling it to the
+    # microphone's, at which its echo cancelling runs.
+    resample = _defines("resample.h")
+    assert resample["RESAMPLE_MOST_RATE"] == audio["MOST_RATE"]
+    assert resample["RESAMPLE_LEAST_RATE"] == MIC_RATE
 
 
 def test_a_long_reply_fits_in_a_boards_queue():

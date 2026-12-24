@@ -4,8 +4,10 @@ CONFIG_ETH_USE_OPENETH=y
 # calibration QEMU does not emulate. Its console is the UART.
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 # CONFIG_USJ_ENABLE_USB_SERIAL_JTAG is not set
-# Its console can be typed on: the stand-in microphone hears what is typed there, and says
-# nothing by itself (main/Kconfig.projbuild).
+# No microphone or speaker: stand-ins for both (main/stand_in.c). Its console can be typed
+# on, and the stand-in microphone hears what is typed there, and says nothing by itself
+# (main/Kconfig.projbuild).
+CONFIG_BINDLE_SOUND_STAND_IN=y
 # CONFIG_BINDLE_RECORDED_COMMAND is not set
 # Its PSRAM is quad: starting the board's octal PSRAM never returns under QEMU.
 CONFIG_SPIRAM_MODE_QUAD=y

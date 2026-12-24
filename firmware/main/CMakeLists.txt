@@ -1,12 +1,22 @@
+# The microphone and speaker: the board's, or stand-ins that hear the recordings in Hobo's
+# voice (main/Kconfig.projbuild). Each build needs ESP-SR and esp_codec_dev all the same:
+# fetched for one build and not the other, they would be deleted and fetched again at each.
+if(CONFIG_BINDLE_SOUND_BOARD)
+    set(sound "sound.c" "resample.c")
+    set(recorded)
+else()
+    set(sound "stand_in.c")
+    set(recorded "command.pcm" "wake.pcm")
+endif()
 idf_component_register(
-    SRCS "main.c" "settings.c" "network.c" "link.c" "bindle.c" "audio.c" "stand_in.c"
+    SRCS "main.c" "settings.c" "network.c" "link.c" "bindle.c" "audio.c" ${sound}
          "lights.c" "wake_word.cc" "features.c"
     INCLUDE_DIRS "."
     REQUIRES nvs_flash esp_wifi esp_netif esp_eth esp_event esp_partition esp_app_format json
              esp_timer esp_driver_uart esp_driver_i2c esp_driver_i2s esp_driver_gpio esp_ringbuf
              esp_websocket_client esp-tflite-micro esp-micro-speech-features led_strip
              esp_codec_dev esp-sr
-    EMBED_FILES "command.pcm" "wake.pcm")
+    EMBED_FILES ${recorded})
 
 # The wake word is the Mac bindle's microWakeWord model, run as its manifest says, so that
 # the board and the Mac wake to the same: a model trained afresh comes with both.

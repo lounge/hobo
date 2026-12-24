@@ -1,5 +1,5 @@
-// Hobo's bindle on an ESP32-S3 board: its settings, the network, and its turns with Hobo,
-// with stand-ins for the microphone and speaker so far. See ../README.md.
+// Hobo's bindle on an ESP32-S3 board: its settings, the network, its microphone and speaker,
+// and its turns with Hobo. See ../README.md.
 
 #include "bindle.h"
 #include "esp_app_desc.h"
@@ -17,9 +17,9 @@
 // nests no deeper than bindle.c allows) and their log, under QEMU; and starting the board's
 // ring of lights and its Wi-Fi, as only a board does, built for QEMU without its Ethernet to
 // see, up to esp_wifi_start, which QEMU cannot run (ESP-IDF's examples run it in a main task
-// of 3.5 KB, its default). The board's microphone and speaker will start here too, in
-// sound_start: see again then. tests/test_firmware.py fails on a stack that came within half
-// a kilobyte of overflowing, which restarts the board.
+// of 3.5 KB, its default). The board's microphone and speaker start here too (sound_start,
+// in sound.c), which no board has run yet: see again then. tests/test_firmware.py fails on
+// a stack that came within half a kilobyte of overflowing, which restarts the board.
 #define MAIN_STACK 5120
 #if CONFIG_ESP_MAIN_TASK_STACK_SIZE < MAIN_STACK
 #error "The main task's stack is smaller than the bindle needs: firmware/sdkconfig sets it \

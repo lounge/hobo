@@ -1,6 +1,6 @@
-// Stand-ins for the board's microphone and speaker (sound.h): QEMU has neither, and the
-// board's own are not read yet. What bindle --wav-in, and the rig in packages/bindle/tests,
-// are to the Python bindle.
+// Stand-ins for the board's microphone and speaker (sound.h): QEMU has neither, and on a
+// board they try the rest without its sound (menuconfig). What bindle --wav-in, and the rig
+// in packages/bindle/tests, are to the Python bindle.
 //
 // The microphone hears what is typed on the console, a line at a time, and quiet otherwise:
 //   wake  "Hey Hobo" (wake.pcm), and then the recorded command (command.pcm)

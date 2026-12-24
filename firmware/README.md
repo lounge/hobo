@@ -14,8 +14,15 @@ timer. A wrong token stops it with a word on what to do. A certificate its setti
 vouch for has it say what to do too, its lights red, and try again every 5 s, until Hobo
 has one they vouch for or the board is set up again.
 
-The board's microphone and speaker are not read yet: `main/stand_in.c` stands in (see
-`roadmap.md`). On a board it says a recorded "Hey Hobo, what time is it?" once Hobo is
+It hears with the board's first microphone and plays on its speaker (`main/sound.c`), with
+ESP-SR's echo cancelling taking the speaker's sound out of what the microphone hears, from
+the loopback the board wires into its ES7210 for it. Written from Waveshare's schematic and
+demo code, and not yet run on a board: see `roadmap.md`, and the log, which says after each
+reply how much echo it took out and how loud the microphone and the loopback came.
+
+`main/stand_in.c` stands in for both under QEMU, and on a board when chosen under "Hobo's
+bindle" in `idf.py menuconfig` ("The microphone and speaker"), to try the rest without the
+board's sound. On a board it says a recorded "Hey Hobo, what time is it?" once Hobo is
 ready; under QEMU, whatever is typed on its console.
 
 Its ring of seven lights, in the dashboard's colours (the dashboard shows the same ring
@@ -121,8 +128,9 @@ its queue, and at each idle the free memory and each task's unused stack.
 
 `sdkconfig.qemu` is all that differs from the board's build: Ethernet for Wi-Fi; no USB
 (QEMU emulates none, and its USB-serial port hangs at startup); quad PSRAM for the board's
-octal, which QEMU never finishes starting; no recorded command of its own, as its console
-can be typed on; and lights only logged (`lights: listening`), as QEMU's RMT never finishes
+octal, which QEMU never finishes starting; the stand-ins for the microphone and speaker,
+with no recorded command of their own, as its console can be typed on; and lights only
+logged (`lights: listening`), as QEMU's RMT never finishes
 a frame. `qemu.py` remakes `build-qemu/sdkconfig` when the defaults change.
 
 ## The test
@@ -153,7 +161,7 @@ It builds the firmware first: minutes the first time, a second or two after. A c
 the protocol, or to what Hobo asks of a bindle, that the firmware does not follow fails
 here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
 
-Two more need no QEMU, and take a second:
+Three more need no QEMU, and take a second:
 
 - `tests/test_firmware_on_host.py` builds `main/bindle.c` alone for this machine, with
   stand-ins for the rest (`tests/bindle_on_host.c`, and ESP-IDF's headers in
@@ -162,6 +170,9 @@ Two more need no QEMU, and take a second:
   cJSON, else skipped. A change to the turns fails there first.
 - `tests/test_firmware_constants.py` holds what the C and the Python side each write down
   for themselves to the same: the bindle's waits, the rates, the chime's layout, the pings.
+- `tests/test_firmware_resample.py` builds `main/resample.c` for this machine and measures
+  it: Hobo's 24 kHz made into the board's 16 kHz keeps its level to 6 kHz, and what 16 kHz
+  cannot hold does not come back below it.
 
 ## What is where
 
@@ -187,13 +198,15 @@ Two more need no QEMU, and take a second:
   what it shows (`light_up`).
 - `main/wake_word.cc`, behind `main/wake_word.h`: the wake word on TensorFlow Lite Micro.
   `main/features.c`: its features of sound, as the Mac makes them.
-- `main/sound.h`: the microphone and speaker as the rest uses them; `main/stand_in.c`
-  stands in for both.
+- `main/sound.h`: the microphone and speaker as the rest uses them. `main/sound.c`: the
+  board's, its ES7210 and ES8311 over one I2S port at 16 kHz, the amplifier switched by its
+  I/O expander, and ESP-SR's echo cancelling. `main/resample.c`: what the speaker is given
+  made into 16 kHz. `main/stand_in.c` stands in for both.
 - `qemu.py`: builds and runs the firmware under QEMU, for you or the test.
 - `main/wake.pcm`, `main/command.pcm`: "Hey Hobo" (with 0.25 s of quiet after, as one waits
   for the chime) and the command, in Hobo's voice, 16 kHz 16-bit mono, no header. Said once
-  per start on a board (`BINDLE_RECORDED_COMMAND`, under "Hobo's bindle" in menuconfig),
-  and when typed under QEMU. To record them again, from the repo root:
+  per start on a board with the stand-ins (`BINDLE_RECORDED_COMMAND`, under "Hobo's
+  bindle" in menuconfig), and when typed under QEMU. To record them again, from the repo root:
 
   ```sh
   uv run --with scipy python -c '

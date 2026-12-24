@@ -1,14 +1,31 @@
 menu "Hobo's bindle"
 
+choice BINDLE_SOUND
+    prompt "The microphone and speaker"
+    default BINDLE_SOUND_BOARD
+    help
+        The board's own, or stand-ins for both: QEMU has neither (sdkconfig.qemu), and on a
+        board the stand-ins try Wi-Fi, the link, the wake word and Hobo end to end with no
+        sound of the board's in the way.
+
+config BINDLE_SOUND_BOARD
+    bool "The board's (sound.c): the ES7210's microphones and the ES8311's speaker"
+
+config BINDLE_SOUND_STAND_IN
+    bool "Stand-ins (stand_in.c): hear what is typed on the console, and play nothing"
+
+endchoice
+
 config BINDLE_RECORDED_COMMAND
     bool "Say the recorded command once Hobo is ready"
+    depends on BINDLE_SOUND_STAND_IN
     default y
     help
-        Until the board's microphone is read, its stand-in (stand_in.c) hears "Hey Hobo"
-        and "What time is it?" in Hobo's own voice (wake.pcm and command.pcm, 16 kHz 16-bit
-        mono) once Hobo is ready, to try the wake word, the link, the protocol and Hobo end
-        to end on a board whose console cannot be typed on. Under QEMU (sdkconfig.qemu) it
-        is off: type `wake` or `say` on its console instead.
+        The stand-in microphone (stand_in.c) hears "Hey Hobo" and "What time is it?" in
+        Hobo's own voice (wake.pcm and command.pcm, 16 kHz 16-bit mono) once Hobo is ready,
+        to try the wake word, the link, the protocol and Hobo end to end on a board whose
+        console cannot be typed on. Under QEMU (sdkconfig.qemu) it is off: type `wake` or
+        `say` on its console instead.
 
 config BINDLE_LIGHTS_GPIO
     int "The GPIO of the ring of lights (WS2812), or -1 for none"

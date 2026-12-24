@@ -29,6 +29,14 @@ static const char *TAG = "audio";
 #define MOST_RATE 48000
 #define FRAMES_KEPT 4  // heard and not yet taken: 320 ms. More are dropped, never waited for
 #define TASK_STACK 4096
+// The microphone's task runs sound_listen, and in it the board's echo cancelling, which
+// ESP-SR's own examples run in a task of 8 KB. The log says what a board left unused of
+// it, at each idle.
+#if CONFIG_BINDLE_SOUND_BOARD
+#define HEAR_STACK 8192
+#else
+#define HEAR_STACK TASK_STACK
+#endif
 #define TASK_PRIORITY 6  // above the link's 5 (link.c): the sound must keep time
 
 // How each piece of audio begins in the queue.
@@ -164,7 +172,7 @@ void audio_start(void) {
     // Both tasks now, the microphone's to wait for audio_listen: what they take is had at
     // startup, as the rest is.
     if (xTaskCreate(play, "speaker", TASK_STACK, NULL, TASK_PRIORITY, &s_player) != pdPASS
-        || xTaskCreate(hear, "microphone", TASK_STACK, NULL, TASK_PRIORITY, &s_hearer) != pdPASS) {
+        || xTaskCreate(hear, "microphone", HEAR_STACK, NULL, TASK_PRIORITY, &s_hearer) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the speaker's task and the microphone's");
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
     }
