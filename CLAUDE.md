@@ -36,7 +36,8 @@ are installed (it builds the firmware first), and skips it elsewhere;
 `test_firmware_on_host.py` builds `bindle.c` for this machine with `cc` and puts it through
 `protocol.cases` in under a second. A test that runs past 60 s fails (`pytest-timeout`).
 CI on GitHub (`.github/workflows/ci.yml`) runs all of it on Linux, basedpyright, the
-dashboard's lint, tests and build, and the firmware in Espressif's image.
+dashboard's lint, tests and build, and the firmware in Espressif's image. Each job that
+runs tests sums them up on the run's page: Vitest by itself, pytest by `conftest.py`.
 
 basedpyright fails on a type error not in `.basedpyright/baseline.json`, which holds what
 was there when it came in. Code moved to another file shows its errors as new: once they
