@@ -57,7 +57,7 @@ exclude-dependencies = ["tflite-runtime"]
 # is narrowing it cannot follow. What is there now is in `.basedpyright/baseline.json`, and
 # CI refuses anything new (`uv run basedpyright`).
 typeCheckingMode = "standard"
-include = ["packages", "tools", "firmware/tests", "firmware/qemu.py"]
+include = ["packages", "tools", "firmware/tests", "firmware/qemu.py", "conftest.py"]
 exclude = ["**/node_modules", "**/dashboard_dist", "**/.venv", "firmware/managed_components"]
 pythonVersion = "3.12"
 # As CI runs it, so that the Mac and CI find the same: `sys.platform` checks go one way.

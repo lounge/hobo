@@ -34,6 +34,7 @@ jobs:
       - run: uv run ruff check
       # Refuses what its baseline (.basedpyright/baseline.json) does not already have.
       - run: uv run basedpyright
+      # Sums the tests up on the run's page too, as the dashboard's Vitest does (conftest.py).
       - run: uv run pytest
 
   dashboard:
@@ -89,5 +90,6 @@ jobs:
           command -v cc
       # Builds the firmware for QEMU itself (firmware/build-qemu), then runs the boards; and
       # the board's turns built for the host, and the constants held to the Python side.
+      # Summed up on the run's page, the reasons for any skips too (conftest.py).
       - name: Run on the host and under QEMU
         run: uv run pytest -rs firmware/tests
