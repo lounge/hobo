@@ -377,11 +377,14 @@ async def test_a_pause_in_what_is_said_over_a_held_reply_does_not_end_it():
     await rig.stop()
 
 
-def _slow(assistant, seconds=0.4):
-    """Have the assistant take its time, so that there is work to talk over."""
+def _answers_once(assistant, ready):
+    """Have the assistant answer once `ready()`, so that there is work to talk over. Not
+    after a time: what is said over it is fed in 40 times faster than it is said, and a
+    reply 0.4 s away came after 188 frames, 15 s of speech, which Hobo's VAD ends at
+    (`max_seconds`). The Mac made it in time, GitHub's runners did not."""
     async def ask(text, on_text=None, **told):
         assistant.asked.append(text)
-        await asyncio.sleep(seconds)
+        await until(ready)
         on_text("Done.")
         return Answer(reply="Done.")
 
@@ -395,11 +398,12 @@ async def test_a_reply_held_before_it_came_is_not_left_held(cancels_echo):
     # and can say what is to become of the reply.
     rig, assistant, ends = _rig([], pause=True, chunk_seconds=0.05, cancels_echo=cancels_echo)
     _hears(rig, "what is stockholm", "No, wait.")
-    _slow(assistant)
+    _answers_once(assistant, lambda: rig.audio.pauses)  # held before it came
     rig.start()
     await _state(rig, State.WAITING)
-    rig.audio.say(*[SPEECH] * 400)  # still being said when the reply comes
-    await until(lambda: rig.audio.pauses)
+    # 12 s, short of `max_seconds`: still being said when the reply comes, and ended by
+    # the quiet after it.
+    rig.audio.say(*[SPEECH] * 150)
     await rig.turn(timeout=5)
     [(to_bindle, _)] = ends
 
