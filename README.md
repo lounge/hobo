@@ -294,11 +294,12 @@ USB, and refuses an address of Hobo's that its certificate cannot be for: see
    - **A Mac** (Hobo's own too, at `https://localhost:8767`): open `config/hobo-ca.pem` in
      Keychain Access and set it to *Always Trust*.
 3. Open `https://<hobo's machine>.local:8767` and give the token once: the browser keeps a
-   cookie of its own for 400 days, until it is forgotten or the token changes. `uv run
-   hobo-logins` lists the browsers let in (when, from where, which browser), and
-   `--forget 2` or `--forget-all` shuts them out, while Hobo runs too. Wrong tokens are
-   answered slowly, one try at a time from each address, and logged with it. A browser at
+   cookie of its own for 400 days, until it is forgotten or the token changes. A browser at
    `localhost` needs none.
+   - `uv run hobo-logins` lists the browsers let in (when, from where, which browser), and
+     `--forget 2` or `--forget-all` shuts them out, while Hobo runs too.
+   - Wrong tokens are answered slowly, one try at a time from each address, and logged with
+     it.
 
 The fingerprint among the certificate's details should be the one `uv run
 hobo-certificate` prints on Hobo's machine (its log says it too), not one shown on a page,
@@ -309,12 +310,15 @@ The authority's own key is thrown away once it has signed `hobo-signer.pem`, whi
 only for home names (`localhost`, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`) and
 the addresses of the networks Hobo's machine was on when it was made (an address under
 `host` too): stolen, it could not pass for your bank, nor for a machine on another network.
-One made before December 2026 vouches for every private address, Tailscale's
-(100.64.0.0/10) among them. On a new network Hobo is reached by its `.local` name, and says
-which addresses it cannot vouch for. To start over, move both files away, give every device
-the new `hobo-ca.pem`, and remove the old one from each ("Hobo on <machine>, <the day it was
-made>"). With `hobo-signer.pem` there and `hobo-ca.pem` moved away alone, Hobo does not start,
-and says to put it back: it would have made a new authority, and every device would need it.
+
+- One made before December 2026 vouches for every private address, Tailscale's
+  (100.64.0.0/10) among them.
+- On a new network Hobo is reached by its `.local` name, and says which addresses it cannot
+  vouch for.
+- To start over, move both files away, give every device the new `hobo-ca.pem`, and remove
+  the old one from each ("Hobo on <machine>, <the day it was made>").
+- With `hobo-signer.pem` there and `hobo-ca.pem` moved away alone, Hobo does not start, and
+  says to put it back: it would have made a new authority, and every device would need it.
 
 ### Wake word
 
@@ -372,15 +376,22 @@ uv run ruff check
 uv run hobo-eval --model A --model B    # compare models on sample commands; --rude for rude mode
 ```
 
-CI on GitHub runs the tests and ruff, the dashboard's lint and build, and the firmware under
-QEMU (`.github/workflows/ci.yml`).
+What CI on GitHub runs (`.github/workflows/ci.yml`), and the other commands for working on
+the code, are under [Commands](CLAUDE.md#commands) in CLAUDE.md.
 
 ## Files
 
-In `config/` (`HOBO_CONFIG_DIR` moves it), only `config.toml` is in git. The rest:
-`secrets.toml` (keys and tokens), `sonos_tokens.json` (the Spotify login),
-`plejd_site.json` (the Plejd lights and key), `memory.json` (what you asked it to
-remember), `timers.json`, `turns.jsonl` (the dashboard's last turns), `logins.json` (the
-browsers let into the dashboard, `hobo-logins`), `hobo-ca.pem` (the
-certificate devices trust Hobo by) and `hobo-signer.pem` (signs Hobo's certificate at each
-start). The voice model is in `models/` (`HOBO_MODELS_DIR`).
+In `config/` (`HOBO_CONFIG_DIR` moves it), only `config.toml` is in git. The voice model is
+in `models/` (`HOBO_MODELS_DIR`). The rest of `config/`:
+
+| File | Holds |
+| --- | --- |
+| `secrets.toml` | keys and tokens |
+| `sonos_tokens.json` | the Spotify login |
+| `plejd_site.json` | the Plejd lights and key |
+| `memory.json` | what you asked it to remember |
+| `timers.json` | the timers, alarms and reminders |
+| `turns.jsonl` | the dashboard's last turns |
+| `logins.json` | the browsers let into the dashboard (`hobo-logins`) |
+| `hobo-ca.pem` | the certificate devices trust Hobo by |
+| `hobo-signer.pem` | signs Hobo's certificate at each start |

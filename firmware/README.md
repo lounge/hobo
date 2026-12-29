@@ -17,8 +17,9 @@ has one they vouch for or the board is set up again.
 It hears with the board's first microphone and plays on its speaker (`main/sound.c`), with
 ESP-SR's echo cancelling taking the speaker's sound out of what the microphone hears, from
 the loopback the board wires into its ES7210 for it. Written from Waveshare's schematic and
-demo code, and not yet run on a board: see `roadmap.md`, and the log, which says after each
-reply how much echo it took out and how loud the microphone and the loopback came.
+demo code, and not yet run on a board: see [Bindles](../roadmap.md#bindles) in the roadmap,
+and the log, which says after each reply how much echo it took out and how loud the
+microphone and the loopback came.
 
 `main/stand_in.c` stands in for both under QEMU, and on a board when chosen under "Hobo's
 bindle" in `idf.py menuconfig` ("The microphone and speaker"), to try the rest without the
@@ -126,12 +127,15 @@ as "What time is it?". The log shows what the bindle does and what Hobo heard, t
 word's score and time per frame, how long the speaker played and the most that waited in
 its queue, and at each idle the free memory and each task's unused stack.
 
-`sdkconfig.qemu` is all that differs from the board's build: Ethernet for Wi-Fi; no USB
-(QEMU emulates none, and its USB-serial port hangs at startup); quad PSRAM for the board's
-octal, which QEMU never finishes starting; the stand-ins for the microphone and speaker,
-with no recorded command of their own, as its console can be typed on; and lights only
-logged (`lights: listening`), as QEMU's RMT never finishes
-a frame. `qemu.py` remakes `build-qemu/sdkconfig` when the defaults change.
+`sdkconfig.qemu` is all that differs from the board's build, and `qemu.py` remakes
+`build-qemu/sdkconfig` when the defaults change:
+
+- Ethernet for Wi-Fi
+- no USB: QEMU emulates none, and its USB-serial port hangs at startup
+- quad PSRAM for the board's octal, which QEMU never finishes starting
+- the stand-ins for the microphone and speaker, with no recorded command of their own, as
+  its console can be typed on
+- lights only logged (`lights: listening`), as QEMU's RMT never finishes a frame
 
 ## The test
 
