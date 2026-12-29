@@ -73,13 +73,13 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
     its place, and closes the old `Session` (its turn stopped as at "stop"; the old
     connection is left open). `build_engine` loads the models and the home once; each
-    connection gets a `Session`. `home_assistant` makes every assistant, each bindle's,
-    each timer command's and `hobo-eval`'s, so that what is scored is what runs. `Door`
-    lets a bindle in by its own token (`[bindles]`) or Hobo's, slowly
-    after a wrong one, and holds back only that address (`tokens.py`, as the dashboard's
-    login does), as it does one that opens many connections without a hello; what runs for
-    as long as Hobo does (timers, `Keeper`, `Home.jobs`) runs `supervised`, started again
-    on failure, a setting broken meanwhile (`ConfigError`) too.
+    connection gets a `Session`. `home_assistant` makes every assistant, each bindle's, each
+    timer command's and `hobo-eval`'s, so that what is scored is what runs. `Door` lets a
+    bindle in by its own token (`[bindles]`) or Hobo's, slowly after a wrong one, and holds
+    back only that address (`tokens.py`, as the dashboard's login does), as it does one that
+    opens many connections without a hello. What runs for as long as Hobo does (timers,
+    `Keeper`, `Home.jobs`) runs `supervised`, started again on failure, a setting broken
+    meanwhile (`ConfigError`) too.
   - `pipeline.py`: `Session` runs one bindle's turns: VAD, STT, the LLM, and speech made
     sentence by sentence while the LLM writes, listening for "stop" over it. Its state is
     a `Phase` (idle, listening, answering), the `Turn` that runs (a command, or words
@@ -93,22 +93,20 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     says `BROKE_OFF` in Hobo's own voice (`_say_broke_off`), after `resume` if held.
   - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
     `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...), for
-    `pipeline.py` and `llm.py`;
-    `timer_words.py` the same for timers, where `read_call` reads a call to `set_timer`
-    into what was asked for (`Asked`) before anything is set; `day_words.py` the day said
-    ("tomorrow", "friday", "the 3rd") for timers, the calendar and the weather alike, with
-    "tomorrow" before `SMALL_HOURS` the day about to begin. `words.py` is what they are
-    all made of: `squash` and `plain` to compare by, `DAYS`, `WEEKDAY`, and the numbers
-    said as words (`NUMBERS`, `NUMBER_WORDS`).
+    `pipeline.py` and `llm.py`; `timer_words.py` the same for timers, where `read_call`
+    reads a call to `set_timer` into what was asked for (`Asked`) before anything is set;
+    `day_words.py` the day said ("tomorrow", "friday", "the 3rd") for timers, the calendar
+    and the weather alike, with "tomorrow" before `SMALL_HOURS` the day about to begin.
+    `words.py` is what they are all made of: `squash` and `plain` to compare by, `DAYS`,
+    `WEEKDAY`, and the numbers said as words (`NUMBERS`, `NUMBER_WORDS`).
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
     and starts each tool as soon as its arguments are complete; one turn at a time
     (`_asking`), whose `Answer` is the reply and what came of it (`number`, the turn's).
     `ask(text, on_text, asker=, shown=)` sets the context variables for the turn's tools,
     and puts them back after it. Every tool call goes into the conversation with its result
-    through
-    `_keep_calls`, a model's round once its tools are done; a shortcut calls its tool
-    through `_call`. `Thinking` (one, in `Engine`) notices a model that thinks though told
-    not to: the log and the dashboard.
+    through `_keep_calls`, a model's round once its tools are done; a shortcut calls its
+    tool through `_call`. `Thinking` (one, in `Engine`) notices a model that thinks though
+    told not to: the log and the dashboard.
   - `devices.py`: `connect_home` connects Hue, Plejd, Sonos and the iCloud calendar side by
     side, carrying on without any that fail, into a `Home` (tools and a description for the
     prompt). Hue and Sonos may come later or go: `Home.jobs`, run `supervised` by `serve`
@@ -151,11 +149,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     bindles `reach` gives it), or from the room's named in what was said
     (`heard.rooms_to_look_in`, `Vision._camera`), or at the picture last sent from the
     phone, for an hour, when what was said points at it (`asks_about_sent`,
-    `Vision.keep_sent`), answered by
-    `[vision] model`, which is now the model that talks. The last picture is kept in memory,
-    by who asked and in which turn, for the command after (`taken`), for `send_to_phone`,
-    which `build_engine`
-    hands it to, and for the Telegram chat's reply.
+    `Vision.keep_sent`), answered by `[vision] model`, which is now the model that talks.
+    The last picture is kept in memory, by who asked and in which turn, for the command
+    after (`taken`), for `send_to_phone`, which `build_engine` hands it to, and for the
+    Telegram chat's reply.
   - `telegram.py`: Hobo's own bot, on `aiohttp`. `Bot` is the few Bot API calls (it keeps
     the token, which is in every address, out of what a failure says); `Chat` takes the
     texts of `[telegram] user` alone by long polling, no port opened, and answers each in
@@ -223,12 +220,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 
 - **Interruption.** After `listening_end` the bindle keeps sending audio, and `Session`
   transcribes it every 300 ms for "stop" (`cuts_in`). "Stop the music" is a whole command
-  (`TAKES_AN_OBJECT`); what follows another lead-in is carried on only when said apart
-  ("no, the kitchen", not "no problem"). A cut-off turn stops its tools and keeps their
-  calls in the conversation (`_keep_started`, `_cut_short`; every call goes in with its
-  result, through `_keep_calls`, and test_llm's stand-in model server refuses one that
-  does not): a call left without a result makes the model server refuse every later
-  request.
+  (`TAKES_AN_OBJECT`); what follows another lead-in is carried on only when said apart ("no,
+  the kitchen", not "no problem"). A cut-off turn stops its tools and keeps their calls in
+  the conversation (`_keep_started`, `_cut_short`, through `_keep_calls`): a call left
+  without a result makes the model server refuse every later request.
 - **Holding** (`pause_on_speech`): `_hold` pauses a reply on "no", "wait" or "hobo"
   (`may_cut_in`), or on a "stop" that may go on ("stop the music", `may_take_an_object`),
   then sends `stop` or `resume`, or lets go of a hold the bindle stopped keeping
@@ -237,27 +232,25 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   said over it that breaks too (`_on_overheard`).
 - **Two bindles.** The Python bindle and `firmware/` are two clients of one protocol. A
   change to the protocol, or to what a bindle does (not how the Mac does it), goes into
-  both: into the firmware where it already does that part, and into the roadmap's ESP32
-  item where it does not yet. A new field in a message is optional, so a board keeps
-  working until it is flashed again. What Hobo can decide, Hobo decides, so that there is
-  less to port. `protocol.cases` are turns both are put through, the messages Hobo sends
-  and the states, lights and messages that follow (`test_bindle_cases.py`, and
-  `test_firmware.py` under QEMU): a change to what a bindle does goes there first.
-  `test_firmware.py` also runs the firmware against the real server. A board's
-  lights (`light_up` in `bindle.c`) and the dashboard's ring of each bindle
-  (`Session._light`) are worked out alike: a change to one goes into the other
-  (`test_dashboard.py` holds the names to `lights.c`).
+  both: into the firmware where it already does that part, and into the roadmap's ESP32 item
+  where it does not yet. A new field in a message is optional, so a board keeps working
+  until it is flashed again. What Hobo can decide, Hobo decides, so that there is less to
+  port. `protocol.cases` are turns both are put through, the messages Hobo sends and the
+  states, lights and messages that follow (`test_bindle_cases.py`, and `test_firmware.py`
+  under QEMU): a change to what a bindle does goes there first. A board's lights (`light_up`
+  in `bindle.c`) and the dashboard's ring of each bindle (`Session._light`) are worked out
+  alike: a change to one goes into the other (`test_dashboard.py` holds the names to
+  `lights.c`).
 - **Not the model's to decide.** Code handles what the model got wrong time after time: a
-  bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what
-  do you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
-  picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something
-  to do said with an alarm by "and" alone, which is for now (`done_now`), genres
-  (`genre_asked`), which room the music is in (`Sonos._speaker`), which room's camera to look
-  through (`rooms_to_look_in`), a picture sent from the phone, pointed at
-  (`asks_about_sent`), the rooms music moves from (`sonos_move_music`: the one the user
-  named, or all), and a command said again, whose
-  earlier exchange is left out of the conversation so the model does not answer from it
-  (`_forget_asked_before`).
+  bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what do
+  you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
+  picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something to do said
+  with an alarm by "and" alone, which is for now (`done_now`), genres (`genre_asked`), which
+  room the music is in (`Sonos._speaker`), which room's camera to look through
+  (`rooms_to_look_in`), a picture sent from the phone, pointed at (`asks_about_sent`), the
+  rooms music moves from (`sonos_move_music`: the one the user named, or all), and a command
+  said again, whose earlier exchange is left out of the conversation so the model does not
+  answer from it (`_forget_asked_before`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase; an answer comes with the command whose
   question it answers, but not after an offer of more, `awaits_answer`), `asker` (which
@@ -311,11 +304,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   text, never HTML, and the palette.
 - **Tests use stand-ins, not mocks.** `hobo/fakes.py` is the pretend home (also for
   `--dry-run` and `hobo-eval`), with a log of actions to assert on. `hobo/tests/hobo_rig.py`
-  has what Hobo's tests share: a stand-in model server that refuses a call left without
-  its result (`ModelServer`), `engine`, `until`, `FakeAssistant`. A test that a line is
-  not logged names it in `test_absent_log_lines.py`, which checks it is still in the code.
-  `test_firmware_constants.py` reads what the firmware and the Python side share from
-  its C.
+  has what Hobo's tests share: a stand-in model server that refuses a call left without its
+  result (`ModelServer`), `engine`, `until`, `FakeAssistant`. A test that a line is not
+  logged names it in `test_absent_log_lines.py`, which checks it is still in the code.
+  `test_firmware_constants.py` reads what the firmware and the Python side share from its C.
   `bindle/tests/bindle_rig.py` stands in for audio, the wake word and Hobo;
   `test_bindle_with_hobo.py` runs the real bindle against the real server in memory, and
   `firmware/tests/test_firmware.py` the firmware under QEMU against it over TLS.
@@ -326,19 +318,18 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 
 ## Configuration and files
 
-- `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own
-  token, `[icloud]`'s Apple ID and app-specific password, and `[telegram]`'s bot token and
-  user), `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`,
-  `turns.jsonl`, `logins.json`, `hobo-ca.pem`, `hobo-signer.pem`, `models/` and `rec/` are
-  not.
+- `config/config.toml` is in git. `secrets.toml` (with `[bindles]`, each bindle's own token,
+  `[icloud]`'s Apple ID and app-specific password, and `[telegram]`'s bot token and user),
+  `sonos_tokens.json`, `plejd_site.json`, `memory.json`, `timers.json`, `turns.jsonl`,
+  `logins.json`, `hobo-ca.pem`, `hobo-signer.pem`, `models/` and `rec/` are not.
   `HOBO_CONFIG_DIR` moves the folder, which is `config/` in the current directory: run
   commands from the repo root.
-- `load_config` refuses a key that is not a field of its section's dataclass, or a value
-  of another type: a new setting is a field there, with its type. One that is a key, a
-  password or leads to someone is a `secret()` field, which `config.toml` may not hold
-  (the bindle's loader checks its keys and types the same way, through
-  `protocol.settings`, and refuses its tokens there too). A setup saves its answers in
-  one write (`save_secrets`), once all are given. `[bindles]` is checked by `config._own_tokens`, at start and as it is read
+- `load_config` refuses a key that is not a field of its section's dataclass, or a value of
+  another type: a new setting is a field there, with its type. One that is a key, a password
+  or leads to someone is a `secret()` field, which `config.toml` may not hold (the bindle's
+  loader checks its keys and types the same way, through `protocol.settings`, and refuses
+  its tokens there too). A setup saves its answers in one write (`save_secrets`), once all
+  are given. `[bindles]` is checked by `config._own_tokens`, at start and as it is read
   again while Hobo runs. A setting taken away goes in `config.GONE`, with what took its
   place: warned of and passed over, so that Hobo still starts after the update.
 - `tools/train_wake_word.py` and `tools/train_micro_wake_word.py` are standalone uv
