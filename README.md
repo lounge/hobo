@@ -270,10 +270,10 @@ name. To shut one out, delete its line under `[bindles]`, or give its replacemen
 bindle without a token of its own still gets in with Hobo's `[server] token`: once every
 bindle has its own, change that, and copies left on old machines open nothing.
 
-**A bindle on an ESP32-S3 board** does not yet read the board's microphone or play its
-speaker. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over USB,
-and refuses an address of Hobo's that its certificate cannot be for: see
-[firmware/README.md](firmware/README.md).
+**A bindle on an ESP32-S3 board** has its microphone and speaker written, but not yet run
+on a board. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over
+USB, and refuses an address of Hobo's that its certificate cannot be for: see
+[Build, and put it on a board](firmware/README.md#build-and-put-it-on-a-board).
 
 **The dashboard on your phone**
 
