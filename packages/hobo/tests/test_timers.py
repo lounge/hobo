@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 from typing import Any, cast
@@ -18,6 +19,7 @@ from hobo.timer_words import (
     WEEKENDS,
     clock_time,
     instant,
+    new_time,
     read_call,
     repeat_days,
     which,
@@ -1504,6 +1506,7 @@ async def test_one_cancelled_and_set_anew_with_no_time_is_set_at_its_own():
         ("Go to Bed", WEEKDAYS, _at(17, 8).timestamp()), ("early", [], _at(20, 6).timestamp())]
     # Nor in a later turn: asked when, as ever.
     turn_number.set(3)
+    utterance.set("set an alarm called late")
     with pytest.raises(ToolError, match="how long, or for what time"):
         await timers.set_timer(name="late")
     utterance.set("")
@@ -1522,7 +1525,7 @@ async def test_one_is_renamed_by_its_name_and_keeps_all_else():
     await timers.cancel_timer("school")
     [alarm] = timers.timers
     utterance.set("Go to school should be named Go to Bed alarm.")
-    assert await timers.rename_timer("school", "Go to Bed alarm") == (
+    assert await timers.change_timer("school", new_name="Go to Bed alarm") == (
         "OK: the school alarm on weekdays is now the Go to Bed alarm on weekdays")
     assert (alarm.name, alarm.days, alarm.skip, alarm.command) == (
         "Go to Bed", WEEKDAYS, ["2026-12-17"], "turn on the bedroom lights")
@@ -1530,21 +1533,191 @@ async def test_one_is_renamed_by_its_name_and_keeps_all_else():
     utterance.set("remind me at 9 pm to call mom")
     await timers.set_timer(at="21:00", reminder="call mom")
     utterance.set("rename the call mom reminder to call dad")
-    assert await timers.rename_timer("call mom", "call dad") == (
+    assert await timers.change_timer("call mom", new_name="call dad") == (
         "OK: the reminder: call mom is now the reminder: call dad")
     utterance.set("turn off the lights in 10 minutes")
     await timers.set_timer(minutes=10, command="turn off the lights")
     utterance.set("rename the lights timer to bedtime")
     with pytest.raises(ToolError, match="no name to change"):
-        await timers.rename_timer("'turn off the lights'", "bedtime")
+        await timers.change_timer("'turn off the lights'", new_name="bedtime")
     # Not to a name the user did not say, nor one of two unsaid.
     utterance.set("rename the alarm")
     with pytest.raises(ToolError, match="did not say 'Wake up'"):
-        await timers.rename_timer("Go to Bed", "Wake up")
+        await timers.change_timer("Go to Bed", new_name="Wake up")
     utterance.set("rename it to wake up")
-    with pytest.raises(ToolError, match="which one to rename"):
-        await timers.rename_timer("", "wake up")
+    with pytest.raises(ToolError, match="which one to change"):
+        await timers.change_timer("", new_name="wake up")
     utterance.set("")
+
+
+async def _in_two_rooms(kids=True):
+    """The school alarm set in the bedroom, and one at the same time in the kids room."""
+    timers, _ = _timers(now=_at(16, 18))  # Wednesday evening
+    timers.reach(cast(Any, {"b1": NS(room="Bedroom"), "k1": NS(room="Kids Room")}),
+                 cast(Any, None))
+    for bindle, name in [("b1", "school"), *([("k1", "")] if kids else [])]:
+        asker.set(bindle)
+        utterance.set("wake me at 7 on weekdays" + (f", call it {name}" if name else ""))
+        await timers.set_timer(at="7", repeat="weekdays", name=name)
+    asker.set("telegram")
+    turn_number.set(1)
+    return timers
+
+
+@pytest.fixture
+def _afterwards():
+    yield
+    asker.set("")
+    turn_number.set(0)
+    utterance.set("")
+
+
+@pytest.mark.usefixtures("_afterwards")
+@pytest.mark.parametrize("heard, call, left", [
+    ("change the 7 o'clock alarm to 8", {"name": "7 o'clock alarm", "at": "8:00"},
+     ("school", "08:00", WEEKDAYS, "")),
+    ("make the bedroom alarm turn on the lights",
+     {"name": "bedroom alarm", "command": "turn on the lights"},
+     ("school", "07:00", WEEKDAYS, "turn on the lights")),
+    ("make the 7 o'clock alarm ring every day", {"name": "alarm", "repeat": "daily"},
+     ("school", "07:00", EVERY_DAY, "")),
+    ("make it ring on weekends too", {"name": "school", "repeat": "weekends"},
+     ("school", "07:00", EVERY_DAY, "")),
+    ("make my alarm recurring", {"repeat": "weekdays"}, ("school", "07:00", EVERY_DAY, "")),
+    ("call it gym", {"name": "gym", "new_name": "gym"}, ("gym", "07:00", WEEKDAYS, "")),
+    ("the school alarm should be called gym", {"name": "school", "new_name": "gym"},
+     ("gym", "07:00", WEEKDAYS, "")),
+    # The name the model made of what is to be is neither which one nor its name; the days
+    # and the command it filled in are not the user's.
+    ("change the 7 o'clock alarm to 8", {"name": "8 o'clock alarm", "at": "8",
+     "new_name": "8 o'clock alarm", "repeat": "daily", "command": "turn off the bedroom lights"},
+     ("school", "08:00", WEEKDAYS, "")),
+])
+async def test_an_alarm_is_changed_from_another_room_and_rings_where_it_did(heard, call, left):
+    # From the Telegram chat it was not found, and a second one was set beside it.
+    timers = await _in_two_rooms(kids=False)
+    utterance.set(heard)
+    said = await timers.change_timer(**call)
+    assert said.endswith("It rings in the Bedroom")
+    [alarm] = timers.timers
+    assert alarm.bindle == "b1"
+    assert (alarm.name, alarm.clock(), alarm.days, alarm.command) == left
+    hour = int(left[1][:2])
+    assert alarm.due == _at(17, hour).timestamp()
+
+
+@pytest.mark.usefixtures("_afterwards")
+async def test_which_of_two_rooms_alarms_is_changed_is_asked_unless_the_room_is_said():
+    timers = await _in_two_rooms()
+    school, kids = timers.timers
+    utterance.set("change the 7 o'clock alarm to 8")
+    with pytest.raises(ToolError, match=r"which one to change.*in the Bedroom.*in the Kids Room"):
+        await timers.change_timer("7 o'clock alarm", at="8")
+    assert (school.clock(), kids.clock()) == ("07:00", "07:00")
+    # In the answer, though the model says no more than before.
+    utterance.set("change the 7 o'clock alarm to 8 the one in the kids room")
+    await timers.change_timer("7 o'clock alarm", at="8")
+    assert (school.clock(), kids.clock()) == ("07:00", "08:00")
+    # Named by its room, as listed too, though lights of another room are named.
+    utterance.set("make the kids alarm turn on the bedroom lights")
+    await timers.change_timer("alarm, at 08:00 on weekdays, in the Kids Room",
+                              command="turn on the bedroom lights")
+    assert (school.command, kids.command) == ("", "turn on the bedroom lights")
+    # With none said, the one of the room they are in.
+    asker.set("b1")
+    utterance.set("change the alarm to 6")
+    assert "It rings in" not in await timers.change_timer("alarm", at="6")
+    assert (school.clock(), kids.clock()) == ("06:00", "08:00")
+    # From the chat, "my alarm" is not the one that has no name: either may be meant.
+    asker.set("telegram")
+    for tool in (timers.change_timer, timers.cancel_timer):
+        utterance.set("change my alarm to 9" if tool == timers.change_timer else "cancel my alarm")
+        with pytest.raises(ToolError, match="sk the user which one"):
+            await tool("alarm", at="9" if tool == timers.change_timer else "")
+    # And cancelled by its room, alone or with all that are set there.
+    asker.set("telegram")
+    utterance.set("cancel all the alarms in the kids room")
+    await timers.cancel_timer("all")
+    assert timers.timers == [school]
+    utterance.set("cancel the bedroom alarm")
+    await timers.cancel_timer("bedroom alarm")
+    assert timers.timers == []
+
+
+@pytest.mark.usefixtures("_afterwards")
+async def test_one_cancelled_and_set_anew_from_another_room_is_the_same_one():
+    timers = await _in_two_rooms(kids=False)
+    utterance.set("the 7 o'clock alarm should turn on the lights")
+    await timers.cancel_timer("school")
+    await timers.set_timer(at="7", repeat="weekdays", command="turn on the lights")
+    [alarm] = timers.timers
+    assert (alarm.bindle, alarm.name, alarm.days) == ("b1", "school", WEEKDAYS)
+    # But not when one more is asked for.
+    turn_number.set(2)
+    asker.set("k1")
+    utterance.set("cancel the bedroom alarm and set an alarm for 7 here")
+    await timers.cancel_timer("bedroom alarm")
+    await timers.set_timer(at="7")
+    [alarm] = timers.timers
+    assert (alarm.bindle, alarm.name, alarm.days) == ("k1", "", [])
+
+
+@pytest.mark.usefixtures("_afterwards")
+async def test_a_new_alarm_is_its_own_in_each_room_and_from_the_chat_says_of_the_other():
+    timers = await _in_two_rooms(kids=False)
+    utterance.set("set an alarm for 7 tomorrow")
+    assert "school alarm on weekdays in the Bedroom rings then as well" in (
+        await timers.set_timer(at="7"))
+    asker.set("k1")
+    assert "as well" not in await timers.set_timer(at="7")
+    assert [t.bindle for t in timers.timers] == ["b1", "telegram", "k1"]
+
+
+@pytest.mark.usefixtures("_afterwards")
+async def test_what_cannot_be_changed_says_what_to_do_and_leaves_it_as_it_is():
+    timers = await _in_two_rooms(kids=False)
+    [alarm] = timers.timers
+    before = asdict(alarm)
+    for heard, call, says in [
+            ("move tomorrow's alarm to 8", {"at": "8"}, "call cancel_timer for that day"),
+            ("change my alarm", {}, "ask the user what to change"),
+            ("change the kitchen alarm to 8", {"name": "kitchen alarm", "at": "8"}, "None that"),
+            ("change my alarm", {"at": "25:00"}, "not a time of day")]:
+        utterance.set(heard)
+        with pytest.raises(ToolError, match=says):
+            await timers.change_timer(**call)
+        assert asdict(alarm) == before
+    # Taken for a new one with no time: the model is told where to go, and the one spoken of
+    # is changed all the same.
+    utterance.set("make it turn on the lights when it rings")
+    with pytest.raises(ToolError, match="call change_timer"):
+        await timers.set_timer(name="alarm", command="turn on the lights")
+    utterance.set("make my alarm turn on the lights when it rings")
+    await timers.set_timer(name="alarm with lights", command="turn on the lights")
+    assert timers.timers == [alarm]
+    assert asdict(alarm) == {**before, "command": "turn on the lights"}
+    utterance.set("set a timer for 10 minutes")
+    await timers.set_timer(minutes=10)
+    utterance.set("change the timer to 9 o'clock")
+    with pytest.raises(ToolError, match="set by how long"):
+        await timers.change_timer("10 minute timer", at="9")
+
+
+@pytest.mark.parametrize("at, heard, old, days, due", [
+    ("8", "change it to 8", _at(17, 7), [], _at(17, 8)),
+    # In the half of the day it was in, unless another was said.
+    ("8:00", "change the 7 pm alarm to 8", _at(16, 19), EVERY_DAY, _at(16, 20)),
+    ("8", "change the 7 pm alarm to 8 in the morning", _at(16, 19), EVERY_DAY, _at(17, 8)),
+    ("20:00", "change it to 20", _at(17, 7), [], _at(17, 20)),
+    # A day alone keeps the time, and a time alone the day.
+    ("Friday", "move it to Friday", _at(17, 7), [], _at(18, 7)),
+    ("tomorrow", "move it to tomorrow", _at(20, 7), [], _at(17, 7)),
+    ("9", "change the sunday alarm to 9", _at(20, 7), [], _at(20, 9)),
+    ("Saturday 9:30", "move it to Saturday at 9:30", _at(20, 7), [], _at(19, 9, 30)),
+    ("6", "change it to 6", _at(17, 7), WEEKDAYS, _at(17, 6)),
+])
+def test_the_new_time_keeps_what_is_not_said_of_it(at, heard, old, days, due):
+    assert new_time(at, heard, old, days, _at(16, 18)) == due
 
 
 async def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin_for_a_skip_too():

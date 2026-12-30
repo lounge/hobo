@@ -634,6 +634,113 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
                  command, bool(called), no_command, not_again, now)
 
 
+# One that is set, or several, as they are spoken of: "the 7 o'clock alarm", "my alarm in the
+# kids room", "all the timers in the kitchen", "the bedroom one". Not past another "the":
+# "turn on the bedroom lights. The kids one".
+_SPOKEN_OF = re.compile(
+    r"\b(?:the|my|our|his|her|their|that|this|all|both|every)\s+"
+    r"(?:(?!(?:the|my|our|his|her|their|that|this|and)\b)[\w':-]+\s+){0,6}?"
+    rf"(?:(?:{_KIND_WORD})s?|ones?)\b"
+    r"(?:\s+(?:in|from|of)\s+(?:(?:the|my|our)\s+)?[\w'-]+(?:\s+(?:room|\d+)\b)?)?", re.IGNORECASE)
+# What asks for one more, and not for one set already to be changed.
+_ONE_MORE = re.compile(r"\b(?:(?:an?|another|new)\s+(?:(?!(?:and|the|my)\b)[\w':-]+\s+){0,5}?"
+                       r"(?:alarm|reminder|one)|set\s+one|wake\s+(?:me|us)|remind\s+(?:me|us))\b",
+                       re.IGNORECASE)
+# What gives one a name: "call it", "rename", "should be named", "change its name to".
+_NAMES = re.compile(r"\b(?:re-?)?(?:call(?:ed)?|name[ds]?|titled?|label(?:l?ed)?)\b", re.IGNORECASE)
+_AS_WELL = re.compile(r"\b(?:too|also|as well|add)\b", re.IGNORECASE)
+_NOT_AGAIN = re.compile(r"\b(?:once|one time|only|(?:not|stop|don't|no longer)\s+"
+                        r"(?:repeat|recur|com)\w*)\b", re.IGNORECASE)
+
+
+def spoken_of(heard: str) -> str:
+    """The words in which the user spoke of those that are set: "the 7 o'clock alarm"."""
+    return " ".join(m[0] for m in _SPOKEN_OF.finditer(heard))
+
+
+def one_more(heard: str) -> bool:
+    """Whether the user asked for a new one: "set an alarm for 7", "wake me at 7"."""
+    return bool(_ONE_MORE.search(heard))
+
+
+def rooms_named(text: str, rooms: set[str]) -> tuple[set[str], str]:
+    """The `rooms` named in `text`, and `text` without them: "the 7 o'clock alarm in the kids
+    room" is the Kids Room's. "Bedroom" is not said in "bedroom 2", but it is in "the
+    bedroom 7 o'clock alarm"."""
+    found = set()
+    for room in sorted(rooms, key=len, reverse=True):
+        words = [re.escape(w) for w in re.findall(r"\w+", room.lower())]
+        if not words:
+            continue
+        if len(words) > 1 and words[-1] == "room":  # "the kids alarm"
+            words[-1:] = []
+            end = r"(?:'?s)?(?:\W*room)?"
+        else:
+            end = r"(?:'s)?"
+        said = re.compile(r"(?:\b(?:in|from|of)\s+(?:(?:the|my|our)\s+)?)?\b" + r"\W*".join(words)
+                          + end + r"\b(?!\s+\d+\b(?!\s*(?:o'?clock|[ap]\.?m|[:.]\d)))",
+                          re.IGNORECASE)
+        text, n = said.subn(" ", text)
+        if n:
+            found.add(room)
+    return found, tidy(text)
+
+
+def new_name(name: str, heard: str) -> str:
+    """The `name` the model gives one that is set, or "" if the user gave it none: only what
+    they said, and said as a name. The model gave "8 o'clock alarm" for "change the 7 o'clock
+    alarm to 8", which then rang at 7 as before, by that name."""
+    name = tidy(name).strip(" \"'“”.")
+    if heard and not (_NAMES.search(heard) and name_said(name, heard)):
+        return ""
+    return name
+
+
+def new_command(command: str, heard: str) -> str:
+    """What one that is set is to do from now on, as the model passes it on, or "" if the
+    user said no such thing (`read_call`)."""
+    command = tidy(CALLED.sub(" ", tidy(command))).strip(" ,.")
+    command = re.sub(r"^(?:and|then|to)\s+", "", command, flags=re.IGNORECASE)
+    return "" if made_up(command, heard) or ITSELF.search(command) else command
+
+
+def new_days(repeat: str, heard: str, old: list[int]) -> list[int] | None:
+    """The days one that is set, for the `old` ones, is to come back on from now on: [] for
+    once, and None for as it is, where the user said nothing of it."""
+    if not tidy(repeat):
+        return None
+    if not (days := repeat_days(repeat)):
+        return [] if not heard or _NOT_AGAIN.search(heard) else None
+    if not heard:
+        return days
+    if not AGAIN.search(heard) and not day_names(heard, whole=True):
+        return None
+    # "Make it recurring" is every day, whatever the model guessed.
+    plain = repeats_said(heard) == EVERY_DAY and not (
+        day_names(heard, whole=True) or re.search(r"week ?(day|end)|work ?day", heard,
+                                                   re.IGNORECASE))
+    # "On weekends too" came as "weekends", and the weekdays were gone.
+    return EVERY_DAY if plain else sorted({*old, *days}) if _AS_WELL.search(heard) else days
+
+
+def new_time(at: str, heard: str, old: datetime, days: list[int], now: datetime,
+             clock: int = 24) -> datetime:
+    """When one due at `old` rings next once it is set for `at`: a time ("8"), a day
+    ("Friday", "tomorrow"), or both; what is not given stays as it was. It stays in its half
+    of the day, unless the user said another: the 7 pm alarm changed "to 8" is at 20:00."""
+    on, words = day_names(at), re.findall(r"[^\s,]+", at.lower())
+    time = " ".join(w for w in words if not day_names(w) and w not in WHEN)
+    hour, minute = old.hour, old.minute
+    if time:
+        _, hours, minute = hours_meant(time, heard, clock=12)
+        if len(hours) > 1 and clock == 24 and re.match(r"0\d", time) and old.hour < 12:
+            hours = hours[:1]
+        hour = next((h for h in hours if (h >= 12) == (old.hour >= 12)), hours[0])
+    day = tomorrow(now) if "tomorrow" in words else (
+        now.date() if on or days or {"today", "tonight"} & set(words) else old.date())
+    return on_days(datetime(day.year, day.month, day.day, hour, minute), days or on, now)
+
+
 def kinds_in(text: str) -> set[str]:
     """The kinds of timer `text` names: "alarm", "timer", "reminder"."""
     return {_KINDS[m[1].lower()] for m in _KIND.finditer(text)}

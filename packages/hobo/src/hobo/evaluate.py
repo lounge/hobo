@@ -257,6 +257,16 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     (("set an alarm at 8 on weekdays and call it go to school",
       "Go to school should be named Go to Bed."),
      [Left(kind="alarm", name=Mentions("go to bed"), days=WEEKDAYS)]),
+    # And changed: with a tool to rename alone, it was called the "8 o'clock alarm", at 7.
+    (("set an alarm at 7 on weekdays and call it school", "change the 7 o'clock alarm to 8"),
+     [Left(kind="alarm", at="08:00", name="school", days=WEEKDAYS)]),
+    (("set an alarm at 7 on weekdays", "make the 7 o'clock alarm ring every day"),
+     [Left(kind="alarm", at="07:00", days=EVERY_DAY)]),
+    (("set an alarm at 7 on weekdays", "make my alarm turn on the bedroom lights when it rings"),
+     [Left(kind="alarm", command="turn on the bedroom lights", days=WEEKDAYS)]),
+    (("set an alarm at 7 on weekdays and call it school",
+      "make the school alarm ring on weekends too"),
+     [Left(kind="alarm", at="07:00", name="school", days=EVERY_DAY)]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
     # And kept as something to do: a command the model made up is dropped.

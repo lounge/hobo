@@ -15,6 +15,7 @@ from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+from datetime import time as clock_of
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,14 +40,21 @@ from .timer_words import (
     kinds_in,
     name_said,
     names_none,
+    new_command,
+    new_days,
+    new_time,
     number,
     of_kinds,
     on_days,
+    one_more,
     one_time_said,
     read_call,
+    rooms_named,
+    spoken_of,
     tidy,
     which,
 )
+from .timer_words import new_name as name_given
 from .tools.base import Tool, ToolError, asker, turn_number, utterance
 from .words import DAYS
 
@@ -661,6 +669,12 @@ class Timers:
             # hour later.
             due = datetime.fromtimestamp(now.timestamp() + length)
         else:
+            if length <= 0 and self.timers and heard and not one_more(heard):
+                # "Make my alarm turn on the lights" came here, and the user was asked when.
+                if spoken_of(heard):
+                    return await self.change_timer(repeat=repeat, command=command, new_name=name)
+                raise ToolError("If the user means one that is set, call change_timer. If "
+                                "not, ask the user how long, or for what time.")
             raise ToolError("Ask the user how long, or for what time." if length <= 0
                             else "A timer can be at most a week long.")
         timer = Timer(instant(due), asker.get(), asked.name, asked.reminder,
@@ -677,8 +691,15 @@ class Timers:
         # was a timer for a time of day, set beside the alarm.
         unsaid = bool(heard) and kind == "timer" and not (TIMER.search(heard)
                                                           or ALARM.search(heard))
+        # Set anew after it was cancelled in this turn, it is the same one from any room, and
+        # rings where it did: from Telegram, it lost its days, and rang on some bindle or
+        # other. Unless one more is asked for: "cancel the bedroom alarm and set one here".
+        again = [] if one_more(heard) else cancelled
+        if len(again) == 1 and again[0].kind == kind:
+            timer.bindle = again[0].bindle
         replaced = [t for t in [*self.timers, *cancelled]
-                    if at and not t.length and t.bindle == timer.bindle
+                    if at and not t.length and (t.bindle == timer.bindle
+                                                or any(t is a for a in again))
                     and (t.kind == kind or unsaid and t.kind == "alarm")
                     and t.clock() == timer.clock()
                     and (t.kind == "alarm" or t.title() == timer.title())
@@ -688,6 +709,7 @@ class Timers:
             # The same one set again keeps its name and what it does, unless given new
             # ones: "make it recurring" lost both, the wakna alarm and its lights.
             old = replaced[0]
+            timer.bindle = old.bindle
             kind = timer.kind = old.kind
             # Not a name the model made up of what it does: the "at 7 on with bedroom lights
             # alarm" of "make the alarm turn on the bedroom lights".
@@ -729,7 +751,14 @@ class Timers:
                             final=True)
         self.timers = [t for t in self.timers if not any(t is r for r in replaced)] + [timer]
         self._save()
-        notes = f"{dropped}{not_again}{do_now}"
+        notes = f"{dropped}{not_again}{do_now}{self._elsewhere(timer)}"
+        if at and kind == "alarm" and asker.get() == "telegram" and not timer.days and (
+                also_then := next((t for t in self.timers if t is not timer and self._room(t)
+                                   and t.kind == "alarm" and t.clock() == timer.clock()
+                                   and t.rings_on(_date(timer))), None)):
+            # The chat has no room of its own: the one there is may be all that was meant.
+            notes += (f". Tell the user that the {also_then.label()} in the "
+                      f"{self._room(also_then)} rings then as well")
         also = f", and will {timer.command} then" if timer.command else ""
         if not at:
             if kind == "command":
@@ -762,7 +791,10 @@ class Timers:
                         for d in timer.skip)
         # By the clock it was set for (`Timer.clock`): on the night the clocks go forward, one
         # for 02:30 was listed at 03:30, when it rang then.
-        return f"{timer.title()}, at {timer.clock()}{day}{again}{skips}{also}"
+        # And the room, once there are some in more than one: asked which of two alarms, the
+        # user said "the bedroom one", which the list did not tell.
+        room = f", in the {self._room(timer)}" if self._many_rooms() and self._room(timer) else ""
+        return f"{timer.title()}, at {timer.clock()}{day}{again}{skips}{also}{room}"
 
     async def list_timers(self) -> str:
         if not self.timers:
@@ -791,8 +823,12 @@ class Timers:
             every = True  # whatever the model made of it
             if names_none(name):
                 name = of_all  # with what else was said of them: "all the 8 o'clock alarms"
-        pool = of_kinds(self.timers, kinds) if every else list(self.timers)
-        found = which(name, pool, every) if name else pool
+        # Of the room they named, if they did: "all the alarms in the kids room".
+        pool = self._of_room(spoken_of(heard), of_kinds(self.timers, kinds))[0] if every else []
+        if every:
+            found = which(self._of_room(name, pool)[1], pool, every) if name else pool
+        else:
+            found = self._which(name) if name else list(self.timers)
         if every and kept and found:
             keep = which(kept, self.timers, every=True)
             if not keep:
@@ -806,8 +842,9 @@ class Timers:
         if len(found) > 1 and not every and heard:
             # The model passes on less than was said: "cancel the 8 o'clock alarm" came as
             # "alarm", which both alarms were, and the user was asked which.
-            said = [t for t in which(CANCELLING.sub(" ", heard).strip(), self.timers)
+            said = [t for t in self._which(CANCELLING.sub(" ", heard).strip())
                     if any(t is f for f in found)]
+            said = said or self._of_room(spoken_of(heard), found)[0]
             if len(said) == 1:
                 found = said
         # The day said, if one is: of two alarms, "no alarm tomorrow" is the one that rings
@@ -835,52 +872,129 @@ class Timers:
             done.insert(0, "OK: cancelled " + ", ".join(t.label() for t in gone))
         return "; ".join(done)
 
-    async def rename_timer(self, name: str | None = "", new_name: str | None = "",
-                           **_) -> str:
-        """Give one another name: asked to, the model said it could not rename an alarm,
-        and then that "go to bed" made no sense as one. A reminder's is what it reminds of."""
+    async def change_timer(self, name: str | None = "", at: str | None = "",
+                           repeat: str | None = "", command: str | None = "",
+                           new_name: str | None = "", **_) -> str:
+        """Change one that is set, whichever room it was set in, and keep the rest of it: its
+        time, its days, what it does, its name. Set again instead (`set_timer`), it was a
+        second one when it was changed from another room or from Telegram, and one renamed is
+        all the model could do to it before: "change the 7 o'clock alarm to 8" gave it the
+        name "8 o'clock", and it rang at 7."""
+        if doing.get():
+            raise ToolError("This is to be done now and cannot change what is set.", final=True)
         if not self.timers:
             raise ToolError("No timers are set.")
-        heard, said = utterance.get(), tidy(name)
-        new = tidy(new_name).strip(" \"'“”.")
-        if not new:
-            raise ToolError("Ask the user what to call it.")
-        if heard and not name_said(new, heard):
-            # The name the user gave, as for one set (`read_call`), not one the model made.
-            raise ToolError(f"The user did not say '{new}' as its name. To change when it "
-                            "rings, its days or what it does, call set_timer for its time; "
-                            "to rename it, ask the user what to call it.")
-        found = which(said, self.timers) if said else list(self.timers)
-        if not found:
-            known = "; ".join(self._describe(t) for t in self.timers)
-            raise ToolError(f"None that is set is that one; tell the user. Set: {known}")
-        if len(found) > 1:
-            known = "; ".join(self._describe(t) for t in found)
-            raise ToolError(f"Ask the user which one to rename. Set: {known}")
-        [timer] = found
+        heard, now, at = utterance.get(), self.now(), tidy(at)
+        timer = self._one(tidy(name), heard)
+        called, does = name_given(new_name or "", heard), new_command(command or "", heard)
+        days = new_days(repeat or "", heard, timer.days)
+        if days == timer.days:
+            days = None
+        if called and timer.kind == "command":
+            raise ToolError(f"The {timer.label()} is something to do later, called by what it "
+                            "does: it has no name to change.", final=True)
+        if not (at or does or called or days is not None):
+            if tidy(new_name):
+                raise ToolError(f"The user did not say '{tidy(new_name)}' as its name. To "
+                                "change when it rings give `at`, its days `repeat`, what it "
+                                "does `command`; to rename it, ask the user what to call it.")
+            raise ToolError("Nothing to change was given: ask the user what to change.")
+        if timer.length and (at or days):
+            raise ToolError("That one is set by how long. Cancel it and set a new one.")
+        if at and timer.days and days is None and (day := day_heard(heard, now)) and (
+                one_time_said(heard, timer.days)):
+            # "Move tomorrow's alarm to 8", of one that rings every weekday, is not all of them.
+            raise ToolError(f"It comes back, and this would change every day it rings. For "
+                            f"{day_name(day, now.date())} alone, call cancel_timer for that "
+                            "day, then set_timer for the new time.")
         before = timer.label()
-        if timer.kind == "command":
-            raise ToolError(f"The {before} is something to do later, called by what it does: "
-                            "it has no name to change.", final=True)
-        if timer.kind == "reminder":
-            timer.reminder = new
-        else:  # "the go to bed alarm" is called "go to bed"
-            timer.name = " ".join((ALARMS if timer.kind == "alarm" else TIMERS).sub(
-                " ", new).split())
+        if at or days is not None:
+            old = datetime.combine(_date(timer), clock_of.fromisoformat(timer.clock()))
+            days = timer.days if days is None else days
+            due = new_time(at, heard, old, days, now, self.clock)
+            timer.days, timer.at = days, f"{due:%H:%M}"
+            timer.due = instant(_not_skipped(due, timer) if days else due)
+        if does:
+            timer.command = does
+        if called:
+            if timer.kind == "reminder":
+                timer.reminder = called
+            else:  # "the go to bed alarm" is called "go to bed"
+                timer.name = " ".join((ALARMS if timer.kind == "alarm" else TIMERS).sub(
+                    " ", called).split())
         self._save()
-        return f"OK: the {before} is now the {timer.label()}"
+        log.info("%s changed: %s", before, self._describe(timer))
+        if called and not (at or does or days is not None):
+            return f"OK: the {before} is now the {timer.label()}{self._elsewhere(timer)}"
+        when = "" if timer.length else f", next {_day(datetime.fromtimestamp(timer.due), now)}"
+        return f"OK: the {before} is changed. It is now: {self._describe(timer)}{when}" + (
+            "" if self._many_rooms() else self._elsewhere(timer))
+
+    def _room(self, timer: Timer) -> str:
+        """The room it rings in: that of the bindle it was set from, or that one's id while it
+        is away. "" if it was set from the Telegram chat, which is no room."""
+        session = self._sessions.get(timer.bindle)
+        return (session.room if session else "") or (
+            "" if timer.bindle == "telegram" else timer.bindle)
+
+    def _many_rooms(self) -> bool:
+        return len({self._room(t) for t in self.timers}) > 1
+
+    def _elsewhere(self, timer: Timer) -> str:
+        """Which room it rings in, for the user to be told, if not the one they are in."""
+        room = "" if timer.bindle == asker.get() else self._room(timer)
+        return f". It rings in the {room}" if room else ""
+
+    def _of_room(self, said: str, timers: list[Timer]) -> tuple[list[Timer], str]:
+        """Those of the `timers` set in the room `said` names, and `said` without it; or all
+        of them, and `said` as it is, if it names none: nor one that is one's name, as of the
+        kitchen timer set in the bedroom."""
+        rooms, rest = rooms_named(said, {r for t in self.timers if (r := self._room(t))})
+        if not rooms or any(rooms_named(t.title(), rooms)[0] for t in timers):
+            return timers, said
+        return [t for t in timers if self._room(t) in rooms], rest
+
+    def _which(self, said: str) -> list[Timer]:
+        """Those `said` names (`which`), by their room too: "the bedroom alarm". And "the
+        alarm", with some set in more rooms than one, is that of the room it is said in, or
+        any of them: not the one that has no name, in whichever room."""
+        of_room, rest = self._of_room(said, self.timers)
+        if names_none(rest) and len({t.bindle for t in of_room}) > 1:
+            of_kind = of_kinds(of_room, kinds_in(rest))
+            return [t for t in of_kind if t.bindle == asker.get()] or of_kind
+        return which(rest, of_room) if rest else of_room
+
+    def _one(self, name: str, heard: str) -> Timer:
+        """The one to change: by the name the model gave, then by the words the user spoke of
+        it in, and then the one of the room they are in. Raises ToolError, for the user to be
+        asked, if that is none, or still more than one."""
+        found = self._which(name) if name else list(self.timers)
+        spoken = spoken_of(heard)
+        if not found:
+            # The model's name for it may be what it is to be: "8 o'clock alarm". And "call it
+            # go to school" says nothing of which: the one there is, or that of this room.
+            found = self._which(spoken) if spoken else list(self.timers)
+        if len(found) > 1 and spoken:
+            for narrowed in (self._which(spoken), self._of_room(spoken, found)[0]):
+                found = [t for t in found if any(t is n for n in narrowed)] or found
+        if len(found) > 1 and len(own := [t for t in found if t.bindle == asker.get()]) == 1:
+            found = own
+        if len(found) == 1:
+            return found[0]
+        known = "; ".join(self._describe(t) for t in found or self.timers)
+        raise ToolError(f"Nothing is changed yet: ask the user which one to change. Set: {known}"
+                        if found else
+                        f"None that is set is that one; tell the user. Set: {known}")
 
     def tools(self) -> list[Tool]:
         number = {"type": "number"}
         return [
             Tool(
                 "set_timer",
-                # The last line for "make it recurring" and "make the alarm turn on the
-                # lights", for which the model called `rename_timer`, and set nothing.
                 "Set a timer, alarm or reminder. Also for anything to be done later and "
                 "not now ('lights off in 10 seconds', 'play music at 9'): give `command`. "
                 "Give how long, or `at` for a time of day, and `repeat` for one that comes "
-                "back. Set one again at its time to change its days or what it does.",
+                "back. Not to change one that is set.",
                 {
                     "type": "object",
                     "properties": {
@@ -924,22 +1038,31 @@ class Timers:
                 self.cancel_timer,
             ),
             Tool(
-                "rename_timer",
-                # Its name alone: with "another name" only, the model renamed the alarm to
-                # "daily alarm for 8 am" for "make it recurring", and set nothing. Told here to
-                # set it again for the rest, it set the wake up alarm twice, the second time
-                # with its lights: `set_timer` says it, and the refusal (`rename_timer`).
-                "Only give a timer, alarm or reminder another name, one the user said.",
+                "change_timer",
+                # All of it in one tool: with one to rename alone, the model gave the name "8
+                # o'clock alarm" to one to be moved to 8.
+                "Change a timer, alarm or reminder that is set, in any room: when it rings, "
+                "its days, what it does or its name. The rest of it stays as it is.",
                 {
                     "type": "object",
                     "properties": {
                         "name": {"type": "string",
-                                 "description": "Which one, as listed. Leave out if only one "
+                                 "description": "Which one, as listed or as the user said it, "
+                                                "with its room if said. Leave out if only one "
                                                 "is set."},
-                        "new_name": {"type": "string", "description": "What to call it"},
+                        "at": {"type": "string",
+                               "description": "Its new time of day, or day: '8:00', 'Friday'"},
+                        "repeat": {"type": "string",
+                                   "description": "Its new days: 'daily', 'weekdays', "
+                                                  "'monday, thursday', or 'once'"},
+                        "command": {"type": "string",
+                                    "description": "What it is to do as it rings: 'turn on "
+                                                   "the bedroom lights'"},
+                        "new_name": {"type": "string",
+                                     "description": "What to call it, only if the user "
+                                                    "gives it a name"},
                     },
-                    "required": ["new_name"],
                 },
-                self.rename_timer,
+                self.change_timer,
             ),
         ]
