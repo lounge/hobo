@@ -23,23 +23,26 @@ from .day_words import day_name
 from .day_words import heard as day_heard
 from .llm import the_day_asked
 from .timer_words import (
+    ALARM,
     ALARMS,
     ALL_SAID,
     CANCELLING,
     EVERY,
     EVERY_DAY,
+    TIMER,
     TIMERS,
     WEEKDAYS,
     WEEKENDS,
     clock_time,
     instant,
+    name_said,
     on_days,
     one_time_said,
     read_call,
     tidy,
     which,
 )
-from .tools.base import Tool, ToolError, asker, utterance
+from .tools.base import Tool, ToolError, asker, turn_number, utterance
 from .words import DAYS
 
 if TYPE_CHECKING:
@@ -255,6 +258,14 @@ def _date(timer: Timer):
     return datetime.fromtimestamp(timer.due).date()
 
 
+def _not_skipped(when: datetime, timer: Timer) -> datetime:
+    """`when`, a day `timer` comes back on, or the first of its days after it that it does
+    not skip."""
+    while when.date().isoformat() in timer.skip:
+        when = on_days(when, timer.days, when)
+    return when
+
+
 def _parts(seconds: int) -> list[tuple[int, str]]:
     hours, rest = divmod(max(0, seconds), 3600)
     minutes, seconds = divmod(rest, 60)
@@ -304,7 +315,16 @@ class Timers:
         self.morning_summary = False
         self._summed: dict[str, date] = {}
         self._summing: set[asyncio.Task] = set()
+        # Those cancelled in a turn, by the turn (`_turn`): set again in it, one is the same
+        # one set anew (`set_timer`).
+        self._cancelled: tuple[tuple, list[Timer]] = ((), [])
         self._load()
+
+    @staticmethod
+    def _turn() -> tuple:
+        """The turn a tool is called in: of which bindle, which of its turns, and what was
+        said, as Sonos tells one by."""
+        return asker.get(), turn_number.get(), utterance.get()
 
     def busy(self) -> bool:
         """A timer's command is being done, by the model: for `Engine.idle`, so that the
@@ -559,9 +579,7 @@ class Timers:
         if timer.at:
             hour, minute = map(int, timer.at.split(":"))
             last = last.replace(hour=hour, minute=minute)
-        when = on_days(last, timer.days, max(last, after))
-        while when.date().isoformat() in timer.skip:
-            when = on_days(when, timer.days, when)
+        when = _not_skipped(on_days(last, timer.days, max(last, after)), timer)
         timer.due = instant(when)
         # Not one between: "no alarm tomorrow", said again, was to skip it already.
         timer.skip = [day for day in timer.skip if day >= f"{self.now():%Y-%m-%d}"]
@@ -626,16 +644,29 @@ class Timers:
         # are one too many. Not one that comes back on other days: 7 on Mondays and 7 on
         # Thursdays are two. Nor one set by how long: two ten minute timers can be meant.
         # Nor one that rings once on another day: 7 tomorrow and 7 on Saturday are two.
-        replaced = [t for t in self.timers
-                    if at and not t.length and t.bindle == timer.bindle and t.kind == kind
+        # And one cancelled in this turn: to rename an alarm, or give it something to do, the
+        # model cancels it and sets it anew, and its weekdays went as not said to come back.
+        cancelled = self._cancelled[1] if self._cancelled[0] == self._turn() else []
+        # Nor what it is, when nothing said: "call it go to school", of the alarm just set,
+        # was a timer for a time of day, set beside the alarm.
+        unsaid = bool(heard) and kind == "timer" and not (TIMER.search(heard)
+                                                          or ALARM.search(heard))
+        replaced = [t for t in [*self.timers, *cancelled]
+                    if at and not t.length and t.bindle == timer.bindle
+                    and (t.kind == kind or unsaid and t.kind == "alarm")
                     and t.clock() == timer.clock()
-                    and (kind == "alarm" or t.title() == timer.title())
+                    and (t.kind == "alarm" or t.title() == timer.title())
                     and (set(t.days) & set(days or asked.asked_days) if t.days
                          else bool(days) or _date(t) == _date(timer))]
         if replaced:
             # The same one set again keeps its name and what it does, unless given new
             # ones: "make it recurring" lost both, the wakna alarm and its lights.
             old = replaced[0]
+            kind = timer.kind = old.kind
+            # Not a name the model made up of what it does: the "at 7 on with bedroom lights
+            # alarm" of "make the alarm turn on the bedroom lights".
+            if heard and not name_said(timer.name, heard):
+                timer.name = ""
             timer.name = timer.name or old.name
             if not timer.command and old.command:
                 timer.command, dropped = old.command, ""
@@ -645,6 +676,11 @@ class Timers:
                 days, not_again = old.days, ""
                 due = on_days(due, days, now)
                 timer.days, timer.due = days, instant(due)
+            if timer.days and old.skip:
+                # And the days it skips: "no alarm tomorrow", then "call it go to school".
+                timer.skip = list(old.skip)
+                due = _not_skipped(due, timer)
+                timer.due = instant(due)
         # An alarm to ring once, at the time one that comes back rings that day, is not set:
         # both rang, the one after the other had been stopped. Unless it does more than that.
         rings = next((t for t in self.timers
@@ -662,7 +698,7 @@ class Timers:
         if rings:
             return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
                     f"{_day(due, now)} already")
-        if len(self.timers) - len(replaced) >= MAX_TIMERS:
+        if len(self.timers) - len([r for r in replaced if self.has(r)]) >= MAX_TIMERS:
             raise ToolError("Too many timers are set. Ask the user which to cancel first.",
                             final=True)
         self.timers = [t for t in self.timers if not any(t is r for r in replaced)] + [timer]
@@ -752,6 +788,7 @@ class Timers:
         skipping = [t for t in found if day and t.days and one_time_said(heard, t.days)]
         gone = [t for t in found if not any(t is s for s in skipping)]
         self.timers = [t for t in self.timers if not any(t is g for g in gone)]
+        self._cancelled = (self._turn(), gone)
         done = [self._skip(t, day, now) for t in skipping if day]
         self._save()
         if gone:

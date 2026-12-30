@@ -61,7 +61,10 @@ NEW = re.compile(r"^(?:new|another)\b", re.IGNORECASE)
 # What ties something to do to an alarm, to be done as it rings: "then you should start
 # the bedroom lights", "it should turn on the bedroom lights", "to turn on the lights",
 # "when it rings". Without it, "and" joins something to do now (`done_now`).
+# And "the alarm should", as a correction comes: "No, the alarm should turn on the bedroom
+# lights", after "... every weekday and turn on the bedroom lights", was something to do now.
 TIED = re.compile(r"\b(?:then|it(?:'ll| (?:should|will|must|can|has to))|when it|as it|"
+                  r"(?<=\balarm )(?:should|will|must|can|has to|is to)|"
                   r"have it|so it|that (?:will|would|should|turns?|switch(?:es)?|starts?)|"
                   r"to (?:turn|switch|start|put|play|open|dim|set))\b", re.IGNORECASE)
 # What is said to cancel one, around what says which: "cancel the 8 o'clock alarm", "no
@@ -148,6 +151,16 @@ def made_up(command: str, said: str) -> bool:
 
     wanted, heard = words(command), words(said)
     return bool(heard) and 2 * len(wanted & heard) < len(wanted)
+
+
+def name_said(name: str, said: str) -> bool:
+    """Whether each word of `name` (of three letters or more) was said: "go to school" of
+    "rename it to go to school". Not "at 7 on with bedroom lights", which the model made of
+    "make the alarm turn on the bedroom lights", and the alarm rang as."""
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[a-z]{3,}", text.lower()))
+
+    return words(name) <= words(said)
 
 
 # Where another request begins after "remind me ...": "remind me at 6 to call mom, and

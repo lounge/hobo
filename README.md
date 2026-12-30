@@ -50,7 +50,7 @@ The other docs:
 | "Move the music to the living room" | Plays on there and stops in every room it played in; "from the bedroom to ..." moves only the bedroom's. |
 | "Set a pasta timer for ten minutes" | A named timer. With something to do as well, it rings and does it. |
 | "Remind me at seven to call mom" | A reminder. With something to do as well ("... and turn off the lights then"), it chimes, says it and does it; another request after it ("... and set an alarm for 8") is its own. |
-| "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. |
+| "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. "Call it go to school", "make the alarm turn on the bedroom lights": the same alarm, on its days, with the days it skips. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
 | "Set an alarm for 7 and turn on the bedroom lights" | The alarm, and the lights now: "and" alone is for now. "... It should turn on the bedroom lights" ("then", "to turn on", "have it") is the alarm's to do as it rings, and not done now as well. |
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. All of them only when you say "all", "both" or "every". |

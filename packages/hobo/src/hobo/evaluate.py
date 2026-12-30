@@ -16,7 +16,7 @@ from .fakes import FAKE_PHONE
 from .llm import Assistant, Thinking, new_client
 from .memory import Memory
 from .server import home_assistant
-from .timer_words import EVERY_DAY
+from .timer_words import EVERY_DAY, WEEKDAYS
 from .timers import Timer, Timers
 from .tools.base import reason
 
@@ -241,6 +241,12 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [Left(kind="alarm", days=EVERY_DAY, skips="tomorrow")]),
     (("wake me up at 6:30 every day", "skip tomorrow's alarm"),
      [Left(kind="alarm", days=EVERY_DAY, skips="tomorrow")]),
+    # Renamed, or given something to do, it still comes back: the model cancelled it and set
+    # it anew, and it was set once, as not said to come back.
+    (("set an alarm at 7 on weekdays", "call it go to school"),
+     [Left(kind="alarm", name="go to school", days=WEEKDAYS)]),
+    (("set an alarm at 7 on weekdays", "make the alarm turn on the bedroom lights"),
+     [Left(kind="alarm", command="turn on the bedroom lights", days=WEEKDAYS)]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
     # And kept as something to do: a command the model made up is dropped.

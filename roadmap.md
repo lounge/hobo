@@ -2,8 +2,9 @@
 
 Done, tried and dropped, and still to come. Each tool or prompt change costs speed and
 accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full run
-was 145 of 146 with Qwen3.5 35B A3B (MLX), once one day of a recurring alarm could be skipped
-(Done, Timers). The lost case was a pasta timer it gave no name, which passes in other runs.
+was 147 of 148 with Qwen3.5 35B A3B (MLX), once an alarm renamed or given something to do
+kept its days (Done, Timers). The lost case was a pasta timer it gave no name, which passes in
+other runs.
 
 ## Done
 
@@ -80,6 +81,7 @@ was 145 of 146 with Qwen3.5 35B A3B (MLX), once one day of a recurring alarm cou
 - What is tied to an alarm's ringing is not done now as well: "Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom lights and call it a wake up alarm" came with the lights on the alarm and turned on now too, 10 in 10 in `hobo-eval`. By the words (`done_as_it_rings`), a call that acts (`Tool.acts`) is then not made, and the model is told to give it to the alarm if it has not
 - "A new alarm" is not named "new": "set a new alarm for seven tomorrow" rang as the "new for seven tomorrow alarm", and "cancel the new for seven alarm", heard as "new 4-7", found none
 - One day of a recurring alarm skipped ("no alarm tomorrow", "skip Friday's alarm"), and the alarm kept for its other days (`Timer.skip`); of several, the one that rings that day. "No alarm tomorrow" came as `cancel_timer` of "all", and the weekday alarm went for good: the model's "all" now counts only when the user said it (`ALL_SAID`). Two cases in `hobo-eval`
+- An alarm renamed or given something to do is the same alarm, on its days, with the days it skips: the model cancelled it and set it anew, and it was set once, as not said to come back (an alarm cancelled in the turn counts as the one set again, `Timers._cancelled`); "call it go to school", with nothing said of what it is, was a timer set beside it; a name the model made of what it does ("at 7 on with bedroom lights") is not taken (`name_said`). "No, the alarm should turn on the bedroom lights" ties them to its ringing (`TIED`): with the command it answered, they were for now. Two cases in `hobo-eval`
 - An alarm the clocks skip is listed and cancelled by the time it was set for (`Timer.clock`, B13); "the workday alarm" and "the weekday alarm" are the one on weekdays (B18); while a timer's command asks the model, Hobo is not idle, and LM Studio does not reload the model under it (B22); `hobo-eval` notes no timer for a call that set none, and a case the model fails to answer fails alone (B23)
 
 ### Information

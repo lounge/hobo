@@ -31,7 +31,7 @@ from hobo.timers import (
     _days_said,
     doing,
 )
-from hobo.tools.base import ToolError, asker, utterance
+from hobo.tools.base import ToolError, asker, turn_number, utterance
 from hobo_rig import engine as rig_engine
 from hobo_rig import until
 
@@ -1308,6 +1308,58 @@ async def test_no_alarm_tomorrow_skips_that_day_and_keeps_the_alarm(tmp_path):
     utterance.set("")
 
 
+async def test_an_alarm_cancelled_and_set_anew_in_one_turn_keeps_its_days():
+    # As it came: to rename the weekday alarm, and to give it the lights, the model
+    # cancelled it and set it anew, and each time it was set once, as not said to come back.
+    timers, _ = _timers(now=_at(16, 18))  # Wednesday evening
+    asker.set("Bedroom")
+    turn_number.set(1)
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    turn_number.set(2)
+    utterance.set("No alarm tomorrow.")
+    await timers.cancel_timer("weekday alarm")
+    turn_number.set(3)
+    utterance.set("Rename the alarm alarm to Yes, go to school.")
+    assert await timers.cancel_timer("weekday alarm") == "OK: cancelled alarm on weekdays"
+    assert await timers.set_timer(at="7:00 AM", name="go to school", repeat="weekdays") == (
+        "OK: go to school alarm set for 07:00 on weekdays, first on Friday, in place of the "
+        "alarm on weekdays set for that time")
+    [alarm] = timers.timers
+    # And still not tomorrow.
+    assert (alarm.name, alarm.days, alarm.skip) == ("go to school", WEEKDAYS, ["2026-12-17"])
+    assert alarm.due == _at(18, 7).timestamp()
+    turn_number.set(4)
+    utterance.set("Make the go to school alarm turn on the bedroom lights.")
+    await timers.cancel_timer("go to school")
+    said = await timers.set_timer(at="7:00 AM", name="go to school", repeat="weekdays",
+                                  command="turn on the bedroom lights")
+    assert NOT_AGAIN not in said
+    [alarm] = timers.timers
+    assert (alarm.command, alarm.days) == ("turn on the bedroom lights", WEEKDAYS)
+    # Named anew with nothing said of what it is, it is still the alarm, and not a timer set
+    # beside it; and not given a name the model made of what it does.
+    turn_number.set(5)
+    utterance.set("call it school run")
+    await timers.set_timer(at="7:00", name="school run", repeat="weekdays")
+    utterance.set("make the alarm turn off the kitchen lights too")
+    await timers.set_timer(at="7:00", name="alarm at 7 on weekdays with kitchen lights",
+                           repeat="weekdays", command="turn off the kitchen lights")
+    [alarm] = timers.timers
+    assert (alarm.kind, alarm.name, alarm.days) == ("alarm", "school run", WEEKDAYS)
+    # Cancelled in a turn before, it is gone: one set now is a new one, said as it is.
+    turn_number.set(6)
+    utterance.set("cancel the school run alarm")
+    await timers.cancel_timer("school run")
+    turn_number.set(7)
+    utterance.set("set an alarm for 7")
+    await timers.set_timer(at="7", repeat="weekdays")
+    assert [(t.name, t.days, t.command) for t in timers.timers] == [("", [], "")]
+    utterance.set("")
+    turn_number.set(0)
+    asker.set("")
+
+
 async def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin_for_a_skip_too():
     timers, _ = _timers(now=_at(18, 1))  # Friday, at one at night
     utterance.set("wake me at 7 on weekdays")
@@ -1573,6 +1625,11 @@ SEVEN, EIGHT = {"at": "7:00"}, {"at": "8:00"}
     ("set an alarm for 7 to turn on the bedroom lights", SEVEN, False),
     ("set an alarm for 7 and have it turn on the bedroom lights", SEVEN, False),
     ("set an alarm for 7, turn on the bedroom lights and call it wake up", SEVEN, False),
+    # And the answer that put it right, which comes with what it answers: as it came, the
+    # lights were still for now.
+    (("Set a recurring go-to-school alarm at 8 o'clock every weekday and turn on the bedroom "
+      "lights. No, the alarm should turn on the bedroom lights."),
+     {**EIGHT, "repeat": "weekdays"}, False),
 ])
 async def test_what_is_said_with_and_alone_is_to_be_done_now_not_as_it_rings(heard, call, now):
     timers, _ = _timers()
@@ -1592,6 +1649,7 @@ async def test_what_is_said_with_and_alone_is_to_be_done_now_not_as_it_rings(hea
     ("Set an alarm for 7 o'clock. It should turn on the bedroom lights.", True),
     ("set an alarm for 7 to turn on the bedroom lights and play some jazz", True),
     ("wake me up at 7 and then turn on the lights", True),
+    ("The go-to-school alarm should turn on the bedroom lights.", True),
     # "And" alone is something to do now (`done_now`), and so is what is said before the
     # alarm, or joined to it by "and" before what ties the rest to it.
     ("set an alarm for 7 and turn on the bedroom lights", False),
