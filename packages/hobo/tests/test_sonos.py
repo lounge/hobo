@@ -879,6 +879,73 @@ async def test_a_speaker_given_a_new_address_is_found_there_by_the_command_that_
     assert "a Sonos speaker did not answer" in caplog.text
 
 
+async def test_every_room_is_every_room_when_a_speaker_has_moved():
+    # "Pause the music everywhere" was done "in every room", with the kitchen's playing on.
+    s, network = _found_later()
+    s.speakers[2].state = "PLAYING"
+    kitchen = _moved(s, network, "Kitchen")
+    assert await s.sonos_control("pause", "everywhere") == (
+        "OK: done in every room (music paused in Kitchen; music paused in Living Room)")
+    assert network.looks == 1 and kitchen in s.speakers
+    assert kitchen.log == [("pause", "Kitchen"), ("pause", "Living Room")]
+
+
+async def test_a_volume_changed_in_every_room_is_changed_once_when_a_speaker_has_moved():
+    s, network = _found_later()
+    _moved(s, network, "Living Room")  # the last of them
+    assert await s.sonos_volume(room="all", change=10) == (
+        "OK: Bedroom volume 30, Kitchen volume 30, Living Room volume 30")
+
+
+async def test_a_volume_changed_in_rooms_that_play_together_is_changed_once():
+    # The rooms done before the one that did not answer were turned up again with it.
+    s, network = _found_later()
+    _all_together(s)
+    _moved(s, network, "Living Room")
+    room("", "Turn it up by ten.")
+    said = await s.sonos_volume(change=10)
+    assert said == "OK: Bedroom volume 30, Kitchen volume 30, Living Room volume 30"
+
+
+async def test_a_room_that_no_look_finds_is_said_of_every_room():
+    s, network = _found_later()
+    s.speakers[1].__class__ = Moved
+    network.answering = [x for x in s.speakers if x.player_name != "Kitchen"]
+    s.speakers[2].state = "PLAYING"
+    assert await s.sonos_control("pause", "everywhere") == (
+        "Done only in part: music paused in Living Room. NOT done in Kitchen (did not answer).")
+    assert network.looks == 1
+
+
+async def test_a_room_that_does_not_answer_is_said_when_nothing_else_plays(sonos):
+    _away(sonos.speakers[1])
+    assert await sonos.sonos_control("pause", "everywhere") == (
+        "Nothing was playing in the rooms that answer. NOT done in Kitchen (did not answer).")
+
+
+async def test_music_on_a_speaker_that_has_moved_is_found_with_no_room_said():
+    s, network = _found_later()
+    _moved(s, network, "Kitchen")
+    room("", "Pause the music.")
+    assert await s.sonos_control("pause") == "OK: music paused in Kitchen"
+
+
+async def test_two_rooms_asked_for_at_once_are_both_found_where_they_have_moved_to():
+    # The router started again: the second was not looked for, as the first just had been.
+    s, network = _found_later()
+    s.speakers[2].state = "PLAYING"
+    _moved(s, network, "Kitchen")
+    found = network.answering
+    _moved(s, network, "Living Room")
+    network.answering = [next((y for y in found if y.player_name == x.player_name
+                               and not isinstance(y, Moved)), x) for x in network.answering]
+    room("", "Pause the kitchen and the living room.")
+    assert await asyncio.gather(s.sonos_control("pause", "kitchen"),
+                                s.sonos_control("pause", "living room")) == [
+        "OK: music paused in Kitchen", "OK: music paused in Living Room"]
+    assert network.looks == 1
+
+
 async def test_a_numbered_room_is_not_the_room_without_the_number():
     log: list = []
     s = Sonos([FakeSpeaker("Bedroom 2", log), FakeSpeaker("Kitchen", log)], favorites=[])

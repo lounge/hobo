@@ -17,6 +17,7 @@ import math
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import requests
 
@@ -120,6 +121,11 @@ class NotAnswering(ToolError):
     """A speaker did not answer: it may be at another address now (`Sonos._call`)."""
 
 
+class SomeAway(NotAnswering):
+    """The same, of one among others, which can be done without if it is not found: raised
+    before anything is done to them (`Sonos._without`)."""
+
+
 class Sonos(Finding, Queueing):
     """The Sonos tools offered to the LLM. `speakers` are soco.SoCo objects."""
 
@@ -134,6 +140,7 @@ class Sonos(Finding, Queueing):
         # pretend home or test finds the real speakers.
         self._find_speakers = find_speakers or list
         self._looked_at = -math.inf
+        self._looking = asyncio.Lock()  # one look at a time
         # Told, on the event loop, once the speakers have been looked for again and some
         # found: the home then offers the model their rooms as they are now.
         self.found: Callable[[], Awaitable[None]] | None = None
@@ -176,16 +183,28 @@ class Sonos(Finding, Queueing):
         if self.spotify is None:
             self.spotify = SpotifyLibrary.connect(self.speakers[0])
 
-    async def look_again(self, asked: bool = False) -> bool:
+    async def look_again(self, asked: bool = False, known: list | None = None) -> bool:
         """Look for the speakers again: those that answer are the ones there are now, any
         plugged in or woken since among them, each at the address it has now. If none
         answers, those known are kept: a multicast missed is no proof that they are gone.
         True if the speakers are other than they were.
 
-        `asked`: for a room that no speaker known is in, and so not within
-        LOOK_ASKED_EVERY_S of the last look."""
-        if asked and time.monotonic() - self._looked_at < LOOK_ASKED_EVERY_S:
-            return False
+        `asked`: for a room that no speaker known is in, or a speaker that did not answer,
+        and so not within LOOK_ASKED_EVERY_S of the last look. `known`: the speakers as they
+        were when it was missed. Another look may have found others since: of two rooms
+        paused in one breath, each at a new address, the second was not looked for, as the
+        first just had been, and failed."""
+        async with self._looking:
+            if known is not None and self.speakers != known:
+                return True
+            if asked and self._looked_lately():
+                return False
+            return await self._look()
+
+    def _looked_lately(self) -> bool:
+        return time.monotonic() - self._looked_at < LOOK_ASKED_EVERY_S
+
+    async def _look(self) -> bool:
         self._looked_at = time.monotonic()
         try:
             found = await asyncio.to_thread(self._find_speakers)
@@ -257,7 +276,7 @@ class Sonos(Finding, Queueing):
             home = self._home()
             if home and start:
                 return home
-            states = self._states()
+            states, away = self._states()
             mine = states.get(self._group_of(home), (None, None))[1] if home else None
             for wanted in ("PLAYING", "PAUSED_PLAYBACK")[bool(home and resume):]:
                 if mine == wanted:
@@ -268,6 +287,7 @@ class Sonos(Finding, Queueing):
                 if matching:
                     break
             else:
+                self._without(away)  # the music may be on there
                 if home:  # no music anywhere: theirs is the room to say so of
                     return home
             raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
@@ -279,16 +299,41 @@ class Sonos(Finding, Queueing):
     def _names(self) -> str:
         return ", ".join(_name_of(s) for s in self.speakers)
 
-    def _coordinators(self) -> list:
-        """One speaker for each set of rooms playing together, of those that answer."""
-        found = {}
-        for s in self.speakers:
+    @staticmethod
+    def _ask_each[T](speakers: list, ask: Callable[[Any], T]
+                     ) -> tuple[list[tuple[Any, T]], list[str]]:
+        """What `ask` gives for each speaker that answers, and the names of those that do
+        not. The one way every speaker is asked, so that one that is away neither keeps the
+        rest from being asked nor goes unsaid: "pause the music everywhere" was done "in
+        every room" with one that did not answer playing on."""
+        answers, away = [], []
+        for s in speakers:
             try:
-                leader = s.group.coordinator
-                found.setdefault(leader.uid, leader)
-            except Exception as e:  # noqa: BLE001 - as in `_group_of`
+                answers.append((s, ask(s)))
+            except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
                 log.debug("%r does not answer: %s", s, e)
-        return list(found.values())
+                away.append(_name_of(s))
+        return answers, away
+
+    def _without(self, away: list[str]) -> None:
+        """Go on without the speakers in `away`, unless they have not been looked for lately:
+        then they are, and the command is run again (`_call`). So to be called before the
+        command does anything."""
+        if away and not self._looked_lately():
+            raise SomeAway(f"Sonos error: {' and '.join(away)} did not answer")
+
+    def _every_room(self, missed: list[str]) -> list:
+        """The speakers that answer, for a command for them all. Into `missed`, which the
+        command keeps from one run to the next, go the names of those that do not, also of
+        one that a look then left out."""
+        # Its volume too, which is asked of the speaker itself: its group, SoCo may give from
+        # memory.
+        answers, away = self._ask_each(self.speakers, lambda s: (s.group.coordinator, s.volume))
+        here = [s for s, _ in answers]
+        names = {_name_of(s) for s in here}
+        missed[:] = [name for name in dict.fromkeys([*missed, *away]) if name not in names]
+        self._without(away)
+        return here
 
     @staticmethod
     def _group_of(speaker) -> str | None:
@@ -300,20 +345,20 @@ class Sonos(Finding, Queueing):
             log.debug("%r does not answer: %s", speaker, e)
             return None
 
-    def _states(self) -> dict[str, tuple]:
+    def _states(self) -> tuple[dict[str, tuple], list[str]]:
         """What each set of rooms is doing: its coordinator and transport state, by the
-        coordinator's uid. Those that do not answer are left out: one speaker that is
-        away must not stop "pause the music" finding the music in all the others."""
+        coordinator's uid. And the names of those that do not answer, which are left out:
+        one speaker that is away must not stop "pause the music" finding the music in all
+        the others."""
         states: dict[str, tuple] = {}
-        for s in self.speakers:
-            uid = self._group_of(s)
-            if uid is None or uid in states:
-                continue
-            try:
-                states[uid] = (s.group.coordinator, self._state(s))
-            except Exception as e:  # noqa: BLE001 - as in `_group_of`
-                log.debug("%r does not answer: %s", s, e)
-        return states
+
+        def ask(s) -> None:
+            leader = s.group.coordinator
+            if leader.uid not in states:
+                states[leader.uid] = (leader, self._state(s))
+
+        _, away = self._ask_each(self.speakers, ask)
+        return states, away
 
     @staticmethod
     def _state(speaker) -> str:
@@ -328,7 +373,8 @@ class Sonos(Finding, Queueing):
         if everywhere(room):
             if action == "play":
                 raise ToolError("Say which room to start the music in, or what to play.")
-            return await self._call(lambda: self._control_everywhere(action))
+            missed: list[str] = []
+            return await self._call(lambda: self._control_everywhere(action, missed))
 
         def run() -> str:
             named = self._named(room)  # asks the speakers their names: not on the event loop
@@ -339,12 +385,15 @@ class Sonos(Finding, Queueing):
 
         return await self._call(run)
 
-    def _control_everywhere(self, action: str) -> str:
+    def _control_everywhere(self, action: str, missed: list[str]) -> str:
         """`action` in every set of rooms that answers; pause only where music plays. One
-        that fails is said beside those done: the rest are still done, and the model is
-        not to think nothing was."""
-        done, failed = [], []
-        for leader in self._coordinators():
+        that fails, or does not answer (`missed`), is said beside those done: the rest are
+        still done, and the model is not to think nothing was."""
+        answers, away = self._ask_each(self._every_room(missed), lambda s: s.group.coordinator)
+        failed = [f"{name} (did not answer)" for name in [*missed, *away]]
+        leaders = {leader.uid: leader for _, leader in answers}
+        done, unanswered = [], len(failed)
+        for leader in leaders.values():
             try:
                 if action != "pause" or self._state(leader) == "PLAYING":
                     done.append(self._control(action, leader).removeprefix("OK: "))
@@ -352,6 +401,9 @@ class Sonos(Finding, Queueing):
                 log.warning("%s in %s failed: %s", action, _name_of(leader), e)
                 failed.append(f"{_name_of(leader)} ({e})")
         if failed and not done:
+            if leaders and len(failed) == unanswered:
+                return ("Nothing was playing in the rooms that answer. NOT done in "
+                        f"{'; '.join(failed)}.")
             raise ToolError(f"NOT done in any room: {'; '.join(failed)}", final=True)
         if failed:
             return f"Done only in part: {'; '.join(done)}. NOT done in {'; '.join(failed)}."
@@ -452,9 +504,16 @@ class Sonos(Finding, Queueing):
             raise ToolError("Give either level (0-100) or change (e.g. +10 or -10).")
         all_rooms = everywhere(room)
 
+        missed: list[str] = []
+        wanted: dict[str, int] = {}  # by uid, for a run after a speaker was looked for
+
         def set_on(s) -> str:
-            new = level if level is not None else s.volume + change
-            s.volume = max(0, min(100, new))
+            # What it is to be, worked out once: run again, "turn it up by 10" was 20 in the
+            # rooms done before the one that did not answer.
+            if s.uid not in wanted:
+                wanted[s.uid] = max(0, min(100, level if level is not None
+                                           else s.volume + change))
+            s.volume = wanted[s.uid]
             return f"{s.player_name} volume {s.volume}"
 
         def run() -> str:
@@ -465,13 +524,8 @@ class Sonos(Finding, Queueing):
                 return "OK: " + ", ".join(
                     set_on(s) for s in ([speaker] if named else _rooms(speaker.group)))
             # Every room: one that does not answer is said, and the others still are set.
-            done, away = [], []
-            for s in self.speakers:
-                try:
-                    done.append(set_on(s))
-                except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
-                    log.warning("could not set the volume in %s: %s", _name_of(s), e)
-                    away.append(_name_of(s))
+            answers, away = self._ask_each(self._every_room(missed), set_on)
+            done, away = [said for _, said in answers], [*missed, *away]
             if not done:
                 raise ToolError("NOT done: no Sonos speaker answers.", final=True)
             return ("OK: " if not away else "Done only in part: ") + ", ".join(done) + (
@@ -496,6 +550,7 @@ class Sonos(Finding, Queueing):
         earlier, mine = self._together(name, room)
         first = await asyncio.shield(earlier) if earlier else None
         started: list[tuple] = []  # where it was started, and what: for `mine`
+        missed: list[str] = []
 
         def run() -> str:
             if first:
@@ -517,7 +572,7 @@ class Sonos(Finding, Queueing):
             tracks = self._first_tracks(found) if isinstance(found, Item) else None
             alone = ""
             if everywhere(room):
-                speaker, away = self._group_everywhere()
+                speaker, away = self._group_everywhere(missed)
                 # The speaker may not report its new rooms yet.
                 alone = "all rooms" + (f" but {' and '.join(away)}, which did not answer"
                                        if away else "")
@@ -553,23 +608,23 @@ class Sonos(Finding, Queueing):
             mine.set_result(started[0] if started else None)
         return answer
 
-    def _group_everywhere(self) -> tuple[object, list[str]]:
+    def _group_everywhere(self, missed: list[str]) -> tuple[Any, list[str]]:
         """Every room in one set, which the others join the first that answers in, and the
         rooms that did not answer. An unplugged one must not keep the music from the rest:
         it kept it from every room."""
-        leader, away = None, []
-        for s in self.speakers:
-            try:
-                if leader is None:
-                    leader = s.group.coordinator
-                elif s.group.coordinator.uid != leader.uid:
-                    s.join(leader)
-            except Exception as e:  # noqa: BLE001 - SoCo raises many unrelated types
-                log.warning("%s left out of all rooms: %s", _name_of(s), e)
-                away.append(_name_of(s))
+        leader: Any = None
+
+        def join(s) -> None:
+            nonlocal leader
+            if leader is None:
+                leader = s.group.coordinator
+            elif s.group.coordinator.uid != leader.uid:
+                s.join(leader)
+
+        _, away = self._ask_each(self._every_room(missed), join)
         if leader is None:
             raise ToolError("NOT started: no Sonos speaker answers.", final=True)
-        return leader, away
+        return leader, [*missed, *away]
 
     def _together(self, name: str, room: str | None
                   ) -> tuple[asyncio.Future | None, asyncio.Future | None]:
@@ -711,6 +766,8 @@ class Sonos(Finding, Queueing):
             # playing?" said only of that room, where nothing was.
             named = self._named(room)  # asks the speakers their names: not on the event loop
             speakers = [self._speaker(named)] if named else self.speakers
+            if not named:
+                self._without(self._ask_each(speakers, self._state)[1])
             parts = []
             for s in speakers:
                 try:
@@ -759,15 +816,18 @@ class Sonos(Finding, Queueing):
     async def _call(self, fn) -> str:
         """Run `fn`, which asks the speakers, in a thread. For a room that no speaker known
         is in, or a speaker that did not answer, the speakers are looked for, and `fn` is run
-        again if they have changed. It raises the first before it has done anything to them,
-        and the second at the first thing asked of that speaker, which did none of it; what
-        it asked of the others before is asked again as it was, of the rooms they are in
-        now. One whose address had changed failed every command until the speakers were
-        next looked for, up to `devices.SONOS_AGAIN_S` later."""
+        again if they have changed, or can be done without (`SomeAway`). It raises the first
+        and the last before it has done anything to them, and `NotAnswering` at the first
+        thing asked of that speaker, which may have done it all the same if it was only slow
+        to say so; what `fn` asked of the others before is asked again as it was, of the
+        rooms they are in now. One whose address had changed failed every command until the
+        speakers were next looked for, up to `devices.SONOS_AGAIN_S` later."""
+        known = self.speakers
         try:
             return await self._in_thread(fn)
-        except (NoSuchRoom, NotAnswering):
-            if not await self.look_again(asked=True):
+        except (NoSuchRoom, NotAnswering) as e:
+            changed = await self.look_again(asked=True, known=known)
+            if not changed and not isinstance(e, SomeAway):
                 raise
         return await self._in_thread(fn)
 

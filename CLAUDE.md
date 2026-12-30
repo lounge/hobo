@@ -124,7 +124,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `lights.py` is one interface over Hue and Plejd (`PartlyDone` when one system fails).
     `sonos.py` is the speakers, `sonos_music.py` finding what was asked for on Spotify and
     in the favourites (`Finding`), `sonos_queue.py` what is queued on them,
-    `sonos_words.py` which room and genre were said. `info.py` is the time, the weather
+    `sonos_words.py` which room and genre were said. Every speaker is asked through
+    `Sonos._ask_each`, and a command for every room starts from `_every_room`, so that one
+    that does not answer is looked for, and said. `info.py` is the time, the weather
     (`weather.py`), the news and Wikipedia (`news.py`) and sums (`sums.py`), fetched by
     `web.py` (`http_get`, from public addresses alone). `base.py` has the shared helpers:
     `whole_number` for a number the model may pass as `"40%"`, `cap` for text cut to a
