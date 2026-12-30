@@ -276,6 +276,13 @@ async def test_what_is_said_after_cancelling_an_alarm_is_done():
     assert AS_IT_RINGS not in [c.result for c in turn.calls]
 
 
+async def test_quotes_as_a_phone_types_them_are_the_plain_ones_to_every_rule():
+    client = ModelServer([_chunk("Quiet.")])
+    assistant, _ = _assistant(client)
+    await assistant.ask("What\u2019s my day like?")
+    assert "What's my day like? (" in _said(client.requests[0])[-1]  # told what is meant
+
+
 async def test_errors_are_reported_to_the_model_not_raised():
     client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"garage","on":true}', "a"),

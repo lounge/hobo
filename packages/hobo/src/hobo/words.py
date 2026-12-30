@@ -39,6 +39,17 @@ def in_words(n: int) -> str:
     return _TENS[tens] + (f"-{_ONES[ones]}" if ones else "")
 
 
+def straight(text: str) -> str:
+    """`text` with the quotes and apostrophes a phone types made the plain ones, as Whisper
+    writes them and every rule has them: "What\u2019s my day like?", sent from an iPhone, was
+    no question about the day to any of them."""
+    return text.translate(_QUOTES)
+
+
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'",
+                         "\u201c": '"', "\u201d": '"', "\u201e": '"'})
+
+
 def squash(s: str) -> str:
     """`s` as letters and digits alone, for comparing what was said with a name however
     it was spaced or written: "Living-room" is "livingroom", "Kök" is "kök"."""

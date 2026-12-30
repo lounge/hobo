@@ -97,8 +97,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     reads a call to `set_timer` into what was asked for (`Asked`) before anything is set;
     `day_words.py` the day said ("tomorrow", "friday", "the 3rd") for timers, the calendar
     and the weather alike, with "tomorrow" before `SMALL_HOURS` the day about to begin.
-    `words.py` is what they are all made of: `squash` and `plain` to compare by, `DAYS`,
-    `WEEKDAY`, and the numbers said as words (`NUMBERS`, `NUMBER_WORDS`).
+    `words.py` is what they are all made of: `straight`, by which `Assistant.ask` takes a
+    phone's curly quotes for plain ones, once for every rule; `squash` and `plain` to
+    compare by, `DAYS`, `WEEKDAY`, and the numbers said as words (`NUMBERS`, `NUMBER_WORDS`).
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
     and starts each tool as soon as its arguments are complete; one turn at a time
     (`_asking`), whose `Answer` is the reply and what came of it (`number`, the turn's).

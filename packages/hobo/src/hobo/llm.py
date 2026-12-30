@@ -35,6 +35,7 @@ from .memory import Memory
 from .timer_words import done_as_it_rings
 from .tools import base
 from .tools.base import Tool, ToolError, say
+from .words import straight
 
 log = logging.getLogger(__name__)
 
@@ -522,6 +523,7 @@ class Assistant:
         (`Engine.assistant_for`), and a turn of the connection before may still be
         ending when the next one's first begins: two at once would write the history
         in turns."""
+        text = straight(text)  # once, for the rules, the tools and the model alike
         async with self._asking:
             tokens: list[tuple[ContextVar[Any], Token[Any]]] = [
                 (base.asker, base.asker.set(asker)), (base.shown, base.shown.set(shown))]
