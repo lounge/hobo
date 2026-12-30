@@ -3,14 +3,16 @@ it (`update` in `protocol`). `firmware/tests/test_firmware.py` has a board under
 one, and give one up."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
+import ssl
 import struct
 
 import pytest
 import websockets
-from hobo import firmware
+from hobo import firmware, server, tls
 from hobo.firmware import (
     APP_AT,
     APP_MAGIC,
@@ -147,8 +149,8 @@ async def _fetch(port: int, path: str) -> tuple[int, bytes]:
 async def test_a_board_is_told_to_update_and_fetches_it_from_hobo(build):
     build.write_bytes(_image("v2"))
     hobo = engine(firmware=Firmware(build))
-    async with listen(hobo, "127.0.0.1", 0) as server:
-        port = server.sockets[0].getsockname()[1]
+    async with listen(hobo, "127.0.0.1", 0) as srv:
+        port = srv.sockets[0].getsockname()[1]
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
             await ws.send(encode(Msg.HELLO, id="kitchen", firmware=_runs("v1"), machine=MACHINE))
             assert json.loads(await ws.recv()) == {"type": "ready"}
@@ -162,6 +164,40 @@ async def test_a_board_is_told_to_update_and_fetches_it_from_hobo(build):
             assert json.loads(await ws.recv()) == {"type": "ready"}
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(ws.recv(), 0.3)
+
+
+@pytest.mark.parametrize("encrypted", [False, True], ids=["plain", "tls"])
+async def test_a_board_slower_than_an_opening_gets_all_its_firmware(
+        build, tmp_path, monkeypatch, encrypted):
+    # A board writes it to its flash as it comes. The answer to a WebSocket's opening was cut
+    # off after 10 s, and so was what was left to send as the connection closed.
+    monkeypatch.setattr(server, "OPENING_S", 0.3)
+    image = _image("v2", code=bytes(8_000_000))  # more than this machine's sockets hold
+    build.write_bytes(image)
+    secure = tls.server_context(tmp_path, ["localhost"]) if encrypted else None
+    trust = (ssl.create_default_context(cafile=str(tmp_path / tls.CA_FILE))
+             if encrypted else None)
+    offered = Firmware(build)
+    path = offered.offer("kitchen", _runs("v1"), MACHINE)
+    async with listen(engine(firmware=offered), "127.0.0.1", 0, secure) as srv:
+        port = srv.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("localhost", port, ssl=trust, limit=4096)
+        writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+        await reader.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(1)
+        assert len(await reader.readexactly(len(image))) == len(image)
+        writer.close()
+
+
+async def test_a_connection_that_does_not_open_is_closed(monkeypatch):
+    monkeypatch.setattr(server, "OPENING_S", 0.2)
+    async with listen(engine(), "127.0.0.1", 0) as srv:
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", srv.sockets[0].getsockname()[1])
+        async with asyncio.timeout(5):
+            with contextlib.suppress(ConnectionError):
+                assert await reader.read() == b""
+        writer.close()
 
 
 def test_an_offer_that_never_reached_the_board_is_made_again(build, caplog):

@@ -12,6 +12,7 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+from typing import Any
 
 from protocol import Msg, decode, encode
 from websockets.asyncio.server import ServerConnection
@@ -53,6 +54,11 @@ FULL_SAID_EVERY_S = 60.0
 # board's can be (`board.MOST`): anyone who reaches the port may say one as long as a
 # picture, which went whole into the log and the 200 lines the dashboard keeps.
 SHOWN_ID = 63
+# How long a connection has to become a WebSocket, and to close: websockets' own defaults.
+OPENING_S = 10.0
+# And one that fetches firmware, to take it all: it is sent as the answer to that opening,
+# and a board, which writes 1.4 MB to its flash as it comes, had it cut off after 10 s.
+FETCHING_S = 120.0
 # Before a job that runs for as long as Hobo does is started again, once it has failed.
 RESTART_S = 10.0
 
@@ -389,13 +395,36 @@ def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None =
     import websockets
 
     door = Door(engine.cfg.server, own_tokens, engine.turned_away)
+    # Over TLS, what is still to be sent as a connection closes is dropped after this: the
+    # end of the firmware.
+    closing: dict[str, Any] = {"ssl_shutdown_timeout": FETCHING_S} if secure else {}
     # A bindle sends no Origin header; a browser always does, and lets any web page
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
     return websockets.serve(lambda ws: handle(ws, engine, door, rooms), host, port,
                             max_size=2**22, origins=[None], ssl=secure,
+                            create_connection=Connection, open_timeout=None,  # `Connection`'s
+                            **closing,
                             process_request=lambda connection, request: _firmware_fetched(
                                 engine, connection, request))
+
+
+class Connection(ServerConnection):
+    """One whose opening may be given longer, on its own: websockets has one time for all of
+    them, and those that reach the port and say nothing are not to stay as long as a board
+    fetching its firmware."""
+
+    opening: asyncio.Timeout | None = None
+
+    async def handshake(self, *args, **kwargs) -> None:
+        async with asyncio.timeout(OPENING_S) as self.opening:
+            await super().handshake(*args, **kwargs)
+
+    def give(self, seconds: float) -> None:
+        """Let the answer to the opening take this long to be sent, and the client to go."""
+        if self.opening:
+            self.opening.reschedule(asyncio.get_running_loop().time() + seconds)
+        self.close_timeout = seconds
 
 
 def _firmware_fetched(engine: Engine, connection: ServerConnection,
@@ -407,6 +436,8 @@ def _firmware_fetched(engine: Engine, connection: ServerConnection,
     data = engine.firmware.fetch(request.path) if engine.firmware else None
     if data is None:
         return connection.respond(HTTPStatus.NOT_FOUND, "No firmware here.\n")
+    if isinstance(connection, Connection):  # as `listen` makes them all
+        connection.give(FETCHING_S)
     response = connection.respond(HTTPStatus.OK, "")
     del response.headers["Content-Type"], response.headers["Content-Length"]
     response.headers["Content-Type"] = "application/octet-stream"
