@@ -1060,16 +1060,6 @@
                 }
             }
         ],
-        "./packages/hobo/src/hobo/timers.py": [
-            {
-                "code": "reportOptionalCall",
-                "range": {
-                    "startColumn": 24,
-                    "endColumn": 45,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./packages/hobo/src/hobo/tls.py": [
             {
                 "code": "reportOperatorIssue",

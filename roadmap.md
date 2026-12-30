@@ -63,6 +63,7 @@ which passes in other runs.
 - Commands for later ("turn off the lights in ten minutes"), and alarms that do something as they ring
 - Timers and alarms ring until "stop" (or `ring_times`), reminders chime; each sound can be your own WAV
 - Said on the bindle they were set from, once it is free, alongside other bindles' timers
+- After the first alarm of a morning, the day's events and the weather, from an assistant of its own asked for what the home has (`Timers._good_morning`, `the_day_asked`); once a morning, whichever alarm it follows; `[timers] morning_summary`. Asked for plainly ("what's my day like?", "the morning summary", "... tomorrow"), the model is asked the same (`asks_about_the_day`): asked to "run the morning summary", it told the time, the weather and the news, and nothing of the calendar
 - Right across clock changes and a sleeping Mac
 - The model's odd calls taken as meant (`at: Sunday`, 19 hours for "at seven"); commands it made up dropped, and it is told
 - A 24-hour clock (`[timers] clock`): "wake me at 7" said at noon is the morning
@@ -264,7 +265,7 @@ Most prompt rewordings that fixed one case broke another.
 ### iCloud
 
 - Move or remove an event by voice ("no, Saturday", "cancel the dentist")
-- Say what is coming unasked: a warning before an event, the day's events after the morning alarm
+- Say what is coming unasked: a warning before an event
 - Emails: what is new, and from whom, said in brief first
 - Messages: read them, and say one that comes in the room ("Anna says ..."); Messages' database needs Full Disk Access
 - Reminders in Apple's lists ("add milk to the shopping list"): not over CalDAV since iOS 13, so through EventKit on the Mac

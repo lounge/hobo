@@ -141,7 +141,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `connect_home`. Much of it corrects the model's calls from what was said
     (`timer_words.py`); the cases are in `test_timers.py`. `reach` (from `Engine`) gives
     it the bindles to ring on and the assistants that do a timer's command
-    (`_ring_on_bindles`, `_do`), as `bindles.py`'s `Bindle`, which the camera and the
+    (`_ring_on_bindles`, `_do`), and sum the morning up after its first alarm
+    (`_good_morning`, worded by `llm.the_day_asked`, as a plain "what's my day like?" is:
+    `asks_about_the_day`), as `bindles.py`'s `Bindle`, which the camera and the
     intercom are given too. A timer keeps the clock time it was set for (`Timer.at`,
     `Timer.clock`): a repeating one goes by it, not by when it last rang. `Timers.shown` is
     what the dashboard shows of them, as `Chat.shown` is of the Telegram chat.

@@ -316,6 +316,27 @@ def asks_to_look(text: str) -> bool:
     return bool(LOOKS.search(plain(text)))
 
 
+# What plainly asks what the day holds, as it is told after the first alarm of a morning:
+# "what's my day like?", "how does my day look tomorrow?", "the morning summary". Not left
+# to the model, which was asked to "run the morning summary" and told the time, the weather
+# and the news, and nothing of the calendar. Not "how was my day", nor a question about the
+# calendar alone ("what's on today?"), which is the model's.
+THE_DAY = re.compile(
+    r"\b(whats|what is|what will|hows|how is|how will|what does|how does) my day\b"
+    r"|\b(morning|daily|day) (summary|summery|briefing|brief|rundown|overview)\b"
+    r"|\b(summary|rundown|overview) of (my|the) day\b"
+    r"|\b(summarize|summarise|brief me on) (my|the) day\b")
+
+
+def asks_about_the_day(text: str) -> str:
+    """The day what was said plainly asks about, "today" or "tomorrow", as it is told after
+    the first alarm of a morning; "" if it does not."""
+    said = plain(text)
+    if not THE_DAY.search(said):
+        return ""
+    return "tomorrow" if re.search(r"\btomorrow\b", said) else "today"
+
+
 # A picture the user sent from the phone, pointed at: "what was in the photo I sent?",
 # "I sent you a picture, what is it?", "the image on Telegram". Looked at in place of a
 # camera's, from any bindle (`Vision.look`), and looked at without the model deciding when

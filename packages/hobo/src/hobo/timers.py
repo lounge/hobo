@@ -14,11 +14,12 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import set_aside, write_private
+from .llm import the_day_asked
 from .timer_words import (
     ALARMS,
     CANCELLING,
@@ -38,7 +39,7 @@ from .words import DAYS
 
 if TYPE_CHECKING:
     from .bindles import Bindles
-    from .llm import Assistant
+    from .llm import Answer, Assistant
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,9 @@ MISSED_S = 3600
 # set to do once a second.
 RETRY_S = 60.0
 KINDS = ("timer", "alarm", "reminder", "command")
+# An alarm set for before this hour is a morning's, after which the day is summed up
+# (`Timers._good_morning`), with `[timers] morning_summary`.
+MORNING_ENDS = 12
 
 # Set while the command of a timer that ran out is carried out (`Timers._do`). Nothing
 # can be set for later then: "start a timer for three seconds", kept as the command of
@@ -268,6 +272,13 @@ class Timers:
         self._unrung: dict[Timer, float] = {}
         self._connected = 0  # how many times a bindle has connected (`retry`)
         self._doing = 0  # the commands being done now, each asking the model (`busy`)
+        # The day's events and the weather, said after the first alarm of a morning
+        # (`_good_morning`): set from `[timers] morning_summary` by `build_engine`, and off
+        # for timers of their own, as a test's are. The day each bindle was last told
+        # them, and the tasks that tell them.
+        self.morning_summary = False
+        self._summed: dict[str, date] = {}
+        self._summing: set[asyncio.Task] = set()
         self._load()
 
     def busy(self) -> bool:
@@ -334,7 +345,8 @@ class Timers:
     async def _ring_on_bindles(self, timer: Timer) -> bool:
         """Say that a timer has run out: on the bindle it was set from, or if that one
         is away on another, rather than not at all. False if none is connected."""
-        session = self._sessions.get(timer.bindle) or next(iter(self._sessions.values()), None)
+        name = timer.bindle if timer.bindle in self._sessions else next(iter(self._sessions), "")
+        session = self._sessions.get(name)
         if timer.kind == "command":
             # Done whether a bindle is there or not, and without a word: the lights
             # going out says it. Only what could not be done is said.
@@ -348,9 +360,45 @@ class Timers:
         # there to ring on: the lights would come on with nobody woken. Once only: one that
         # could not be said is rung again, and does not do it again.
         failed = await self._do_once(timer) if timer.command else ""
-        return await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
-                                      lambda: self.has(timer),
-                                      sound=timer.sound, failed=bool(failed))
+        heard = await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
+                                       lambda: self.has(timer),
+                                       sound=timer.sound, failed=bool(failed))
+        if heard:
+            self._good_morning(timer, name)
+        return heard
+
+    def _good_morning(self, timer: Timer, bindle: str) -> None:
+        """After the first alarm of a morning heard on `bindle`, say there what the day
+        holds (`_sum_up`), in a task of its own: the alarm is over, and is set for its next
+        day meanwhile. Once a morning, whichever alarm it follows: one set ten minutes after
+        another is for the person who slept on."""
+        when = datetime.fromtimestamp(timer.due)
+        if not self.morning_summary or timer.kind != "alarm" or when.hour >= MORNING_ENDS:
+            return
+        if self._summed.get(bindle) == when.date():
+            return
+        self._summed[bindle] = when.date()
+        task = asyncio.create_task(self._sum_up(bindle))
+        self._summing.add(task)
+        task.add_done_callback(self._summing.discard)
+
+    async def _sum_up(self, bindle: str) -> None:
+        """Say on `bindle`, unasked, the day's events and the weather, as far as the home has
+        them: an assistant of its own is asked for them (`the_day_asked`), and its reply is
+        said after the chime once the bindle is free. "Stop" ends it, as it does a reply."""
+        try:
+            assistant = self._assistant()
+            asked = the_day_asked(assistant.tools)
+            if not asked:
+                return  # neither a calendar nor the weather: nothing to tell of the day
+            turn = await self._ask(assistant, f"Good morning! {asked}", bindle)
+            session = self._sessions.get(bindle)  # the newer connection, if it came back
+            if session is None or not turn.reply:
+                return
+            log.info("[%s] the morning summed up: %r", bindle, turn.reply)
+            await session.announce(turn.reply, failed=any(not c.ok for c in turn.calls))
+        except Exception:  # the model server is away, for one: the alarm has rung all the same
+            log.exception("[%s] could not sum the morning up", bindle)
 
     async def _do_once(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, if it has not been for this time it
@@ -359,29 +407,39 @@ class Timers:
             self.did(timer, await self._do(timer))
         return timer.failed
 
-    async def _do(self, timer: Timer) -> str:
-        """Carry out the command a timer was set with, as if it were said now. Returns
-        what to tell the user if it could not be done, and "" if it was."""
-        could_not = f"I could not {timer.command}, as you asked me to do now."
+    def _assistant(self) -> Assistant:
+        """An assistant made as `reach` says, for what a timer does: the bindles are rung on
+        only once it has."""
+        assert self._new_assistant is not None
+        return self._new_assistant()
+
+    async def _ask(self, assistant: Assistant, said: str, bindle: str) -> Answer:
+        """Ask `assistant`, one of its own, `said` as if it were said on `bindle` now: it is
+        no part of any bindle's conversation. "Turn off the lights in ten minutes" still
+        means those of the room it was said in, which only the bindle knows: one that has
+        gone leaves it unsaid."""
         # A timer set from here would be the command putting itself off for ever, so
         # `set_timer` refuses while this is on.
         on = doing.set(True)
         self._doing += 1
         try:
-            # By an assistant of its own: it is no part of any bindle's conversation.
-            # "Turn off the lights in ten minutes" still means those of the room it was
-            # said in, which only the bindle knows: one that has gone leaves it unsaid.
-            assistant = self._new_assistant()
-            session = self._sessions.get(timer.bindle)
+            session = self._sessions.get(bindle)
             if session and session.room:
                 assistant.room = session.room
-            turn = await assistant.ask(timer.command, asker=timer.bindle)
-        except Exception:  # the model server is away, for one
-            log.exception("could not '%s', set for now", timer.command)
-            return could_not
+            return await assistant.ask(said, asker=bindle)
         finally:
             doing.reset(on)
             self._doing -= 1
+
+    async def _do(self, timer: Timer) -> str:
+        """Carry out the command a timer was set with, as if it were said now. Returns
+        what to tell the user if it could not be done, and "" if it was."""
+        could_not = f"I could not {timer.command}, as you asked me to do now."
+        try:
+            turn = await self._ask(self._assistant(), timer.command, timer.bindle)
+        except Exception:  # the model server is away, for one
+            log.exception("could not '%s', set for now", timer.command)
+            return could_not
         done = [call.name for call in turn.calls if call.ok]
         # Nor does one that got set all the same count as the command done.
         if done and len(done) == len(turn.calls) and "set_timer" not in done:
@@ -437,7 +495,7 @@ class Timers:
                     await asyncio.wait_for(self._changed.wait(),
                                            min(*ahead, LOOK_EVERY_S) if ahead else None)
         finally:
-            for task in ringing.values():
+            for task in [*ringing.values(), *self._summing]:
                 task.cancel()
 
     async def _ring(self, timer: Timer) -> None:

@@ -25,6 +25,7 @@ from hobo.llm import (
     Thinking,
     new_client,
     part_of_day,
+    the_day_asked,
     with_the_hour,
 )
 from hobo.memory import Memory
@@ -1361,6 +1362,32 @@ async def test_the_model_is_told_the_part_of_the_day_with_a_greeting_and_only_th
         'Hello. (It is morning now: greet me with "Good morning".)',
         "turn off the kitchen lights"]
     assert "morning" not in client.requests[1]["messages"][0]["content"]  # nor in the prompt
+
+
+async def test_what_the_day_holds_asked_plainly_is_told_as_after_a_morning_alarm():
+    # As it was asked: the model told the time, the weather and the news, and nothing of the
+    # calendar. The pretend home has both.
+    client = ModelServer(*[[_chunk("Done.")] for _ in range(4)])
+    assistant, _ = _assistant(client)
+    await assistant.ask("Run the morning summary.")
+    await assistant.ask("What does my day look like tomorrow?")
+    # More than that is the model's to read; and so is a question about the calendar alone.
+    await assistant.ask("What's my day like, and turn off the kitchen lights")
+    await assistant.ask("What's on today?")
+    assert _said(client.requests[3]) == [
+        f"Run the morning summary. ({the_day_asked(assistant.tools)})",
+        f"What does my day look like tomorrow? ({the_day_asked(assistant.tools, 'tomorrow')})",
+        "What's my day like, and turn off the kitchen lights", "What's on today?"]
+
+
+def test_the_day_is_asked_for_by_what_the_home_has():
+    assert the_day_asked(["calendar_events", "get_weather"]) == (
+        "Tell me what is on my calendar today and what the weather will be today, in two or "
+        "three short sentences, and end there: no question and no offer.")
+    assert "calendar" not in the_day_asked(["get_weather"], "tomorrow")
+    assert "tomorrow" in the_day_asked(["get_weather"], "tomorrow")
+    # Neither: what was said is asked as it is.
+    assert the_day_asked(["set_lights"]) == ""
 
 
 async def test_a_command_said_again_is_asked_of_the_model_anew():

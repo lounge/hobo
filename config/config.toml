@@ -136,6 +136,8 @@ chime = true            # the sound before a reminder is said: two soft notes. f
                         # the words; or the path of a WAV file (16-bit) to play in its place
 clock = 24              # "at 7" is 07:00 and "at 19" 19:00. 12: "at 7" is whichever seven
                         # comes first. "7 pm" and "in the evening" are understood either way
+morning_summary = true  # after the first alarm of a morning, the day's events and the
+                        # weather. false: the alarm alone
 
 [icloud]
 # The calendar. `uv run hobo-icloud-setup` asks for the Apple ID and a password made for

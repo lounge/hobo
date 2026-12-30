@@ -6,9 +6,11 @@ import re
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
+from typing import cast
 
 import pytest
 from hobo.fakes import fake_timers
+from hobo.llm import DAY_PARTS, the_day_asked
 from hobo.pipeline import Session
 from hobo.timer_words import (
     EVERY_DAY,
@@ -557,9 +559,9 @@ async def test_a_named_timer_with_something_to_do_still_rings():
         ["turn off the kitchen lights"], ["ring"], "Your pasta timer is done.")
 
 
-def _doing(reply="Done.", calls=None, error=None):
-    """An engine whose assistants note what they are asked, and a bindle's session that
-    notes what it is to say."""
+def _doing(reply="Done.", calls=None, error=None, tools=()):
+    """An engine whose assistants, with `tools` by name, note what they are asked, and a
+    bindle's session that notes what it is to say."""
     asked, announced = [], []
     calls = [NS(name="set_lights", ok=True)] if calls is None else calls
 
@@ -571,11 +573,11 @@ def _doing(reply="Done.", calls=None, error=None):
             raise error
         return NS(reply=reply, calls=list(calls))
 
-    engine = rig_engine(new_assistant=lambda: assistants.append(NS(ask=ask, room=""))
-                        or assistants[-1], timers=Timers())
+    engine = rig_engine(new_assistant=lambda: assistants.append(
+        NS(ask=ask, room="", tools=dict.fromkeys(tools))) or assistants[-1], timers=Timers())
     engine.assistants = assistants
 
-    async def announce(text, wanted, sound="chime", failed=False):
+    async def announce(text, wanted=lambda: True, sound="chime", failed=False):
         announced.append(text)
         session.failed.append(failed)
         return True
@@ -1270,6 +1272,84 @@ async def test_what_an_alarm_could_not_do_is_said_after_it():
     assert announced == [
         "This is your alarm. I could not turn on the lights, as you asked me to do now."]
     assert session.failed == [True]
+
+
+MORNING_TOOLS = [name for name, _ in DAY_PARTS]
+SUMMED_UP = "Good morning! The dentist is at nine, and it will be sunny all day."
+
+
+def _morning(**doing_parts):
+    """`_doing`'s timers, with the morning summed up after an alarm, and what they ask and
+    say on the bedroom's bindle."""
+    engine, asked, announced, session = _doing(**{"reply": SUMMED_UP, "tools": MORNING_TOOLS,
+                                                  **doing_parts})
+    timers = engine.timers
+    assert timers
+    timers.morning_summary = True
+    engine.sessions["bedroom"] = cast(Session, session)
+    return timers, asked, announced, session
+
+
+async def _rung(timers: Timers, timer: Timer) -> bool:
+    """Ring `timer`, and wait for what is said after it."""
+    assert timers.ring
+    rang = await timers.ring(timer)
+    await asyncio.gather(*timers._summing)
+    return rang
+
+
+async def test_the_first_alarm_of_a_morning_heard_is_followed_by_what_the_day_holds():
+    timers, asked, announced, session = _morning()
+    assert await _rung(timers, Timer(_at(17, 7).timestamp(), "bedroom", name="wake up",
+                                     kind="alarm")) is True
+    # Asked of an assistant of its own, on the bindle it rang on, and said there after it.
+    assert asked == [(f"Good morning! {the_day_asked(MORNING_TOOLS)}", "bedroom")]
+    assert announced == ["This is your wake up alarm.", SUMMED_UP]
+    assert session.failed == [False, False]
+    # Once a morning: the alarm ten minutes later, for one who slept on, is the alarm alone.
+    await _rung(timers, Timer(_at(17, 7, 10).timestamp(), "bedroom", kind="alarm"))
+    assert len(asked) == 1 and announced[2:] == ["This is your alarm."]
+    await _rung(timers, Timer(_at(18, 7).timestamp(), "bedroom", kind="alarm"))
+    assert len(asked) == 2 and announced[3:] == ["This is your alarm.", SUMMED_UP]
+
+
+@pytest.mark.parametrize("timer, parts", [
+    # An afternoon's alarm, a timer and a reminder are no morning's.
+    (Timer(_at(17, 14).timestamp(), "bedroom", kind="alarm"), {}),
+    (Timer(_at(17, 7).timestamp(), "bedroom", name="tea", length=300, kind="timer"), {}),
+    (Timer(_at(17, 7).timestamp(), "bedroom", reminder="call mom", kind="reminder"), {}),
+    # Nor is there anything to tell of the day without the calendar or the weather.
+    (Timer(_at(17, 7).timestamp(), "bedroom", kind="alarm"), {"tools": ["set_lights"]})])
+async def test_what_is_not_followed_by_the_day(timer, parts):
+    timers, asked, announced, _ = _morning(**parts)
+    await _rung(timers, timer)
+    assert asked == [] and announced == [timer.announcement()]
+
+
+async def test_the_day_is_not_told_with_the_summary_off_nor_after_an_alarm_unheard():
+    timers, asked, _, session = _morning()
+    timers.morning_summary = False
+    await _rung(timers, Timer(_at(17, 7).timestamp(), "bedroom", kind="alarm"))
+    assert asked == []
+    timers.morning_summary = True
+
+    async def gone(text, wanted=lambda: True, sound="chime", failed=False):
+        return False  # the bindle went away before it was said
+
+    session.announce = gone
+    await _rung(timers, Timer(_at(17, 7).timestamp(), "bedroom", kind="alarm"))
+    assert asked == []
+
+
+async def test_what_the_day_holds_says_what_could_not_be_read_and_a_model_away_says_nothing(
+        caplog):
+    timers, _, announced, session = _morning(calls=[NS(name="calendar_events", ok=False)])
+    await _rung(timers, Timer(_at(17, 7).timestamp(), "bedroom", kind="alarm"))
+    assert announced[1] == SUMMED_UP and session.failed == [False, True]  # amber on a board
+    timers, _, announced, _ = _morning(error=ConnectionError("the model server is away"))
+    await _rung(timers, Timer(_at(17, 7).timestamp(), "bedroom", kind="alarm"))
+    # The alarm has rung all the same.
+    assert announced == ["This is your alarm."] and "could not sum the morning up" in caplog.text
 
 
 @pytest.mark.parametrize("said", ["the wake up alarm", "wake up", "Wake-up alarm",

@@ -130,6 +130,9 @@ class TimersConfig:
     # in Europe shows them. 12: "at 7" is whichever seven comes first, and an alarm that
     # comes back is in the morning. "7 pm" and "in the evening" are understood either way.
     clock: int = 24
+    # After the first alarm of a morning (one set for before noon), once it is heard, the
+    # day's events and the weather are said on that bindle, as far as Hobo has them.
+    morning_summary: bool = True
 
 
 @dataclass

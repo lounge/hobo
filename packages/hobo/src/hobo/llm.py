@@ -13,7 +13,7 @@ import random
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +22,7 @@ from typing import Any
 from .config import ConversationConfig, LLMConfig
 from .heard import (
     asks_about_sent,
+    asks_about_the_day,
     asks_for_a_picture,
     asks_one_thing,
     asks_to_look,
@@ -107,6 +108,23 @@ SENT_PICTURE = "I've sent the picture to your phone."
 # A greeting and nothing else, which says nothing of the time of day: "Hello.", "Hi there,
 # Hobo." Not "good morning", which says it, nor "hello, turn on the lights".
 GREETING = re.compile(r"(hello|hi|hey|hiya|howdy|greetings)( there)?( hobo)?", re.IGNORECASE)
+# What the day holds, of what the home has: the calendar and the weather, each by the tool
+# that tells it (`the_day_asked`).
+DAY_PARTS = (("calendar_events", "what is on my calendar"),
+             ("get_weather", "what the weather will be"))
+
+
+def the_day_asked(tools: Container[str], day: str = "today") -> str:
+    """What a model with `tools` is asked, to tell what `day` holds: after the first alarm
+    of a morning (`Timers._good_morning`), and when the user plainly asks
+    (`asks_about_the_day`). "" if it has neither the calendar nor the weather. Its reply
+    ends there: after an alarm nothing is listened for, and a question or an offer of more
+    would go unanswered."""
+    parts = [f"{part} {day}" for name, part in DAY_PARTS if name in tools]
+    if not parts:
+        return ""
+    return (f"Tell me {' and '.join(parts)}, in two or three short sentences, and end there: "
+            "no question and no offer.")
 
 
 def part_of_day(now: datetime) -> str:
@@ -539,6 +557,10 @@ class Assistant:
         was_rude = self.rude
         self._before, self._used = self._used, 0
         heard = with_the_hour(text, self.now())
+        if (day := asks_about_the_day(text)) and asks_one_thing(text) and (
+                asked := the_day_asked(self.tools, day)):
+            # Told what is meant, as after a morning's first alarm: see `asks_about_the_day`.
+            heard = f"{text} ({asked})"
         self.history.append({"role": "user", "content": heard})
         try:
             # Done here when it is all that was asked. One with more to it is the

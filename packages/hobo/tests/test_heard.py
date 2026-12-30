@@ -172,3 +172,20 @@ def test_a_picture_asked_to_be_taken_and_sent(text, asks):
     from hobo.heard import asks_for_a_picture
 
     assert asks_for_a_picture(text) == asks
+
+
+@pytest.mark.parametrize("text, day", [
+    # As it was asked: the model told the time, the weather and the news, and nothing of the
+    # calendar.
+    ("Run the morning summary.", "today"),
+    ("What's my day like?", "today"), ("What does my day look like tomorrow?", "tomorrow"),
+    ("How's my day looking?", "today"), ("Give me my daily briefing", "today"),
+    ("Hobo, summary of the day please", "today"), ("What will my day be like tomorrow", "tomorrow"),
+    # The past, the calendar alone, and the day it is, are the model's.
+    ("How was my day?", ""), ("What's on today?", ""), ("What day is it?", ""),
+    ("My day was long.", ""),
+])
+def test_what_plainly_asks_what_the_day_holds(text, day):
+    from hobo.heard import asks_about_the_day
+
+    assert asks_about_the_day(text) == day
