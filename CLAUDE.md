@@ -72,7 +72,7 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **`hobo`**: the server.
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes
     its place, and closes the old `Session` (its turn stopped as at "stop"; the old
-    connection is left open). `build_engine` loads the models and the home once; each
+    connection is left open, and a command on it refused, saying why: `_replaced`). `build_engine` loads the models and the home once; each
     connection gets a `Session`. `home_assistant` makes every assistant, each bindle's, each
     timer command's and `hobo-eval`'s, so that what is scored is what runs. `Door` lets a
     bindle in by its own token (`[bindles]`) or Hobo's, slowly after a wrong one, and holds

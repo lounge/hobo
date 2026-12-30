@@ -16,6 +16,10 @@ is: it would be turned away every time.
 A turn:  bindle `wake` + audio  ->  Hobo `listening_end`, `transcript`,
 then `speak_start` + audio + `speak_end`, or `idle` if there is nothing to say.
 
+A bindle whose `id` a newer connection has taken (it came back before its old connection
+was found to have gone, or it is another of that name) is not served on the old one: a
+`wake` there is answered with `error`, saying so, and `idle`.
+
 A turn that breaks off on Hobo's side (the model server is down) is told with `error`,
 and then said as a reply is, in Hobo's own voice ("Something went wrong."), with
 `failed` set on its `speak_end`: after what had been sent of the reply, with no

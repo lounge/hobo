@@ -194,6 +194,15 @@ CASES = (
         Becomes("idle"),
     )),
     Case("a turn that broke off says so", _BROKE_OFF),
+    # As a bindle whose name a newer connection has taken is answered (`server._replaced`):
+    # the turn is over at once, and failed.
+    Case("a command refused is over, and failed", (
+        *_HEARD,
+        hobo(Msg.ERROR, message="another bindle connected as 'kitchen': give each its own id",
+             turn=TURN),
+        hobo(Msg.IDLE, turn=TURN),
+        Becomes("idle"), Shows("trouble"),
+    )),
     Case("what is said unasked", _UNASKED),
     # Said to have failed once, not again at the end of what is said unasked after it, which
     # answers no command: a board did, amber, after a timer that rang well.

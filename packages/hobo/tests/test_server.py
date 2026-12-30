@@ -14,6 +14,7 @@ from hobo import server, tls
 from hobo.config import Config, ConfigError, bindle_token, bindle_tokens
 from hobo.devices import fake_home
 from hobo.llm import Assistant
+from hobo.pipeline import Phase
 from hobo.server import MOST_UNKNOWN, Door, handle, listen
 from hobo_rig import ModelServer, chunk
 from hobo_rig import engine as rig_engine
@@ -285,6 +286,35 @@ async def test_a_second_bindle_of_the_same_name_is_said_to_need_its_own(caplog):
     await asyncio.gather(first, second, return_exceptions=True)
 
 
+async def test_a_bindle_whose_name_another_has_taken_is_told_so_as_it_is_used(caplog):
+    # Its commands ran on its closed session, in the same conversation as the newer one's,
+    # and only Hobo's log said so.
+    engine = _engine()
+    async with listen(engine, "127.0.0.1", 0) as srv:
+        url = f"ws://127.0.0.1:{srv.sockets[0].getsockname()[1]}"
+        async with websockets.connect(url) as old, websockets.connect(url) as new:
+            sessions = []
+            for ws in (old, new):
+                await ws.send(encode(Msg.HELLO, id="kitchen"))
+                assert json.loads(await ws.recv()) == {"type": "ready"}
+                sessions.append(engine.sessions["kitchen"])
+            await old.send(encode(Msg.WAKE, turn=1))
+            await old.send(b"pcm")
+            await old.send(encode(Msg.WAKE))  # an older bindle's, numbering none
+            async with asyncio.timeout(2):
+                told = [json.loads(await old.recv()) for _ in range(4)]
+            # Neither listens for a command.
+            assert [s.phase for s in sessions] == [Phase.IDLE, Phase.IDLE]
+    assert told == [
+        {"type": "error", "message": "another bindle connected as 'kitchen': give each its "
+                                     "own id", "turn": 1},
+        {"type": "idle", "turn": 1},
+        {"type": "error", "message": "another bindle connected as 'kitchen': give each its "
+                                     "own id"},
+        {"type": "idle"}]
+    assert "refused" in caplog.text
+
+
 class Speaks(StaysOpen):
     """Stays connected, and keeps the audio Hobo sends it as it is."""
 
@@ -495,7 +525,7 @@ async def test_a_bindle_says_which_model_it_wakes_with(monkeypatch):
 
 async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
     got = []
-    session = NS(close=lambda: asyncio.sleep(0), on_audio=None,
+    session = NS(close=lambda: asyncio.sleep(0), closed=False, on_audio=None,
                  on_image=lambda picture, failed="": got.append((picture, failed)))
     made = []
     monkeypatch.setattr(server, "Session", lambda engine, send, name, **has: made.append(
@@ -510,7 +540,7 @@ async def test_a_picture_a_bindle_sends_reaches_its_session(monkeypatch):
 
 async def test_what_a_bindle_says_it_has_played_reaches_its_session(monkeypatch):
     got = []
-    session = NS(close=lambda: asyncio.sleep(0),
+    session = NS(close=lambda: asyncio.sleep(0), closed=False,
                  on_played=lambda left, done=False, turn=None: got.append((left, done, turn)))
     made = []
     monkeypatch.setattr(server, "Session", lambda engine, send, name, **has: made.append(

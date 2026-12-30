@@ -220,6 +220,9 @@ async def handle(ws, engine: Engine, door: Door | None = None,
     image_next = False  # the next binary frame is the picture an `image` announced
     try:
         async for message in ws:
+            if session.closed:  # a newer connection of its name has taken its place
+                await _replaced(ws, name, message)
+                continue
             if isinstance(message, bytes):
                 if image_next:
                     # Not audio, whatever the microphone stream is doing.
@@ -256,6 +259,29 @@ async def handle(ws, engine: Engine, door: Door | None = None,
             del engine.sessions[name]
         await session.close()
         log.info("[%s] disconnected", name)
+
+
+async def _replaced(ws, name: str, message: str | bytes) -> None:
+    """Answer what comes on a connection whose place a newer one of its name has taken: a
+    command is refused, saying why, as a turn that broke off (`error`, then `idle`), and the
+    rest let pass. Its turns ran on its closed session, beside the new one's in the same
+    conversation, unseen on the dashboard; only Hobo's log said there were two. Now that
+    bindle's own log says what to do, and its lights that the turn failed."""
+    if isinstance(message, bytes):
+        return
+    try:
+        kind, data = decode(message)
+    except ValueError:
+        return
+    if kind is not Msg.WAKE:
+        return
+    log.warning("[%s] a command on a connection a newer one of its name replaced: refused",
+                name)
+    turn = data.get("turn")
+    fields = {"turn": turn} if isinstance(turn, int) else {}
+    await ws.send(encode(Msg.ERROR, message=f"another bindle connected as {name!r}: give "
+                                             "each its own id", **fields))
+    await ws.send(encode(Msg.IDLE, **fields))
 
 
 def home_assistant(cfg: Config, home: Home, client, memory: Memory,
