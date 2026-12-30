@@ -9,7 +9,8 @@ the Mac bindle's microWakeWord model, is to hear the first. Its log says what it
 boards of a test run side by side, each against a Hobo of its own.
 
 Skipped without ESP-IDF and its QEMU (`firmware/README.md`). It builds the firmware first,
-which takes minutes the first time and a second or two after."""
+which takes minutes the first time and a second or two after. `-m "not qemu"` leaves these
+out."""
 
 import asyncio
 import contextlib
@@ -58,7 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qemu  # firmware/qemu.py, beside the firmware it runs
 
 # A build for QEMU, the first test's, takes minutes; each board's turns another.
-pytestmark = [pytest.mark.skipif(bool(qemu.missing()), reason=qemu.missing()),
+pytestmark = [pytest.mark.qemu, pytest.mark.skipif(bool(qemu.missing()), reason=qemu.missing()),
               pytest.mark.timeout(1800)]
 
 COMMAND = (qemu.HERE / "main" / "command.pcm").read_bytes()

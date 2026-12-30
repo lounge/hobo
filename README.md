@@ -389,6 +389,7 @@ unasked meanwhile. A recording at another rate is refused with how to make one: 
 
 ```sh
 uv run pytest                           # no hardware or network; the firmware's test where ESP-IDF is
+uv run pytest -m "not qemu"             # without the firmware under QEMU: a minute, not three
 uv run ruff check
 uv run hobo-eval --model A --model B    # compare models on sample commands; --rude for rude mode
 ```

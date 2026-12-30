@@ -29,6 +29,7 @@ testpaths = ["packages", "firmware/tests"]
 # A test that hangs fails, saying where it waits, in place of holding up the run until CI
 # gives up on it. The firmware under QEMU takes longer (its own `pytestmark`).
 timeout = 60
+markers = ["qemu: runs the firmware under QEMU, most of the time a whole run takes"]
 
 [tool.ruff]
 line-length = 100

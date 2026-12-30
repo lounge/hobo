@@ -187,7 +187,7 @@ against the Mac bindle's features value for value.
 `uv run pytest` runs it where ESP-IDF and its QEMU are installed, and skips it elsewhere.
 It builds the firmware first: minutes the first time, a second or two after. A change to
 the protocol, or to what Hobo asks of a bindle, that the firmware does not follow fails
-here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
+here, not on a board. `uv run pytest -m "not qemu"` leaves it out. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
 
 Four more need no QEMU, and take a second or two:
 

@@ -10,7 +10,8 @@ A uv workspace on Python 3.12, with one virtual environment at the root.
 
 ```sh
 uv sync
-uv run pytest                                        # ~30 s, no hardware or network
+uv run pytest -m "not qemu"                          # ~50 s, no hardware or network
+uv run pytest                                        # with the firmware under QEMU, ~3 min
 uv run pytest packages/hobo/tests/test_llm.py -k rude_mode
 uv run ruff check                                    # line length 100
 uv run basedpyright                                  # standard mode, against its baseline
