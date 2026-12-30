@@ -95,14 +95,15 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     logs what fails once nobody waits for it. A turn that fails sends `error`, then
     says `BROKE_OFF` in Hobo's own voice (`_say_broke_off`), after `resume` if held.
   - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `own_voice`,
-    `declines`, `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...), for
-    `pipeline.py` and `llm.py`; `timer_words.py` the same for timers, where `read_call`
-    reads a call to `set_timer` into what was asked for (`Asked`) before anything is set;
-    `day_words.py` the day said ("tomorrow", "friday", "the 3rd") for timers, the calendar
-    and the weather alike, with "tomorrow" before `SMALL_HOURS` the day about to begin.
-    `words.py` is what they are all made of: `straight`, by which `Assistant.ask` takes a
-    phone's curly quotes for plain ones, once for every rule; `squash` and `plain` to
-    compare by, `DAYS`, `WEEKDAY`, and the numbers said as words (`NUMBERS`, `NUMBER_WORDS`).
+    `declines`, `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...)
+    and what of a reply is left unsaid (`without_offer`), for `pipeline.py` and `llm.py`;
+    `timer_words.py` the same for timers, where `read_call` reads a call to `set_timer` into
+    what was asked for (`Asked`) before anything is set; `day_words.py` the day said
+    ("tomorrow", "friday", "the 3rd") for timers, the calendar and the weather alike, with
+    "tomorrow" before `SMALL_HOURS` the day about to begin. `words.py` is what they are all
+    made of: `straight`, by which `Assistant.ask` takes a phone's curly quotes for plain
+    ones, once for every rule; `squash` and `plain` to compare by, `DAYS`, `WEEKDAY`, and
+    the numbers said as words (`NUMBERS`, `NUMBER_WORDS`).
   - `llm.py`: `Assistant` holds the conversation and the system prompt, streams the reply,
     and starts each tool as soon as its arguments are complete; one turn at a time
     (`_asking`), whose `Answer` is the reply and what came of it (`number`, the turn's).

@@ -468,3 +468,58 @@ def awaits_answer(reply: str) -> bool:
         return False
     questions = re.findall(r"[^.!?]*\w[^.!?]*\?", reply)
     return not (questions and OFFERS.fullmatch(bare(questions[-1])))
+
+
+# How a closing offer that asks nothing begins, in bare words: "Let me know if you need
+# anything else." In a long conversation every reply came to end with one, as the model
+# copied those before, and a "yes" to it was a command that meant nothing. Not every "let
+# me know": "let me know which room" and "let me know if you mean the bedroom" are to be
+# answered.
+_WISH = ("you need", "you want", "you would like", "youd like", "you have", "theres",
+         "there is", "there are", "i can", "anything")
+CLOSINGS = tuple(f"{lead}let me know {when} {wish}" for lead in ("", "just ", "please ")
+                 for when in ("if", "when", "whenever") for wish in _WISH) + (
+    "feel free to ask", "feel free to let me know")
+# The same the other way round, an offer only by how it ends: "If you need anything else,
+# just let me know."
+IF_SO = tuple(f"if {wish}" for wish in _WISH)
+SAY_SO = re.compile(r".*\b(let me know|just ask|feel free to ask)")
+# A choice between things named is a question still: "... if you want the lamp or the
+# spots."
+CHOICE = re.compile(r"(?!.*\b(anything|something|else|other|more|help)\b).*\bor\b.*")
+_SENTENCE = re.compile(r"[.!?][\"')]*\s+|\n+\s*")
+
+
+def _offers(sentence: str) -> bool:
+    said = bare(sentence)
+    if "?" in sentence or CHOICE.fullmatch(said):
+        return False
+    return said.startswith(CLOSINGS) or bool(said.startswith(IF_SO) and SAY_SO.fullmatch(said))
+
+
+def _may_offer(written: str) -> bool:
+    """Whether a sentence that begins with `written` can still turn out to be an offer."""
+    said = bare(written)
+    return any(said.startswith(start) or start.startswith(said) for start in CLOSINGS + IF_SO)
+
+
+def without_offer(reply: str, whole: bool = True) -> str:
+    """`reply` without the offers of more it closes with (`CLOSINGS`). One that is nothing
+    else is left as it is: silence is no answer. One followed by more is no closing.
+
+    With `whole` False, of a reply still being written: as much of it as can be said
+    already, without a last sentence that may be such an offer. Said, it could not be taken
+    back. More of the reply never makes this less."""
+    starts = [0, *(m.end() for m in _SENTENCE.finditer(reply))]
+    end = len(reply)
+    for start in reversed(starts):
+        sentence = reply[start:end]
+        if not sentence.strip():
+            continue
+        unfinished = not whole and end == len(reply) and start == starts[-1]
+        if not (_may_offer(sentence) if unfinished else _offers(sentence)):
+            break
+        end = start
+    if whole:
+        return reply[:end].rstrip() if end < len(reply) and reply[:end].strip() else reply
+    return reply[:end]

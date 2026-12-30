@@ -30,6 +30,7 @@ from .heard import (
     awaits_answer,
     bare,
     leaves_rude,
+    without_offer,
 )
 from .memory import Memory
 from .timer_words import done_as_it_rings
@@ -897,6 +898,7 @@ class Assistant:
             # asked to say it again rudely (`_reword`).
             unheard = self.rude
             content = turn.partial = ""
+            written = ""  # all the model wrote, with an offer it may close with
             # Tool calls being streamed, by index: each an `id`, `name` and `arguments`, and
             # the `result` once its tool is done.
             pending: dict[int, dict] = {}
@@ -933,8 +935,11 @@ class Assistant:
                         thinking_from = thinking_from or now
                         thought = now - thinking_from
                     text = speakable(delta.content or "")
+                    written += text
                     if text and not unheard:
-                        content = hear(text, content)
+                        # A closing offer ("Let me know if ...") is held back.
+                        if more := without_offer(written, whole=False)[len(content):]:
+                            content = hear(more, content)
                     elif text:
                         content += text
                         if not groan and not pending and content.strip():
@@ -958,6 +963,15 @@ class Assistant:
                         if tc.function and tc.function.arguments:
                             call["arguments"] += tc.function.arguments
                 self.thinking.saw(self.cfg.model, thinking_from is not None, thought)
+                # Neither said nor kept: with one in the conversation, the model closes
+                # each reply after it with another.
+                closed = without_offer(written)
+                if unheard:
+                    content = closed
+                elif more := closed[len(content):]:
+                    content = hear(more, content)
+                else:
+                    content = closed  # without the space before the offer, said already
                 for index in pending:
                     if index not in running:
                         # The one thing asked for, with nothing said before it: a tool

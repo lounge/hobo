@@ -38,6 +38,7 @@ was 150 of 150 with Qwen3.5 35B A3B (MLX), once a timer, alarm or reminder could
 - A bindle goes by its machine's name; a wrong token stops it with a message
 - Encrypted beyond its machine: `wss://` and HTTPS, under Hobo's own authority, which vouches for home names only
 - The reply is all that was said, not the model's last round alone: what was said before a tool was called ("Let me check the kitchen.") was missing from the Telegram chat's answer, the dashboard and `turns.jsonl`
+- A closing offer ("Let me know if you need anything else.") is neither said nor kept in the conversation (`without_offer`): in a long one every reply came to end with one, inviting a "yes" that means nothing
 
 ### Home
 
@@ -237,7 +238,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ### Talking
 
-- In a long conversation each reply ends with an offer ("Let me know if ..."), inviting a "yes" that means nothing
 - Remember things without being asked
 - Unknown rooms: "lights in the garage" is answered "already on" without a tool call. A prompt line fixes it but costs two music commands; try a larger model
 - Rude mode: a sigh that sounds like one (a WAV); the command after a long reply is sometimes slow to its tool (0.9 to 1.5 s, 0.4 usual)

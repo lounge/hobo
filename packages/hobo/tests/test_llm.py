@@ -11,7 +11,7 @@ import pytest
 from hobo.config import ConversationConfig, LLMConfig
 from hobo.devices import fake_home
 from hobo.fakes import FAKE_PHONE
-from hobo.heard import asks_to_look, asks_to_send, awaits_answer, leaves_rude
+from hobo.heard import asks_to_look, asks_to_send, awaits_answer, leaves_rude, without_offer
 from hobo.llm import (
     AS_IT_RINGS,
     GROANS,
@@ -897,6 +897,68 @@ async def test_a_command_after_an_offer_of_more_is_heard_alone():
     for said in ("Turn off the bedroom light.", "Okay.", "Play music."):
         await assistant.ask(said)
     assert heard == ["Turn off the bedroom light.", "Play music."]
+
+
+@pytest.mark.parametrize("offer", [
+    "Let me know if you need anything else.",
+    "Let me know if you'd like me to turn it off!",
+    "Let me know if you\u2019d like something else or need help.",
+    "Just let me know if there's anything else.",
+    "If you need anything else, just let me know.",
+    "Feel free to ask if you want more.",
+    "Let me know if you want more. Feel free to ask.",
+])
+def test_an_offer_that_closes_a_reply_is_left_out(offer):
+    assert without_offer(f"It is 21.5 degrees. {offer}") == "It is 21.5 degrees."
+    assert without_offer(offer) == offer  # all there is: better than silence
+
+
+@pytest.mark.parametrize("reply", [
+    "There are two. Let me know which room.",
+    "There are two. Let me know if you mean the bedroom.",
+    "There are two. Let me know if you want the lamp or the spots.",
+    "Done. If you want to sleep, the lights can go too.",
+    "Done. Do you want me to turn them off?",
+    "Let me know if you need more. The lamp is on.",
+    "She wrote: let me know if you need a lift.",
+    "If",
+])
+def test_what_is_no_closing_offer_is_said_whole(reply):
+    assert without_offer(reply) == reply
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 100])
+@pytest.mark.parametrize("reply, said", [
+    ("The lamp is on. Let me know if you need more.", "The lamp is on."),
+    ("The lamp is on. Let me know which room.", None),
+    ("Let me know if you need more. The lamp is on.", None),
+    ("If you want, I can. If you need more, let me know.", "If you want, I can."),
+    ("Let me know if you need more.", None),
+])
+async def test_an_offer_is_neither_said_nor_kept_however_it_comes(reply, said, size):
+    pieces = [_chunk(reply[i:i + size]) for i in range(0, len(reply), size)]
+    assistant, _ = _assistant(ModelServer(pieces))
+    spoken = []
+    turn = await assistant.ask("turn on the lamp", on_text=spoken.append)
+    said = said or reply
+    assert "".join(spoken).strip() == turn.reply == assistant.history[-1]["content"] == said
+
+
+async def test_a_sentence_is_said_at_once_when_an_offer_may_follow():
+    assistant, _ = _assistant(ModelServer([_chunk("Done."), _chunk(" Let"), _chunk(" me know")]))
+    spoken = []
+    await assistant.ask("turn on the lamp", on_text=spoken.append)
+    assert spoken[:2] == ["Done.", " "]  # the space ends the sentence for the voice
+
+
+async def test_rude_mode_is_given_the_reply_without_its_offer():
+    client = ModelServer([_chunk("The lamp is on. Let me know if you need more.")],
+                         [_chunk("It is on, moron.")])
+    assistant, _ = _assistant(client)
+    assistant.rude = True
+    turn = await assistant.ask("turn on the lamp", on_text=lambda _: None)
+    assert turn.kept == assistant.history[-1]["content"] == "The lamp is on."
+    assert "Let me know" not in client.requests[1]["messages"][-1]["content"]
 
 
 async def test_what_the_tools_are_told_of_a_turn_is_for_that_turn_alone():
