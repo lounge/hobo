@@ -128,8 +128,8 @@ def this_machine() -> str:
             continue
         if address.version == 4 and not address.is_loopback and not address.is_link_local:
             return name
-    sys.exit("This machine is on no network, so a board under QEMU cannot reach Hobo here. "
-             "Join one, or give --hobo-url for a Hobo elsewhere.")
+    sys.exit("This machine is on no network, so a board under QEMU cannot reach Hobo here: "
+             "join one.")
 
 
 def main() -> None:

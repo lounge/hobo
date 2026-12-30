@@ -175,13 +175,14 @@ def authority(tmp_path):
 
 def _flash(firmware: bytes, name: str, authority: Path, url: str, token: str = TOKEN,
            **written) -> bytes:
-    """A board's flash, set up as hobo-board-setup would, but for what is `written` over
-    that: settings it would refuse."""
+    """A board's flash, set up as hobo-board-setup would, but for Hobo's address, `url`,
+    and what is `written` over that: settings it would refuse. Hobo is at HOBO_AT, which is
+    this machine to a board under QEMU alone, and its certificate is made for it here."""
     settings = Config()
     settings.server.token = token
     values = board.settings(settings, authority, bindle=name, room="Kitchen",
-                            wifi="QEMU's Ethernet", url=url, token=token)
-    values["wifi_pass"] = ""
+                            wifi="QEMU's Ethernet", token=token)
+    values.update(wifi_pass="", hobo_url=url)
     values.update(written)
     return board.flash_image(firmware, values, board.chime_image())
 
@@ -653,7 +654,7 @@ def test_qemu_reaches_hobo_here_by_this_machines_address():
     for name in ("127.0.0.1", "localhost", "[::1]", tls.local_name()):
         assert qemu.hobo_url(f"wss://{name}:9000", 8765, here) == "wss://192.168.0.29:9000"
     assert qemu.hobo_url("wss://localhost", 8765, here) == "wss://192.168.0.29:8765"
-    # Another machine is as given.
+    # Any other is as given, for hobo-board-setup to take or refuse.
     for url in ("wss://192.168.0.40:8765", "wss://hobo.lan:8765"):
         assert qemu.hobo_url(url, 8765, here) == url
 

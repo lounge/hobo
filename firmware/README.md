@@ -79,7 +79,8 @@ uv run hobo-board-setup kitchen --room Kitchen --wifi "Home network" --firmware
 It asks for the Wi-Fi password (`--open` for none), erases the board, and writes the
 firmware and:
 
-- its name and room, and Hobo's address (`wss://<this machine>.local:8765`, or `--hobo-url`)
+- its name and room, and Hobo's address (`wss://<this machine>.local:8765`, or `--hobo-url`
+  with another of this machine's names or addresses, which Hobo's certificate is for)
 - `hobo-ca.pem`, and a token of its own, kept under `[bindles]` in Hobo's `secrets.toml`
   and the same each time it is set up again (`--new-token` for a new one)
 - the chime it listens with: the Mac bindle's two notes, a 16-bit WAV of your own

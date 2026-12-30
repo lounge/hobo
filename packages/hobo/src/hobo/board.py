@@ -58,6 +58,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import io
+import ipaddress
 import struct
 import subprocess
 import sys
@@ -150,6 +151,7 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
         if len(str(values[key]).encode()) > MOST[key]:
             raise SetupError(f"{what} is longer than the board has room for: "
                              f"{MOST[key]} bytes at most.")
+    _this_machines(cfg, urlsplit(url).hostname or "", usual)
     return values
 
 
@@ -192,6 +194,40 @@ def _vouched(directory: Path, host: str, example: str) -> None:
                      f"{example}, or make a new authority (move {tls.CA_FILE} and "
                      f"{tls.SIGNER_FILE} out of {directory}, and start Hobo) and give it to "
                      "every device.")
+
+
+def _this_machines(cfg: Config, host: str, example: str) -> None:
+    """Raises unless Hobo's certificate is made for `host`, as it is at each start for this
+    machine's own names and addresses alone, and the hosts it listens on
+    (`tls.machine_names`): not for another machine's, though its signer may vouch for those,
+    nor for a name of this machine's that only the router knows. The board would be told only
+    that the certificate is wrong. Nor may it be `localhost` or a loopback address, which to
+    a board is the board itself."""
+    if _loopback(host):
+        raise SetupError(f"To a board, {host} is the board itself: give Hobo's address as "
+                         f"{example}.")
+    names = [n for n in tls.machine_names(*tls.listened_on(cfg.server)) if not _loopback(n)]
+    if _same(host) not in {_same(n) for n in names}:
+        raise SetupError(f"Hobo's certificate is for this machine's names and addresses alone "
+                         f"({', '.join(names)}), and {host} is none of them: give Hobo's "
+                         f"address as {example}.")
+
+
+def _same(name: str) -> str:
+    """`name` as it compares: an address however it is written, a name in any case."""
+    try:
+        return str(ipaddress.ip_address(name))
+    except ValueError:
+        return name.lower()
+
+
+def _loopback(name: str) -> bool:
+    """Whether `name` is, to whoever looks it up, that machine itself."""
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        name = name.lower()
+        return name == "localhost" or name.endswith(".localhost")
 
 
 def wifi_password(password: str) -> str:

@@ -129,11 +129,40 @@ def test_an_address_the_board_could_not_reach_hobo_by_is_refused(hobo, url, said
                  url=url)
 
 
-@pytest.mark.parametrize("url", ["wss://hobo.local:8765", "wss://192.168.0.30",
-                                 "wss://[fd00::1]:8765/", "wss://hobo.local:443/bindle"])
-def test_an_address_the_board_can_reach_hobo_by_is_taken(hobo, url):
+@pytest.mark.parametrize("url", ["wss://hobo.local:8765", "wss://192.168.0.20",
+                                 "wss://[fd00::5]:8765/", "wss://[fd00:0::5]:8765",
+                                 "wss://hobo.local:443/bindle"])
+def test_an_address_the_board_can_reach_hobo_by_is_taken(hobo, monkeypatch, url):
+    monkeypatch.setattr(tls, "local_name", lambda: "hobo.local")
     assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
                     url=url)["hobo_url"] == url
+
+
+@pytest.mark.parametrize("url, said", [
+    ("wss://other-mac.local:8765", "this machine's names and addresses alone"),
+    ("wss://192.168.0.30:8765", "this machine's names and addresses alone"),
+    ("wss://[fd00::1]:8765", "this machine's names and addresses alone"),
+    ("wss://hobo.lan:8765", "this machine's names and addresses alone"),  # the router's
+    ("wss://localhost:8765", "the board itself"),
+    ("wss://127.0.0.1:8765", "the board itself"),
+    ("wss://[::1]:8765", "the board itself"),
+])
+def test_an_address_of_another_machine_is_refused(hobo, monkeypatch, url, said):
+    # Hobo's signer may vouch for each, but its certificate is made for this machine's
+    # names and addresses alone: the board would be told only that it is wrong.
+    monkeypatch.setattr(tls, "local_name", lambda: "hobo.local")
+    with pytest.raises(SetupError, match=said) as refused:
+        settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                 url=url)
+    assert "wss://hobo.local:8765" in str(refused.value)  # what to give instead
+
+
+def test_a_name_hobo_listens_on_is_one_its_certificate_is_for(hobo):
+    # As the router may name this machine: Hobo's certificate is for it once Hobo listens
+    # on it.
+    (hobo / "config.toml").write_text('[server]\nhost = "hobo.lan"\nport = 8765\n')
+    assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                    url="wss://hobo.lan:8765")["hobo_url"] == "wss://hobo.lan:8765"
 
 
 @pytest.mark.parametrize("url, said", [
@@ -151,8 +180,11 @@ def test_an_address_hobos_certificate_can_never_be_for_is_refused(hobo, url, sai
     assert "wss://" in str(refused.value)  # what to give instead
 
 
-def test_an_address_is_not_held_to_an_authority_that_is_not_all_there(hobo):
-    # Hobo makes a new pair when it next starts: what it vouches for is not known yet.
+def test_an_address_is_not_held_to_an_authority_that_is_not_all_there(hobo, monkeypatch):
+    # This machine is on another network than the signer was made for. Hobo makes a new
+    # pair when it next starts: what it vouches for is not known yet.
+    adapters = [ifaddr.Adapter("en0", "en0", [ifaddr.IP("10.0.0.20", 24, "en0")])]
+    monkeypatch.setattr(tls.ifaddr, "get_adapters", lambda: adapters)
     (hobo / tls.SIGNER_FILE).unlink()
     assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
                     url="wss://10.0.0.20:8765")["hobo_url"] == "wss://10.0.0.20:8765"

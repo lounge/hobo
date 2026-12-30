@@ -192,8 +192,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     it was made (`_home_networks`; one made before December 2026, every private address).
     The authority's own key is never kept. No extension is marked critical that Mbed
     TLS, on an ESP32 bindle, cannot read.
-    `vouches_for` is what `hobo-board-setup` checks Hobo's address by; `hobo-certificate`
-    prints the authority's fingerprint.
+    `hobo-board-setup` checks Hobo's address by `vouches_for` and by the names the
+    certificate is made for (`machine_names`, of `listened_on`); `hobo-certificate` prints
+    the authority's fingerprint.
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`; each made
     by `kept_turn`, a bindle's and the Telegram chat's alike.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
