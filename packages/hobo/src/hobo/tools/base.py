@@ -21,6 +21,10 @@ class Tool:
     # command asked for, it is said as it is, and while it is being made (`say`). The
     # LLM is then not asked to put it in its own words, which took a second more.
     speaks: bool = False
+    # It changes something now, in the home or beyond it: the lights, the music, a message,
+    # the calendar. Not called in a turn that asks only for an alarm that does it as it
+    # rings (`Assistant._run_tool`): the model did it now as well.
+    acts: bool = False
 
     def schema(self) -> dict:
         return {

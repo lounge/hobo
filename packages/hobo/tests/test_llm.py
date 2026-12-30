@@ -13,6 +13,7 @@ from hobo.devices import fake_home
 from hobo.fakes import FAKE_PHONE
 from hobo.heard import asks_to_look, asks_to_send, awaits_answer, leaves_rude
 from hobo.llm import (
+    AS_IT_RINGS,
     GROANS,
     MAX_ROUNDS,
     NAMES,
@@ -233,6 +234,33 @@ async def test_two_tool_calls_in_one_response():
     assert [c.ok for c in turn.calls] == [True, True]
     # Done when both had finished: neither started before the first.
     assert turn.done_at >= turn.first_tool_at + max(c.took for c in turn.calls)
+
+
+@pytest.mark.parametrize("said, now", [
+    # As it was said: the lights were put on the alarm, and turned on now as well, ten
+    # times in ten in `hobo-eval`.
+    (("Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom "
+      "lights and call it a wake up alarm."), False),
+    # "And" alone is the lights now (`done_now`).
+    ("set an alarm for 8 every day and turn on the bedroom lights", True)])
+async def test_what_an_alarm_is_to_do_as_it_rings_is_not_done_now_as_well(said, now):
+    # The lights first: they are held back by the words, before the alarm's call is seen.
+    lights = '{"target": "bedroom", "on": true}'
+    alarm = '{"at": "8:00", "repeat": "daily", "command": "start the bedroom lights"}'
+    client = ModelServer(
+        [_chunk(tool_calls=[_tool(0, "set_lights", lights, "a")]),
+         _chunk(tool_calls=[_tool(1, "set_timer", alarm, "b")])],
+        [_chunk("Done.")],
+    )
+    assistant, actions = _assistant(client)
+    turn = await assistant.ask(said)
+    assert (("set_state", "Bedroom", {"on": True}) in actions) == now
+    [timer] = [a for a in actions if a[1] == "set_timer"]
+    assert timer[2]["command"] == ("" if now else "start the bedroom lights")
+    # Not a call that failed, which a board shows amber: the model is told why, and what
+    # to do if the alarm does not have it.
+    assert [c.ok for c in turn.calls] == [True, True]
+    assert (turn.calls[0].result == AS_IT_RINGS) != now
 
 
 async def test_errors_are_reported_to_the_model_not_raised():

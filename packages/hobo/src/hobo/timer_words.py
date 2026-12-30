@@ -265,6 +265,23 @@ def done_now(heard: str) -> bool:
     return bool(re.search(r"\band\b", said, re.IGNORECASE)) and not TIED.search(said)
 
 
+def done_as_it_rings(heard: str) -> bool:
+    """Whether all that was said to do is an alarm's, to be done as it rings: the alarm
+    asked for, and what it does tied to its ringing (`TIED`), with nothing said before the
+    alarm, nor joined to it by "and" alone (`done_now`), to be done now. "Start a recurring
+    alarm for 8 o'clock every day. Then you should start the bedroom lights and call it a
+    wake up alarm" came with the lights put on the alarm, and turned on now as well, ten
+    times in ten. A tool that acts is then not called (`Assistant._run_tool`)."""
+    said = CALLED.sub(" ", _NAMING.sub(" ", heard))
+    alarm, tied = ALARM.search(said), TIED.search(said)
+    if not alarm or not tied or tied.start() < alarm.end():
+        return False
+    before, between = said[:alarm.start()], said[alarm.end():tied.start()]
+    # "Wake me up at 7 and then turn on the lights": the "and" of "and then" ties it too.
+    return not (re.search(r"\band\b|[.!?;](?=\s)", before, re.IGNORECASE)
+                or re.search(r"\band\b(?!\s*$)", between, re.IGNORECASE))
+
+
 # The "and" before naming it, left behind once the name is taken out: "turn on the lights
 # and call it wake up" is the alarm's to do.
 _NAMING = re.compile(r"\band\s+(?=(?:call(?:ed)? it|name(?:d)? it|called|named)\b)",

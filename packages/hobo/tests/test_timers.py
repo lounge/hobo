@@ -1351,6 +1351,31 @@ async def test_what_is_said_with_and_alone_is_to_be_done_now_not_as_it_rings(hea
     utterance.set("")
 
 
+@pytest.mark.parametrize("heard, later", [
+    # As it came: the lights were put on the alarm, and turned on now as well, ten times in
+    # ten. All of it is the alarm's, its name aside.
+    (("Start a recurring alarm for 8 o'clock every day. Then you should start the bedroom "
+      "lights and call it a wake up alarm."), True),
+    ("Set an alarm for 7 o'clock. It should turn on the bedroom lights.", True),
+    ("set an alarm for 7 to turn on the bedroom lights and play some jazz", True),
+    ("wake me up at 7 and then turn on the lights", True),
+    # "And" alone is something to do now (`done_now`), and so is what is said before the
+    # alarm, or joined to it by "and" before what ties the rest to it.
+    ("set an alarm for 7 and turn on the bedroom lights", False),
+    ("Turn off the kitchen lights. Set an alarm for 7 that turns on the bedroom lights.",
+     False),
+    ("turn off the kitchen lights and set an alarm for 7 to turn on the bedroom", False),
+    ("set an alarm for 7 and play some jazz, and have it turn on the lights", False),
+    # Nothing tied to it, or no alarm at all: a timer's command is put off by its tool.
+    ("set an alarm for 7 every day and call it wake up", False),
+    ("turn the lights off in the bedroom in one minute", False),
+])
+def test_what_is_all_an_alarms_to_do_as_it_rings(heard, later):
+    from hobo.timer_words import done_as_it_rings
+
+    assert done_as_it_rings(heard) == later
+
+
 @pytest.mark.parametrize("heard, name, label", [
     # As they came: the "for 7 and turn on the lights alarm", the second named as the first.
     ("Set an alarm for seven and turn on the bedroom lights.",

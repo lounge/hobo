@@ -116,4 +116,5 @@ class Phone:
                 },
             },
             self.send_to_phone,
+            acts=True,
         )]

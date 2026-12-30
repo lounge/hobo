@@ -385,6 +385,7 @@ class Lights:
                     "required": ["target"],
                 },
                 self.set_lights,
+                acts=True,
             ),
             Tool(
                 "activate_scene",
@@ -398,6 +399,7 @@ class Lights:
                     "required": ["scene"],
                 },
                 self.activate_scene,
+                acts=True,
             ),
             Tool(
                 "undo_lights",
@@ -405,6 +407,7 @@ class Lights:
                 "before it. Use for 'undo', 'reset', 'change it back', 'as it was'.",
                 {"type": "object", "properties": {}},
                 self.undo_lights,
+                acts=True,
             ),
             Tool(
                 "get_lights",

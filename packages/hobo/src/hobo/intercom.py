@@ -123,4 +123,5 @@ class Intercom:
                 "required": ["room", "message"],
             },
             self.announce,
+            acts=True,
         )]

@@ -31,6 +31,7 @@ from .heard import (
     leaves_rude,
 )
 from .memory import Memory
+from .timer_words import done_as_it_rings
 from .tools import base
 from .tools.base import Tool, ToolError, say
 
@@ -150,6 +151,12 @@ BROKE_OFF = "Something went wrong."
 # turn off, and which was stopped with it.
 INTERRUPTED = ("Error: stopped part-way, as the user interrupted: it may have been done in "
                "part, or not at all.")
+# What a tool that acts is told it did, in a turn that asks only for an alarm that does it as
+# it rings (`done_as_it_rings`): the alarm's command does it, and the model is to put it there
+# if it has not.
+AS_IT_RINGS = ("Not done now: the user asked for this to be done as the alarm rings. Give it to "
+               "set_timer as its command, unless it has it already, and say only that the "
+               "alarm is set and will do it")
 
 
 def new_client(cfg: LLMConfig):
@@ -410,6 +417,12 @@ class Assistant:
         tool = self.tools.get(name)
         if not tool:
             return ToolCall(name, args, f"Error: no tool called {name}", False)
+        if tool.acts and done_as_it_rings(base.utterance.get()):
+            # Not the model's to decide: it put what the alarm is to do on the alarm, and
+            # did it now as well. By the words alone, as the call may come before the
+            # alarm's: what it does is the alarm's command, given or still to be.
+            log.info("%s not called: it is for the alarm to do as it rings", name)
+            return ToolCall(name, args, AS_IT_RINGS, True)
         # Before the first await: a call the model made after this one, in the same message,
         # starts after it, and so finds it here.
         if (names := base.called.get()) is not None:

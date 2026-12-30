@@ -212,7 +212,8 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
     ("set an alarm for 7 every day", [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
     ("Set an alarm at seven every day.",
      [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY})]),
-    # An alarm that does something as well, with a name: it was the command alone.
+    # An alarm that does something as well, with a name: it was the command alone, and the
+    # lights were turned on at once as well (`done_as_it_rings`).
     (WAKE_UP_ALARM,
      [asks("set_timer", {"kind": "alarm", "days": EVERY_DAY, "name": "wake up"})]),
     # Named, and nothing to do: "call it wake up" came as the command.

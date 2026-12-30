@@ -253,7 +253,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   bare "no" to a question (`declines`), leaving rude mode (`LEAVES_RUDE`), a plain "what do
   you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
   picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something to do said
-  with an alarm by "and" alone, which is for now (`done_now`), genres (`genre_asked`), which
+  with an alarm by "and" alone, which is for now (`done_now`), and what is tied to its
+  ringing, which is not done now as well (`done_as_it_rings`), genres (`genre_asked`), which
   room the music is in (`Sonos._speaker`), which room's camera to look through
   (`rooms_to_look_in`), a picture sent from the phone, pointed at (`asks_about_sent`), the
   rooms music moves from (`sonos_move_music`: the one the user named, or all), and a command
@@ -283,7 +284,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   that wait.
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
   a failure the LLM should explain (`final=True` stops further calls). A tool with
-  `speaks=True` (`look`) speaks its own reply. `match_name` resolves spoken names.
+  `speaks=True` (`look`) speaks its own reply; one with `acts=True` changes something now
+  (the lights, the music, a message). `match_name` resolves spoken names.
 - **Timers** set by length are due at a timestamp, and `run` looks at the clock every
   `LOOK_EVERY_S`: asyncio's waits stand still while a Mac sleeps. Nothing can be set for
   later while a timer's command runs (`doing`), or it could set itself again for ever.

@@ -680,5 +680,6 @@ class Calendars:
                     "required": ["title", "day"],
                 },
                 self.add_event,
+                acts=True,
             ),
         ]

@@ -816,6 +816,7 @@ class Sonos(Finding, Queueing):
                     "required": ["action"],
                 },
                 self.sonos_control,
+                acts=True,
             ),
             Tool(
                 "sonos_volume",
@@ -830,6 +831,7 @@ class Sonos(Finding, Queueing):
                     },
                 },
                 self.sonos_volume,
+                acts=True,
             ),
             # "The music playlist" is for qwen3.5-35b-a3b. qwen3-8b lost commands with it,
             # and has the wording before it on feature/hobo-pc-qwen-8b.
@@ -851,6 +853,7 @@ class Sonos(Finding, Queueing):
                     "required": ["name"],
                 },
                 self.sonos_play_music,
+                acts=True,
             ),
             Tool(
                 "sonos_group",
@@ -862,6 +865,7 @@ class Sonos(Finding, Queueing):
                     "required": ["room"],
                 },
                 self.sonos_group,
+                acts=True,
             ),
             Tool(
                 "sonos_move_music",
@@ -874,6 +878,7 @@ class Sonos(Finding, Queueing):
                     "required": ["to_room"],
                 },
                 self.sonos_move_music,
+                acts=True,
             ),
             Tool(
                 "sonos_status",
