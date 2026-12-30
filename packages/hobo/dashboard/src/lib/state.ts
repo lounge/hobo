@@ -256,12 +256,105 @@ const SILENT_MS = 25_000
 // How long after the browser gives up on the stream it is opened anew.
 const AGAIN_MS = 5_000
 
-/** What Hobo last sent of each part, and whether its stream (`/events`) is open and
- * being written to. Hobo sends everything when the stream opens, then each part as it
- * changes and the lines the log has gained. What was last shown stays up while Hobo is
- * away; the browser opens the stream again by itself, and this page one gone silent,
- * given up on, or that sent what it could not read. `onRefused` is called when Hobo asks
- * for its token instead.
+/** What `follow` tells of the stream. */
+type Told = {
+  /** Whether the stream is open and being written to. */
+  live: (live: boolean) => void
+  /** A message; `whole` for the first of a stream, which holds everything. */
+  news: (news: Partial<State>, whole: boolean) => void
+  /** Each second while the stream is open. */
+  tick: () => void
+  /** Hobo asks for its token instead. */
+  refused: () => void
+}
+
+/** Follow Hobo's stream (`/events`) until the function returned is called. The browser
+ * opens the stream again by itself after a network error, and this opens anew one gone
+ * silent, given up on, or that sent what the page could not read. Apart from `useHobo`,
+ * so that its tests need no page (`state.test.ts`). */
+export function follow(told: Told): () => void {
+  let stream: EventSource
+  let heard = 0 // Date.now() when the stream last said anything
+  let shut = 0 // Date.now() when the browser, or this page, gave up on it
+  // The first message of a stream holds everything, the log from its start.
+  let first = true
+  const open = () => {
+    stream = new EventSource("events")
+    heard = Date.now()
+    stream.onopen = () => {
+      first = true
+      heard = Date.now()
+      told.live(true)
+    }
+    stream.onerror = () => {
+      told.live(false)
+      // The browser opens the stream again by itself after a network error, but
+      // gives up on an answer that is not the stream: Hobo asking for its token,
+      // which was changed, or a proxy's error while Hobo is away (`npm run dev`).
+      if (stream.readyState !== EventSource.CLOSED) return
+      shut = Date.now()
+      fetch("login").then(
+        (answer) => {
+          if (answer.status === 401) told.refused()
+        },
+        () => {}
+      )
+    }
+    stream.onmessage = (message: MessageEvent<string>) => {
+      let news: unknown
+      try {
+        news = JSON.parse(message.data)
+      } catch {
+        news = undefined // not JSON at all
+      }
+      if (!isNews(news)) {
+        // What it held is not sent again until it changes, and the message after, of
+        // the changes alone, is no whole to start from: one taken as the first left
+        // every part empty. Opened anew a while later, as one the browser gave up on,
+        // the stream begins with everything again.
+        console.error(
+          "Hobo sent what the page cannot read:",
+          message.data.slice(0, 200)
+        )
+        told.live(false)
+        stream.close()
+        shut = Date.now()
+        return
+      }
+      heard = Date.now()
+      told.live(true)
+      const whole = first
+      first = false
+      told.news(news, whole)
+    }
+  }
+  open()
+  // Not while Hobo is away: a timer that counted on would be made up.
+  const ticking = setInterval(() => {
+    if (stream.readyState === EventSource.CLOSED) {
+      if (Date.now() - shut > AGAIN_MS) open()
+      return
+    }
+    if (stream.readyState !== EventSource.OPEN) return
+    if (Date.now() - heard > SILENT_MS) {
+      told.live(false)
+      // Opened anew: the browser waits on a silent stream for ever.
+      stream.close()
+      open()
+      return
+    }
+    told.tick()
+  }, 1000)
+  return () => {
+    stream.close()
+    clearInterval(ticking)
+  }
+}
+
+/** What Hobo last sent of each part, and whether its stream is open and being written to
+ * (`follow`). Hobo sends everything when the stream opens, then each part as it changes
+ * and the lines the log has gained. What was last shown stays up while Hobo is away.
+ * `onRefused` is called when Hobo asks for its token instead.
  *
  * `now` is Hobo's clock, ticking here between its messages: timers count down by it
  * whatever this machine's own clock says. */
@@ -275,88 +368,22 @@ export function useHobo(onRefused: () => void): {
   const [ahead, setAhead] = useState(0)
   const [now, setNow] = useState(() => Date.now() / 1000)
 
-  useEffect(() => {
-    let stream: EventSource
-    let heard = 0 // Date.now() when the stream last said anything
-    let shut = 0 // Date.now() when the browser, or this page, gave up on it
-    // The first message of a stream holds everything, the log from its start.
-    let first = true
-    const open = () => {
-      stream = new EventSource("events")
-      heard = Date.now()
-      stream.onopen = () => {
-        first = true
-        heard = Date.now()
-        setLive(true)
-      }
-      stream.onerror = () => {
-        setLive(false)
-        // The browser opens the stream again by itself after a network error, but
-        // gives up on an answer that is not the stream: Hobo asking for its token,
-        // which was changed, or a proxy's error while Hobo is away (`npm run dev`).
-        if (stream.readyState !== EventSource.CLOSED) return
-        shut = Date.now()
-        fetch("login").then(
-          (answer) => {
-            if (answer.status === 401) onRefused()
-          },
-          () => {}
-        )
-      }
-      stream.onmessage = (message: MessageEvent<string>) => {
-        let news: unknown
-        try {
-          news = JSON.parse(message.data)
-        } catch {
-          news = undefined // not JSON at all
-        }
-        if (!isNews(news)) {
-          // What it held is not sent again until it changes, and the message after, of
-          // the changes alone, is no whole to start from: one taken as the first left
-          // every part empty. Opened anew a while later, as one the browser gave up on,
-          // the stream begins with everything again.
-          console.error(
-            "Hobo sent what the page cannot read:",
-            message.data.slice(0, 200)
-          )
-          setLive(false)
-          stream.close()
-          shut = Date.now()
-          return
-        }
-        heard = Date.now()
-        setLive(true)
-        // Not at the next tick: back after a while, Hobo's timers were counted for a
-        // moment from when it went away.
-        setNow(Date.now() / 1000)
-        const whole = first
-        first = false
-        if (news.now != null) setAhead(news.now - Date.now() / 1000)
-        setState((old) => merge(old, news, whole))
-      }
-    }
-    open()
-    // Not while Hobo is away: a timer that counted on would be made up.
-    const tick = setInterval(() => {
-      if (stream.readyState === EventSource.CLOSED) {
-        if (Date.now() - shut > AGAIN_MS) open()
-        return
-      }
-      if (stream.readyState !== EventSource.OPEN) return
-      if (Date.now() - heard > SILENT_MS) {
-        setLive(false)
-        // Opened anew: the browser waits on a silent stream for ever.
-        stream.close()
-        open()
-        return
-      }
-      setNow(Date.now() / 1000)
-    }, 1000)
-    return () => {
-      stream.close()
-      clearInterval(tick)
-    }
-  }, [onRefused])
+  useEffect(
+    () =>
+      follow({
+        live: setLive,
+        news: (news, whole) => {
+          // Not at the next tick: back after a while, Hobo's timers were counted for a
+          // moment from when it went away.
+          setNow(Date.now() / 1000)
+          if (news.now != null) setAhead(news.now - Date.now() / 1000)
+          setState((old) => merge(old, news, whole))
+        },
+        tick: () => setNow(Date.now() / 1000),
+        refused: onRefused,
+      }),
+    [onRefused]
+  )
 
   return { state: state && { ...state, now: now + ahead }, live }
 }

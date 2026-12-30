@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { KEPT_LINES, isNews, merge, type LogLine, type State } from "./state"
+import {
+  KEPT_LINES,
+  follow,
+  isNews,
+  merge,
+  type LogLine,
+  type State,
+} from "./state"
 
 const line = (n: number): LogLine => ({
   n,
@@ -84,5 +91,165 @@ describe("merge", () => {
     const old = whole()
     expect(merge(old, { log: [] }, false).log).toBe(old.log)
     expect(merge(old, { now: 200 }, false).log).toBe(old.log)
+  })
+})
+
+/** The browser's stream, told what happens to it. */
+class FakeStream {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSED = 2
+  static opened: FakeStream[] = []
+  readyState = FakeStream.CONNECTING
+  onopen?: () => void
+  onerror?: () => void
+  onmessage?: (message: { data: string }) => void
+
+  constructor() {
+    FakeStream.opened.push(this)
+  }
+
+  opens() {
+    this.readyState = FakeStream.OPEN
+    this.onopen?.()
+  }
+
+  says(news: unknown) {
+    this.sends(JSON.stringify(news))
+  }
+
+  sends(data: string) {
+    this.onmessage?.({ data })
+  }
+
+  /** `given_up`: on an answer that is not a stream; else the browser tries again. */
+  fails(given_up: boolean) {
+    this.readyState = given_up ? FakeStream.CLOSED : FakeStream.CONNECTING
+    this.onerror?.()
+  }
+
+  close() {
+    this.readyState = FakeStream.CLOSED
+  }
+}
+
+describe("follow", () => {
+  let told: string[]
+  let answer: number | null // what `login` answers with; null: nothing is there
+  let stop: () => void
+
+  const latest = () => FakeStream.opened.at(-1)!
+  const seconds = (n: number) => vi.advanceTimersByTimeAsync(n * 1000)
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    FakeStream.opened = []
+    told = []
+    answer = 200
+    vi.stubGlobal("EventSource", FakeStream)
+    vi.stubGlobal("fetch", () =>
+      answer === null
+        ? Promise.reject(new Error("away"))
+        : Promise.resolve({ status: answer })
+    )
+    stop = follow({
+      live: (live) => told.push(live ? "live" : "lost"),
+      news: (_, whole) => told.push(whole ? "whole" : "part"),
+      tick: () => told.push("tick"),
+      refused: () => told.push("refused"),
+    })
+  })
+
+  afterEach(() => {
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it("takes the first message of each stream as the whole", () => {
+    latest().opens()
+    latest().says({ now: 1 })
+    latest().says({ now: 2 })
+    // A network error: the browser opens the same stream again.
+    latest().fails(false)
+    latest().opens()
+    latest().says({ now: 3 })
+    expect(told.filter((t) => t !== "live")).toEqual([
+      "whole",
+      "part",
+      "lost",
+      "whole",
+    ])
+    expect(FakeStream.opened).toHaveLength(1)
+  })
+
+  it("ticks only while the stream is open", async () => {
+    await seconds(3)
+    expect(told).toEqual([])
+    latest().opens()
+    await seconds(2)
+    expect(told).toEqual(["live", "tick", "tick"])
+    latest().fails(false)
+    await seconds(3)
+    expect(told.slice(3)).toEqual(["lost"])
+  })
+
+  it("opens anew a stream gone silent, and not one that keeps talking", async () => {
+    latest().opens()
+    for (let i = 0; i < 6; i++) {
+      await seconds(10) // as often as Hobo says something at the least
+      latest().says({ now: i })
+    }
+    expect(FakeStream.opened).toHaveLength(1)
+    const silent = latest()
+    await seconds(27)
+    expect(told.at(-1)).toBe("lost")
+    expect(FakeStream.opened).toHaveLength(2)
+    expect(silent.readyState).toBe(FakeStream.CLOSED)
+    latest().opens()
+    latest().says({ now: 9 })
+    expect(told.at(-1)).toBe("whole")
+  })
+
+  it("asks for the token when Hobo does, and else tries again", async () => {
+    answer = null
+    latest().fails(true)
+    await seconds(4)
+    expect(FakeStream.opened).toHaveLength(1)
+    await seconds(3)
+    expect(FakeStream.opened).toHaveLength(2)
+    expect(told).toEqual(["lost"])
+    answer = 401
+    latest().fails(true)
+    await seconds(0)
+    expect(told).toEqual(["lost", "lost", "refused"])
+  })
+
+  it("starts again from the whole after what it cannot read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    for (const unreadable of ["not JSON", "[]"]) {
+      latest().opens()
+      latest().says({ now: 1 })
+      latest().sends(unreadable)
+      expect(told.at(-1)).toBe("lost")
+      expect(latest().readyState).toBe(FakeStream.CLOSED)
+      const before = FakeStream.opened.length
+      await seconds(7)
+      expect(FakeStream.opened).toHaveLength(before + 1)
+    }
+    latest().opens()
+    latest().says({ now: 2 })
+    expect(told.at(-1)).toBe("whole")
+    expect(error).toHaveBeenCalledTimes(2)
+    error.mockRestore()
+  })
+
+  it("lets go of the stream when it is stopped", async () => {
+    latest().opens()
+    stop()
+    expect(latest().readyState).toBe(FakeStream.CLOSED)
+    await seconds(60)
+    expect(told).toEqual(["live"])
+    expect(FakeStream.opened).toHaveLength(1)
   })
 })
