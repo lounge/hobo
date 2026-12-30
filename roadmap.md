@@ -324,9 +324,9 @@ left open:
 Done: an alarm skipped as it rings falls quiet and keeps its next day; "cancel my alarm, then
 turn off the lights" does both (`done_as_it_rings` is of an alarm being set); a phone's curly
 quotes; "bedroom" is not "Bedroom 2"; every room is every room when a speaker has moved, and
-two rooms asked for at once are both found; the board's (above). Left, the most worth first:
+two rooms asked for at once are both found; "cancel all my alarms" is the alarms alone, and
+may keep some ("except the 8 o'clock one"); the board's (above). Left, the most worth first:
 
-- "Cancel all my alarms" cancels timers and reminders too, when the model passes a bare "all" (`Timers.cancel_timer` takes the kind from the model's name alone)
 - "No alarm this week" cancels a recurring alarm for good, and "no alarm on Fridays" skips one Friday
 - An alarm changed from Telegram or another room is not found, and a second is set beside it (`Timers.set_timer`, by the bindle)
 - A bindle whose place a newer one of its name took is refused until it reconnects, also once the newer has gone (`bindle --wav-in` beside the Mac's)

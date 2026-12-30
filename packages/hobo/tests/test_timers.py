@@ -421,6 +421,75 @@ async def test_an_alarm_skipped_while_it_does_its_command_does_it_on_the_next_da
     assert alarm.done_for == due != alarm.due
 
 
+@pytest.mark.parametrize("heard, name, left", [
+    # As the model passes it on: a bare "all", which took the timers and reminders too.
+    ("Cancel all my alarms.", "all", "pasta tea mom lights"),
+    ("cancel all the timers", "all", "early late mom"),
+    ("cancel every timer", "all", "early late mom"),
+    ("Cancel all my alerts.", "all", "early late pasta tea lights"),
+    ("delete all of my reminders please", "all", "early late pasta tea lights"),
+    ("cancel all my alarms and timers", "all", "mom"),
+    ("cancel all alarms, timers and reminders", "all", ""),
+    ("cancel everything", "all", ""),
+    # Or the kind alone, or nothing: it was "ask the user which one".
+    ("cancel all my alarms", "alarm", "pasta tea mom lights"),
+    ("cancel all my alarms", "alarms", "pasta tea mom lights"),
+    ("cancel all my alarms", "", "pasta tea mom lights"),
+    ("cancel all my alarms", "all alarms", "pasta tea mom lights"),
+    ("cancel my alarms", "alarms", "pasta tea mom lights"),
+    ("cancel the timers", "all", "early late mom"),
+    # Said of one kind before, and of all of them in the answer.
+    ("Cancel my alarm. All of them.", "all", "pasta tea mom lights"),
+    # With something else asked for.
+    ("cancel all my alarms and set a timer for five minutes", "all", "pasta tea mom lights"),
+    # Only some of them.
+    ("cancel all the 8 o'clock alarms", "all", "early pasta tea mom lights"),
+    ("cancel all my alarms except the 8 o'clock one", "all", "late pasta tea mom lights"),
+    ("cancel everything except my alarms", "all", "early late"),
+    ("cancel everything but the pasta timer", "all", "pasta"),
+    # Two calls for two things said.
+    ("cancel the pasta timer and all my alarms", "pasta timer", "early late tea mom lights"),
+    ("cancel the pasta timer and all my alarms", "all alarms", "pasta tea mom lights"),
+])
+async def test_all_of_a_kind_is_that_kind_alone(heard, name, left):
+    timers, clock = _timers()
+    set_ones = {
+        "early": Timer(0, kind="alarm", at="07:00", name="early"),
+        "late": Timer(0, kind="alarm", at="08:00", name="late"),
+        "pasta": Timer(0, kind="timer", name="pasta", length=600),
+        "tea": Timer(0, kind="timer", length=300),
+        "mom": Timer(0, kind="reminder", reminder="call mom"),
+        "lights": Timer(0, kind="command", command="turn off the lights")}
+    for n, timer in enumerate(set_ones.values()):
+        timer.due = (clock.now + timedelta(hours=n + 1)).timestamp()
+    timers.timers = list(set_ones.values())
+    utterance.set(heard)
+    try:
+        await timers.cancel_timer(name=name)
+    finally:
+        utterance.set("")
+    assert [k for k, t in set_ones.items() if any(t is s for s in timers.timers)] == left.split()
+
+
+@pytest.mark.parametrize("heard, name", [
+    ("cancel my 7 and 8 o'clock alarms", "alarms"),
+    ("cancel one of my alarms", "alarm"),
+    ("cancel the alarm and turn off all the lights", "alarm"),
+    ("cancel the alarm and all my timers", "alarm"),
+    ("cancel all my alarms except the one for school", "all"),  # none is called that
+    ("cancel all my reminders", "all"),  # there is none
+])
+async def test_what_is_not_said_of_all_of_them_is_asked_about(heard, name):
+    timers, clock = _timers()
+    timers.timers = [Timer(clock.now.timestamp() + n * 3600, kind="alarm", at=f"{n:02}:00",
+                           name=called) for n, called in ((7, "early"), (8, "late"))]
+    utterance.set(heard)
+    with pytest.raises(ToolError):
+        await timers.cancel_timer(name=name)
+    utterance.set("")
+    assert len(timers.timers) == 2
+
+
 async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):
     timers = Timers()
     rang = []

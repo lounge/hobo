@@ -278,6 +278,13 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [asks("set_timer", {"minutes": 5}), asks("list_timers")]),
     (("set a timer for 5 minutes", "cancel the timer"),
      [asks("set_timer", {"minutes": 5}), asks("cancel_timer")]),
+    # All of one kind: "all" from the model took the other kinds as well.
+    (("set a timer for 5 minutes", "set an alarm for 7 am", "set an alarm for 8 am",
+      "cancel all my alarms"), [Left(kind="timer")]),
+    (("set an alarm for 7 am", "set a timer for 5 minutes", "set a timer for 20 minutes",
+      "cancel all the timers"), [Left(kind="alarm")]),
+    (("set an alarm for 7 am", "remind me at 6 pm to call mom", "cancel all my alerts"),
+     [Left(kind="alarm")]),
     # What the camera shows.
     ("what do you see", [asks("look")]),
     ("is there anyone at the door", [asks("look")]),

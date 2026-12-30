@@ -33,10 +33,14 @@ from .timer_words import (
     TIMERS,
     WEEKDAYS,
     WEEKENDS,
+    all_said,
     clock_time,
     instant,
+    kinds_in,
     name_said,
+    names_none,
     number,
+    of_kinds,
     on_days,
     one_time_said,
     read_call,
@@ -780,7 +784,21 @@ class Timers:
         # "every day"` cancelled every timer, alarm and reminder that was set. And as the
         # user said it (`ALL_SAID`), where what they said is known.
         every = bool(EVERY.match(said)) and (not heard or bool(ALL_SAID.search(heard)))
-        found = which(name, self.timers, every) if name else list(self.timers)
+        of_all, of_kind, kept = all_said(heard)
+        # Of the kinds they said it of: the model's "all" names none.
+        kinds = kinds_in(said) or (of_kind if every or of_all else set())
+        if of_all and kinds & of_kind:
+            every = True  # whatever the model made of it
+            if names_none(name):
+                name = of_all  # with what else was said of them: "all the 8 o'clock alarms"
+        pool = of_kinds(self.timers, kinds) if every else list(self.timers)
+        found = which(name, pool, every) if name else pool
+        if every and kept and found:
+            keep = which(kept, self.timers, every=True)
+            if not keep:
+                known = "; ".join(self._describe(t) for t in self.timers)
+                raise ToolError(f"Ask the user which one to keep. Set: {known}")
+            found = [t for t in found if not any(t is k for k in keep)]
         if not found:
             # Not "which one": there is none to choose, as one cancelled already was not.
             known = "; ".join(self._describe(t) for t in self.timers)

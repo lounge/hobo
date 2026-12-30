@@ -270,7 +270,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   rooms music moves from (`sonos_move_music`: the one the user named, or all), and a command
   said again, whose earlier exchange is left out of the conversation so the model does not
   answer from it (`_forget_asked_before`), and all timers cancelled only when the user said
-  so: "no alarm tomorrow" came as "all" (`ALL_SAID`), and is a day skipped (`one_time_said`);
+  so, and of the kind they said (`all_said`: "all my alarms" came as "all"): "no alarm
+  tomorrow" came as "all" (`ALL_SAID`), and is a day skipped (`one_time_said`);
   an alarm renamed or given something to do, which the model cancels and sets anew, is the
   same alarm, on its days (`Timers._cancelled`, `name_said`), and one renamed
   (`rename_timer`) is given a name the user said.

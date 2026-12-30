@@ -102,6 +102,25 @@ EVERY = re.compile(r"^(?:all|both|everything|every\s*one|"
 ALL_SAID = re.compile(r"\b(?:all|both|everything|every\s*one|"
                       r"every(?=\s+(?:of|the|single|timers?|alarms?|reminders?)\b))\b",
                       re.IGNORECASE)
+# What each kind is called, besides its name: a reminder may be an "alert".
+_KINDS = {"alarm": "alarm", "timer": "timer", "countdown": "timer", "reminder": "reminder",
+          "alert": "reminder"}
+_KIND_WORD = "|".join(_KINDS)
+_KIND = re.compile(rf"\b({_KIND_WORD})(s?)\b", re.IGNORECASE)
+# All of a kind, or of several, as the user says it: "all my alarms", "every timer", "both 8
+# o'clock alarms", "all the timers and reminders"; and with no "all", right after what
+# cancels them: "cancel my alarms". Not "cancel my 7 and 8 o'clock alarms".
+_MINE = r"(?:(?:all|the|my|our|these|those)\s+)*"
+_ALL_OF = re.compile(
+    rf"\b(?:(?:all|both|every)\b(?:\s+(?!and\b)[\w:']+){{0,5}}?\s+(?:{_KIND_WORD})s?"
+    rf"|(?:cancel|delete|remove|clear)\s+{_MINE}(?:{_KIND_WORD})s)\b"
+    rf"(?:(?:\s*,)?(?:\s*\b(?:and|or)\b)?\s+{_MINE}(?:{_KIND_WORD})s\b)*", re.IGNORECASE)
+# What is kept of them: "all my alarms except the 8 o'clock one".
+_EXCEPT = re.compile(r"\b(?:except(?:\s+for)?|apart\s+from|other\s+than|besides|"
+                     r"but(?=\s+(?:the|my|not|for|keep|leave|don't)\b))\b", re.IGNORECASE)
+_AROUND = re.compile(r"\b(?:of|our|these|those|them|single|active|current|existing|running|and|or|"
+                     r"not|for|keep|leave|don't|cancel|delete|remove|clear|please)\b|[,.!?]",
+                     re.IGNORECASE)
 # What makes a weekday one time of an alarm that rings on that day alone: "this Friday".
 _ONE_TIME = re.compile(r"\b(this|next|coming)\b", re.IGNORECASE)
 # The name the user gives it: "call it the wake up alarm", "a timer named pasta". Not
@@ -613,6 +632,39 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
         name = ""  # its time is said with it already: "the for 12 midnight alarm"
     return Asked(kind, at, length, days, on, weekly, asked, name, reminder,
                  command, bool(called), no_command, not_again, now)
+
+
+def kinds_in(text: str) -> set[str]:
+    """The kinds of timer `text` names: "alarm", "timer", "reminder"."""
+    return {_KINDS[m[1].lower()] for m in _KIND.finditer(text)}
+
+
+def of_kinds(timers: Sequence[Timer], kinds: set[str]) -> list[Timer]:
+    """Those of the `kinds`, or all if none is given. The commands set for later are timers."""
+    return [t for t in timers
+            if not kinds or t.kind in kinds or "timer" in kinds and t.kind == "command"]
+
+
+def all_said(heard: str) -> tuple[str, set[str], str]:
+    """What the user said is all to be cancelled ("all my alarms"), in the words `which`
+    reads, or "" if they said it of none; the kinds that is of, or else those they named at
+    all; and what is to be kept ("except the 8 o'clock one"), or "". The model passes on a
+    bare "all" for it, and "cancel all my alarms" took the timers and reminders as well."""
+    apart = _EXCEPT.search(heard)
+    before = heard[:apart.start()] if apart else heard
+    found = _ALL_OF.search(before)
+    return (_tidied(found[0]) if found else "", kinds_in(found[0] if found else before),
+            _tidied(heard[apart.end():]) if apart else "")
+
+
+def _tidied(text: str) -> str:
+    return tidy(_AROUND.sub(" ", _KIND.sub(lambda m: _KINDS[m[1].lower()] + m[2], text)))
+
+
+def names_none(name: str) -> bool:
+    """Whether what the model gave says no more than the kind: "all", "alarms", ""."""
+    return not squash(re.sub(r"\b(?:all|both|everything|every|the|my)\b", " ",
+                             _KIND.sub(" ", _AROUND.sub(" ", name)), flags=re.IGNORECASE))
 
 
 def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer]:

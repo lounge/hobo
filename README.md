@@ -53,7 +53,7 @@ The other docs:
 | "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. "Make the alarm turn on the bedroom lights": the same alarm, on its days, with the days it skips. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
 | "Set an alarm for 7 and turn on the bedroom lights" | The alarm, and the lights now: "and" alone is for now. "... It should turn on the bedroom lights" ("then", "to turn on", "have it") is the alarm's to do as it rings, and not done now as well. |
-| "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. All of them only when you say "all", "both" or "every". |
+| "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All my alarms" leaves the timers and reminders, and "all my timers" the rest; "except the 8 o'clock one" keeps that one; "every day" is the alarm that rings each day, not all of them. All of them only when you say "all", "both" or "every". |
 | "Rename the go to school alarm to go to bed", "call it go to school" | Any timer, alarm or reminder, by its name, time or days, or the one just set; the rest stays as it was, the days it skips too. |
 | "No alarm tomorrow", "skip Friday's alarm" | A recurring alarm skips that one day and rings on the others; "set an alarm for 7 tomorrow" brings the day back. "Cancel the Friday alarm", of one that rings on Fridays alone, cancels it. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
