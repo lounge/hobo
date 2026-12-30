@@ -125,7 +125,33 @@ def _named(text: str) -> int:
     return 0
 
 
-def cuts_in(text: str, unfinished: bool = False) -> str | None:
+def _lead_in(text: str) -> tuple[str, str, bool] | None:
+    """The lead-in `text` begins with (`LEAD`), after polite words; what follows it, as it
+    was said, capitals and all; and whether that was said apart from it. None without one.
+    What follows is always shorter than `text`, so that looking at it again comes to an end."""
+    words = bare(text).split()
+    polite = 0
+    while polite < len(words) and words[polite] in POLITE - {"no"}:
+        polite += 1
+    said = " ".join(words[polite:])
+    for lead in LEAD:
+        if said.startswith(lead + " "):
+            end = _after(text, polite + len(lead.split()))
+            rest = text[end:].lstrip(PAUSE + " ")
+            # Whisper writes a comma, or a full stop, where the voice paused.
+            return lead, rest, bool(text[end:len(text) - len(rest)].strip())
+    return None
+
+
+def is_own(text: str, saying: str) -> bool:
+    """Whether every word of `text` is the reply's own: a run of what it was `saying`, word by
+    word. By words and not by letters: a "No." over a reply that says "now" or "not" is the
+    person's."""
+    words = bare(text)
+    return bool(words) and f" {words} " in f" {bare(saying)} "
+
+
+def cuts_in(text: str, unfinished: bool = False, saying: str = "") -> str | None:
     """How something heard over the assistant's work or its reply, without the wake
     word, interrupts it. None: it does not, and is not for the assistant. "": it asks
     for quiet. Otherwise what came after the "stop", the "no" or the assistant's name,
@@ -133,7 +159,10 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
     "cancel" ("stop the music"). What came after is carried on as a command only where
     it could stand as one: said apart from the lead-in, as Whisper writes a pause, and
     more than a filler.
-    `unfinished` is for what someone has said so far, while they are still talking."""
+    `unfinished` is for what someone has said so far, while they are still talking.
+    `saying` is what the reply was saying as it was heard: what came after that is the
+    reply's own voice is no command either. "Stop, the remote Arctic island." asks for
+    quiet, where the bindle left "the remote Arctic island" of the reply in what it heard."""
     words = bare(text).split()
     while words and words[0] in POLITE - {"no"}:
         words = words[1:]
@@ -145,28 +174,57 @@ def cuts_in(text: str, unfinished: bool = False) -> str | None:
         if unfinished:
             return None  # what they want of it is still to come
         rest = text[_after(text, named):].lstrip(PAUSE + " ")
-        again = cuts_in(rest)  # "Hobo, stop", "Hobo, no, the kitchen"
-        return again if again is not None else rest if is_command(rest) else ""
-    said = " ".join(words)
-    for lead in LEAD:
-        if said.startswith(lead + " "):
-            # As it was said, capitals and all, from where the lead-in ends: always
-            # shorter than `text`, so that looking at it again comes to an end.
-            end = _after(text, len(bare(text).split()) - len(words) + len(lead.split()))
-            rest = text[end:].lstrip(PAUSE + " ")
-            again = cuts_in(rest)  # "stop, stop", "no, wait, the kitchen", "no no"
-            if again == "":
-                return ""
-            # Whisper writes a comma, or a full stop, where the voice paused.
-            apart = bool(text[end:len(text) - len(rest)].strip())
-            if lead in TAKES_AN_OBJECT and not apart:
-                return text  # "stop the music" is that, and not "the music"
-            if again is not None:
-                return again
-            if not apart:
-                return None  # "no way", "no problem at all", "wait for me"
-            return rest if is_command(rest) else ""
+        again = cuts_in(rest, saying=saying)  # "Hobo, stop", "Hobo, no, the kitchen"
+        if again is not None:
+            return again
+        return rest if is_command(rest) and not is_own(rest, saying) else ""
+    if lead_in := _lead_in(text):
+        lead, rest, apart = lead_in
+        again = cuts_in(rest, saying=saying)  # "stop, stop", "no, wait, the kitchen", "no no"
+        if again == "":
+            return ""
+        if lead in TAKES_AN_OBJECT and not apart:
+            return text  # "stop the music" is that, and not "the music"
+        if again is not None:
+            return again
+        if not apart:
+            return None  # "no way", "no problem at all", "wait for me"
+        return rest if is_command(rest) and not is_own(rest, saying) else ""
     return None
+
+
+def own_voice(text: str, saying: str) -> bool:
+    """Whether `text`, heard over a reply that was `saying` this, is the reply's own voice,
+    where the bindle did not get all of it out of the microphone: a reply that says "stop"
+    must not stop itself. All of it the reply's words; or the reply's words after a "no" or
+    a "wait" (`UNSURE`), which Whisper makes of the reply's own: "the remote Arctic island"
+    was heard as "No, Arctic island.", which cut the reply off and was asked "Arctic
+    island." as a command. Not those after a call for quiet ("no, stop", "wait a minute"),
+    nor after any other lead-in, which Whisper does not make of other words, or the
+    assistant's name: `cuts_in` gives quiet for those, and nothing more."""
+    if is_own(text, saying):
+        return True
+    if is_stop(text, interrupting=True) or _named(text) or not (lead_in := _lead_in(text)):
+        return False
+    lead, rest, _ = lead_in
+    return lead in UNSURE and cuts_in(rest) is None and is_own(rest, saying)
+
+
+def past_own(text: str, saying: str) -> str:
+    """`text`, heard over a reply that was `saying` this, from where the reply's own words it
+    begins with end, when what follows is said apart from them and to the assistant: with a
+    lead-in or its name. Heard before it, they kept "Remote Arctic island. No, the
+    kitchen." from cutting in at all. Otherwise `text` as it is."""
+    words = bare(text).split()
+    for count in range(len(words) - 1, 0, -1):
+        if not is_own(" ".join(words[:count]), saying):
+            continue
+        end = _after(text, count)
+        rest = text[end:].lstrip(PAUSE + " ")
+        apart = bool(text[end:len(text) - len(rest)].strip())
+        if apart and (cuts_in(rest) is not None or may_cut_in(rest)):
+            return rest
+    return text
 
 
 def may_cut_in(text: str) -> bool:

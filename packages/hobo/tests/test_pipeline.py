@@ -783,6 +783,36 @@ async def test_its_own_voice_is_told_by_words_and_not_by_letters():
     assert session._turn.task.cancelled() and sent[-1]["type"] == "stop"
 
 
+@pytest.mark.parametrize("heard, listen", [
+    # Whisper made a "no" of the reply's "the remote": the reply was cut off, and "Arctic
+    # island." asked as a command.
+    ("No, Arctic island.", None),
+    # The reply's words before what the person said kept that from cutting in at all.
+    ("Remote Arctic island. No, the kitchen.", True),
+    # And after a "stop" they are nothing to listen on for.
+    ("Stop, the remote Arctic island.", False)])
+async def test_its_own_words_in_what_is_heard_over_a_reply_are_not_the_persons(heard, listen):
+    session, sent, _, start = _long_reply(heard)
+    original = session.assistant.ask
+
+    async def ask(text, on_text=None, **told):
+        assert on_text
+        on_text("It lies on the remote Arctic island of Spitsbergen. ")
+        return await original(text, on_text)
+
+    session.assistant.ask = ask
+    await start()
+    turn = session._turn
+    assert turn and turn.task
+    if listen is None:
+        assert not turn.task.done() and not {"stop", "pause"} & {
+            m["type"] for m in sent if isinstance(m, dict)}
+        await session.close()
+        return
+    await asyncio.wait_for(asyncio.gather(turn.task, return_exceptions=True), 2)
+    assert sent[-1] == {"type": "stop", "listen": listen, "turn": 1}
+
+
 async def test_stop_after_the_wake_word_over_a_reply_ends_the_listening():
     session, sent, assistant = _session("Stop.", "unused", ["end"])
     session.engine.cfg.conversation.keep_listening = True

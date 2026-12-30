@@ -1,5 +1,6 @@
 """What is said over a reply without the wake word, and what of it is carried on as a
-command (`heard.cuts_in`): one table, each case with what went wrong without it."""
+command (`heard.cuts_in`), the reply's own voice in it taken out first (`own_voice`,
+`past_own`): a table each, each case with what went wrong without it."""
 
 import pytest
 from hobo.heard import cuts_in
@@ -60,6 +61,42 @@ CUTS_IN = [
 @pytest.mark.parametrize("text, expected", CUTS_IN)
 def test_what_cuts_in_on_a_reply_and_what_is_carried_on(text, expected):
     assert cuts_in(text) == expected
+
+
+SAYING = "Svalbard is a remote Arctic island group. It is not raining there now."
+
+# What was heard over the reply above, where the bindle left some of its voice in what it
+# heard, and what is made of it, as `Session._make_out` makes it: None, the reply's own
+# voice or not for the assistant; "", quiet; otherwise the command carried on.
+OVER_OWN_VOICE = [
+    # All of it the reply's, by its words: "no" is in "not" and "now", but is no word of it.
+    ("Arctic island group.", None), ("It is not raining", None), ("No.", ""),
+    # Whisper made a "no" of the reply's "is a remote", which cut it off and was asked
+    # "Arctic island." as a command.
+    ("No, Arctic island.", None), ("Wait, remote Arctic island group.", None),
+    # A "no" with words of the person's own is a "no", and a call for quiet is the
+    # person's, whatever follows.
+    ("No, the kitchen.", "the kitchen."), ("No, stop.", ""),
+    ("Wait a minute, raining there now", ""),
+    # After a lead-in Whisper makes of nothing else, or the assistant's name, the reply's
+    # words are no command.
+    ("Stop, a remote Arctic island.", ""), ("Hobo, Arctic island group.", ""),
+    ("Never mind, Arctic island group", ""),
+    # The reply's words heard before what the person said kept it from cutting in at all.
+    ("Remote Arctic island. No, the kitchen.", "the kitchen."),
+    ("It is not raining there now. Stop.", ""),
+    # Not when run straight into them, as the reply's own words go on: Whisper writes a
+    # pause where one voice gives way to another.
+    ("Arctic island group no the kitchen", None),
+]
+
+
+@pytest.mark.parametrize("text, expected", OVER_OWN_VOICE)
+def test_the_replys_own_voice_heard_over_it_is_not_the_persons(text, expected):
+    from hobo.heard import own_voice, past_own
+
+    said = past_own(text, SAYING)
+    assert (None if own_voice(said, SAYING) else cuts_in(said, saying=SAYING)) == expected
 
 
 ROOMS = ["Bedroom", "Living Room", "Kitchen", "Hall"]

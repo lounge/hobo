@@ -19,13 +19,14 @@ from protocol.sounds import chime, ring
 from .config import Config
 from .heard import (
     ASKS,
-    bare,
     cuts_in,
     declines,
     is_command,
     is_stop,
     may_cut_in,
     may_take_an_object,
+    own_voice,
+    past_own,
 )
 from .llm import BROKE_OFF, Assistant, Thinking
 from .tts import Sentences
@@ -660,23 +661,22 @@ class Session:
             text = ""
         if not self._overhearing or no != self._turn_no:
             return  # the turn ended, or was interrupted, while this was transcribed
-        rest = cuts_in(text, unfinished)
-        # Its own voice, where the bindle did not get all of it out of the
-        # microphone: a reply that says "stop" must not stop itself. Word by word:
-        # a "No." over a reply that says "now" or "not" is the person's. And by what it was
-        # saying then (`playing`), not all of the reply: that is sent up to 20 s ahead, and
-        # a "No." over it was taken for its own whenever a "no" was still to come.
-        heard = bare(text)
-        own = bool(heard) and f" {heard} " in f" {bare(playing)} "
+        # Its own voice, where the bindle did not get all of it out of the microphone, is
+        # taken out first (`own_voice`): by what it was saying then (`playing`), not all
+        # of the reply. That is sent up to 20 s ahead, and a "No." over it was taken for its
+        # own whenever a "no" was still to come.
+        said = past_own(text, playing)
+        rest = cuts_in(said, unfinished, saying=playing)
+        own = own_voice(said, playing)
         if rest is None or own:
             log.debug("[%s] overheard %r", self.name, text)
             if not unfinished:
                 await self._play_on()  # they have finished, and it was not for the assistant
-            elif not own and e.cfg.conversation.pause_on_speech and may_cut_in(text):
+            elif not own and e.cfg.conversation.pause_on_speech and may_cut_in(said):
                 await self._hold()
             return
         if unfinished and e.cfg.conversation.pause_on_speech and (
-                rest == "" and may_take_an_object(text) or rest == text):
+                rest == "" and may_take_an_object(said) or rest == said):
             # A "stop" so far may go on "the music", and a "stop the" is still being said
             # (`cuts_in` gives back the whole of a command that begins with "stop"). Held,
             # the reply is as quiet as if it were stopped, and what they want is told when

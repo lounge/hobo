@@ -22,6 +22,7 @@ before.
 - What follows a "no", a "wait" or a "never mind" over a reply is a command only when said apart from it ("no, the kitchen"): run into it ("no problem", "no rush", "wait for me") it is said to the room. A list of such phrases had grown by one at each misfire. The cases are one table (`test_heard.py`)
 - "No way", "no problem", "no worries" and the like, said to someone else over a held reply, play it on; "wait a minute" holds it as "wait" does. Both were carried as commands ("way!", "a minute.")
 - Hobo's own voice, heard over a reply, is what the speaker was saying then (`Speaker.playing`), not the whole reply sent 20 s ahead: a "No." was dropped whenever a "no" was still to come in it
+- The reply's own words in what is heard over it are taken out first (`own_voice`, `past_own`): "the remote Arctic island", heard as "No, Arctic island.", cut the reply off and was asked as a command, and heard before what the person said ("Remote Arctic island. No, the kitchen.") they kept it from cutting in at all. After a "stop" or "hobo" they are no command
 - What is said unasked waits, after a reply that listens on, for the bindle's `wake`, and the wake word counts it as heard only once it began to play: a "no" to the reply's question ended a timer nobody had heard
 - Each bindle says how far its speaker has come (`played`, each half second and once played out), so Hobo need not reckon it from when it sent the speech: what is said unasked waits until the bindle has played out, the wake word counts it heard only once it said it was playing it, and it is said again (twice at most) when it was never said to have played, as on a connection gone dead unseen. Older boards are still reckoned for
 - An `idle` that came as a held reply played out left it held for good, in both bindles
@@ -291,7 +292,6 @@ Most prompt rewordings that fixed one case broke another.
 
 ### System
 
-- The reply's own words get into what is heard over it ("the remote Arctic island" heard as "No, Arctic Island")
 - A "stop" over a reply is sometimes lost: WebRTC's echo canceller mutes the microphone while the speaker is loud. A plain adaptive filter did better in simulation
 - A command over a reply without "no", "wait" or "hobo" first is ignored, as it could be the room
 - Tidy the long parts once a bindle has run on its own hardware a while, least risky first: the camera out of `Session`, `Assistant._answer`, and overhearing out of `Session`. Already out: `sonos_queue.py`, `sonos_words.py`, `heard.py`, `timer_words.py` (and `read_call`), `day_words.py`, `Session`'s states (`Phase`, `Turn`, `Speaker`), and the timers', camera's and intercom's ways to the bindles out of `Engine` (`reach`)

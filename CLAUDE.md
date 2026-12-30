@@ -91,8 +91,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     `exclusive` runs each blocking model call in a thread, one at a time per model, and
     logs what fails once nobody waits for it. A turn that fails sends `error`, then
     says `BROKE_OFF` in Hobo's own voice (`_say_broke_off`), after `resume` if held.
-  - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `declines`,
-    `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...), for
+  - `heard.py`: the word rules for what was said (`is_stop`, `cuts_in`, `own_voice`,
+    `declines`, `asks_to_look`, `asks_to_send`, `asks_for_a_picture`, `awaits_answer`...), for
     `pipeline.py` and `llm.py`; `timer_words.py` the same for timers, where `read_call`
     reads a call to `set_timer` into what was asked for (`Asked`) before anything is set;
     `day_words.py` the day said ("tomorrow", "friday", "the 3rd") for timers, the calendar
@@ -226,7 +226,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 ## Things that span files
 
 - **Interruption.** After `listening_end` the bindle keeps sending audio, and `Session`
-  transcribes it every 300 ms for "stop" (`cuts_in`). "Stop the music" is a whole command
+  transcribes it every 300 ms for "stop" (`cuts_in`), the reply's own words in it taken out
+  first (`own_voice`, `past_own`, by `Speaker.playing`). "Stop the music" is a whole command
   (`TAKES_AN_OBJECT`); what follows another lead-in is carried on only when said apart ("no,
   the kitchen", not "no problem"). A cut-off turn stops its tools and keeps their calls in
   the conversation (`_keep_started`, `_cut_short`, through `_keep_calls`): a call left
