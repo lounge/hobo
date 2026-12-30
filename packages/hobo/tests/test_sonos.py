@@ -844,6 +844,66 @@ async def test_the_speakers_are_those_the_last_look_found_unless_none_answered()
     assert not await s.look_again()  # the same again: nothing has changed
 
 
+class Moved(FakeSpeaker):
+    """A speaker given a new address, as SoCo's object for the old one has it: what is asked
+    of it fails, as a request to that address does. Its name and uid it knows unasked."""
+
+    def __getattribute__(self, name):
+        if name.startswith("_") or name in ("player_name", "uid", "is_visible", "log"):
+            return super().__getattribute__(name)
+        raise requests.exceptions.ConnectionError(f"{name}: no answer at that address")
+
+
+def _moved(s: Sonos, network: FakeDiscovery, name: str) -> FakeSpeaker:
+    """The speaker in `name` given a new address, as its lease is renewed: found there, in
+    the rooms it played with, by the next look."""
+    old = next(x for x in s.speakers if x.player_name == name)
+    found = FakeSpeaker(old.player_name, old.log, state=old.state)
+    found.group = old.group
+    found.group.members[found.group.members.index(old)] = found
+    if found.group.coordinator is old:
+        found.group.coordinator = found
+    old.__class__ = Moved
+    network.answering = [found if x is old else x for x in s.speakers]
+    return found
+
+
+async def test_a_speaker_given_a_new_address_is_found_there_by_the_command_that_failed(
+        caplog):
+    # It failed every command until the speakers were next looked for: up to 5 minutes.
+    s, network = _found_later()
+    kitchen = _moved(s, network, "Kitchen")
+    room("", "Turn up the kitchen.")
+    assert await s.sonos_volume(room="kitchen", change=5) == "OK: Kitchen volume 25"
+    assert network.looks == 1 and kitchen in s.speakers
+    assert "a Sonos speaker did not answer" in caplog.text
+
+
+async def test_a_speaker_unplugged_is_looked_for_at_most_every_half_minute():
+    s, network = _found_later()
+    kitchen = next(x for x in s.speakers if x.player_name == "Kitchen")
+    kitchen.__class__ = Moved  # not there at all: no look finds it
+    network.answering = [x for x in s.speakers if x is not kitchen]
+    room("", "Turn up the kitchen.")
+    with pytest.raises(ToolError, match="No Sonos room called 'kitchen'"):
+        await s.sonos_volume(room="kitchen", change=5)
+    with pytest.raises(ToolError, match="No Sonos room called 'kitchen'"):
+        await s.sonos_volume(room="kitchen", change=5)
+    assert network.looks == 1
+
+
+async def test_a_room_stopped_alone_rejoins_the_others_where_they_are_now():
+    s, network = _found_later()
+    _all_together(s)
+    room("Bedroom", "Stop playing in the living room.")
+    await s.sonos_control("pause", "living room")
+    _moved(s, network, "Bedroom")  # one of those it played with, now at another address
+    assert await s.look_again()
+    room("Bedroom", "Start the music in the living room again.")
+    assert await s.sonos_control("play", "living room") == (
+        "OK: Living Room plays along with Bedroom and Kitchen again")
+
+
 async def test_the_first_speakers_found_bring_the_favorites_with_them(tmp_path, monkeypatch):
     monkeypatch.setenv("HOBO_CONFIG_DIR", str(tmp_path))  # not linked to Spotify
     log: list = []

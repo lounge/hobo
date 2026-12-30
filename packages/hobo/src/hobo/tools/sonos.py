@@ -18,6 +18,8 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 
+import requests
+
 from ..words import squash
 from .base import (
     Tool,
@@ -61,10 +63,15 @@ TOGETHER_SECONDS = 15.0
 # or the dashboard had "No title" playing in the room.
 NAMED_SOURCES = {"x-sonos-htastream:": "TV", "x-rincon-stream:": "Line-in"}
 # How soon after the speakers were looked for they may be looked for again for a room
-# asked for that no speaker known is in (`look_again`). A room with no speaker at all is
-# asked for too, and each look holds the command up until a speaker answers, or for the
-# 3 s `discover` waits if none does.
+# asked for that no speaker known is in, or a speaker that did not answer (`look_again`). A
+# room with no speaker at all is asked for too, and one unplugged does not answer, and each
+# look holds the command up until a speaker answers, or for the 3 s `discover` waits if
+# none does.
 LOOK_ASKED_EVERY_S = 30.0
+# What SoCo raises, through requests, for a speaker that does not answer: unplugged, or at
+# another address now, its lease renewed or the router started again.
+UNANSWERED = (requests.exceptions.ConnectionError, requests.exceptions.Timeout,
+              ConnectionError, TimeoutError)
 
 
 def discover(timeout: float = 3.0) -> list:
@@ -109,6 +116,10 @@ class NoSuchRoom(ToolError):
     come since the speakers were last looked for (`Sonos._call`)."""
 
 
+class NotAnswering(ToolError):
+    """A speaker did not answer: it may be at another address now (`Sonos._call`)."""
+
+
 class Sonos(Finding, Queueing):
     """The Sonos tools offered to the LLM. `speakers` are soco.SoCo objects."""
 
@@ -143,8 +154,9 @@ class Sonos(Finding, Queueing):
         self._queued: dict[str, tuple[str, int]] = {}  # speaker -> (link, queue size)
         self._load_seconds: dict[str, float] = {}  # speaker -> how long its last load took
         # Speaker stopped by taking it out of the rooms it played with -> one of those, to
-        # go back to when it is asked to play again (`_leave`, `_rejoin`).
-        self._left: dict[str, object] = {}
+        # go back to when it is asked to play again (`_leave`, `_rejoin`). By their uids:
+        # the speaker kept would ask the address it had then.
+        self._left: dict[str, str] = {}
         # (what was said, the music) -> when it was asked for, and where it started then
         # (`_together`).
         self._starts: dict[tuple[str, str], tuple[float, asyncio.Future]] = {}
@@ -406,7 +418,7 @@ class Sonos(Finding, Queueing):
         on. If it led them, Sonos hands them to another of theirs."""
         others = [m for m in _rooms(speaker.group) if m is not speaker]
         speaker.unjoin()
-        self._left[speaker.uid] = others[0]
+        self._left[speaker.uid] = others[0].uid
         if speaker.get_current_transport_info()["current_transport_state"] == "PLAYING":
             self._pause(speaker)  # on its own now: this cannot reach the others
         return (f"OK: music stopped in {speaker.player_name}; it plays on in "
@@ -415,7 +427,8 @@ class Sonos(Finding, Queueing):
     def _rejoin(self, speaker) -> str | None:
         """Put a room that `_leave` stopped back with the rooms it left, if they still
         play: on its own it has nothing to play on with."""
-        other = self._left.pop(speaker.uid, None)
+        left = self._left.pop(speaker.uid, None)
+        other = next((s for s in self.speakers if s.uid == left), None) if left else None
         if (other is None or len(_rooms(speaker.group)) > 1
                 or self._state(other) != "PLAYING"):
             return None
@@ -745,11 +758,15 @@ class Sonos(Finding, Queueing):
 
     async def _call(self, fn) -> str:
         """Run `fn`, which asks the speakers, in a thread. For a room that no speaker known
-        is in, the speakers are looked for, and `fn` is run again if they have changed: it
-        raises that before it has done anything to them."""
+        is in, or a speaker that did not answer, the speakers are looked for, and `fn` is run
+        again if they have changed. It raises the first before it has done anything to them,
+        and the second at the first thing asked of that speaker, which did none of it; what
+        it asked of the others before is asked again as it was, of the rooms they are in
+        now. One whose address had changed failed every command until the speakers were
+        next looked for, up to `devices.SONOS_AGAIN_S` later."""
         try:
             return await self._in_thread(fn)
-        except NoSuchRoom:
+        except (NoSuchRoom, NotAnswering):
             if not await self.look_again(asked=True):
                 raise
         return await self._in_thread(fn)
@@ -760,6 +777,9 @@ class Sonos(Finding, Queueing):
             return await asyncio.to_thread(fn)
         except ToolError:
             raise
+        except UNANSWERED as e:
+            log.warning("a Sonos speaker did not answer: %s", e)
+            raise NotAnswering(f"Sonos error: {e}") from e
         except Exception as e:  # SoCo raises many unrelated types; report them all
             log.exception("Sonos call failed")
             raise ToolError(f"Sonos error: {e}") from e

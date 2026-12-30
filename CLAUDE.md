@@ -111,9 +111,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     side, carrying on without any that fail, into a `Home` (tools and a description for the
     prompt). Hue and Sonos may come later or go: `Home.jobs`, run `supervised` by `serve`
     (not by `hobo-cli`), connect the bridge again (`_keep_hue`), look for the speakers
-    again (`Sonos.look_again`, also for a room asked for that none known is in) and read
-    the calendar (`Calendars.run`). A system says what is wrong, and that it is right
-    again, through `Home.note`, which replaces its note.
+    again (`Sonos.look_again`, also for a room asked for that none known is in, or a
+    speaker that did not answer) and read the calendar (`Calendars.run`). A system says
+    what is wrong, and that it is right again, through `Home.note`, which replaces its note.
     `Home.follow` offers the light and Sonos tools only while there is something for
     them, and tells `Home.changed` (each `Assistant.offer`, from `build_engine`) only when
     the tools or the description change. A system not set up is not tried (Sonos needs

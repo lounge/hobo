@@ -50,6 +50,7 @@ before.
 - Plejd's connection, gone without a word when Bluetooth is reset under it over a sleep, is let go of once a ping goes unanswered for 10 s, and made again when the lights are back in range; a command waits 15 s at most for the mesh, and is refused at once while the keep-alive finds them out of reach, as Hue's are. bleak on macOS waited for ever: the lights showed as last reported, a command for them hung the turn, and nothing connected again until Hobo restarted. Out of reach and back are each logged once, not every minute
 - Hue and Sonos come back on their own: a bridge away at startup or lost later is connected to again every 30 s, by mDNS where it has moved, and its lights are refused at once while it is away, as Plejd's are; the speakers are looked for every 5 minutes, and for a room asked for with none known. The model's tools and the home's description follow, changed only when what is there has. With Hue paired, Hobo starts while the bridge is away
 - After the home changes (a system or a room comes or goes), each connected bindle's prompt is read into the model server's cache anew, one at a time and only while none is spoken to (`Engine.warm_anew`): its next command read it all again, more than its warm-up at the wake word covers
+- A Sonos speaker given a new address is found there by the command it failed: a speaker that does not answer has the speakers looked for (at most every 30 s, as for a room nobody knows), and the command is done again if they have changed. It failed every command until the next look, up to 5 minutes. A room stopped alone rejoins the others by their uids, where they are now: one of them at a new address failed the "play" that put it back. Tried with stand-ins only
 - A Hue bridge that says no (Hobo's key not taken, too busy, its own error, an HTTP status) is said so to the model, as final, with why: it was a tool that broke, to be tried again, with a traceback in the log
 - From the code review of 22 December 2026: music asked for again in another turn plays (`_together` goes by the turn, B6); "what's playing?" says every room unless one was named (B17); Plejd out of reach and back, and a calendar that failed and was then read, are said so on the dashboard and then no longer (`Home.note`, B16); closing Plejd no longer waits for ever on a link gone silent (B15)
 
@@ -268,7 +269,7 @@ Most prompt rewordings that fixed one case broke another.
 
 ### Devices
 
-- Sonos: a speaker whose address changed fails commands until the next look (up to 5 minutes), as a failed command starts none; a room left to rejoin keeps the speaker it had. Hue: a bridge that loses power is noticed by aiohue only after some 90 s, each command failing after 10 s meanwhile. Neither is tried against real hardware yet
+- Hue: a bridge that loses power is noticed by aiohue only after some 90 s, each command failing after 10 s meanwhile. Neither this nor a Sonos speaker found at a new address (Done) is tried against real hardware yet
 - PS5: wake it from rest, say whether it is on, resting or off
 
 ### Bindles
