@@ -73,7 +73,8 @@ async def shown():
 
 async def _get(url, **headers):
     async with aiohttp.ClientSession() as http, http.get(url, headers=headers) as answer:
-        return answer.status, answer.headers, await answer.text()
+        # Leniently: the page's icons are no text, and nothing is looked for in them.
+        return answer.status, answer.headers, await answer.text(errors="replace")
 
 
 async def _say(engine, name="kitchen"):
@@ -557,13 +558,13 @@ async def test_the_files_the_page_is_made_of_are_served(shown):
     _, url = await shown(_engine(FakeAssistant("")))
     _, _, body = await _get(url + "/")
     files = re.findall(r'(?:src|href)="\./(assets/[^"]+)"', body)
-    assert any(f.endswith(".js") for f in files) and any(f.endswith(".css") for f in files)
+    kinds = {".js": "javascript", ".css": "text/css", ".png": "image/png"}  # its icons
+    assert {Path(f).suffix for f in files} == kinds.keys(), files
     for file in files:
         status, headers, _ = await _get(f"{url}/{file}")
         assert status == 200 and "default-src 'none'" in headers["Content-Security-Policy"]
         assert headers["X-Content-Type-Options"] == "nosniff"
-        kind = "javascript" if file.endswith(".js") else "text/css"
-        assert kind in headers["Content-Type"]
+        assert kinds[Path(file).suffix] in headers["Content-Type"]
 
 
 async def test_the_files_the_page_is_made_of_are_kept_by_the_browser_and_the_page_is_not(

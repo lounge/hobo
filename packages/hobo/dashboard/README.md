@@ -41,6 +41,10 @@ NODE_EXTRA_CA_CERTS=../../../config/hobo-ca.pem npm run dev
   the amber word for what is not as it should be.
 - `src/components/ui/`: shadcn's, added with `npx shadcn@latest add <name>`, never edited
   by hand.
+- `src/assets/`: the page's icon, 64 px for the tab and 180 px for a phone's home screen
+  (`index.html` links both; Vite puts them in `assets/`, which Hobo serves without the
+  token, as the login page needs them too). Made from a larger picture, squared, with
+  `sips -z`.
 
 Black and white; cyan (`--highlight`) for what is alive or lit; violet (`--answer`) for a
 bindle listening for an answer, as on a board, and for the chart's second part beside cyan;
