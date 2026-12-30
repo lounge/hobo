@@ -34,6 +34,7 @@ from .vad import Endpointer
 from .vision import LookError
 
 if TYPE_CHECKING:
+    from .firmware import Firmware
     from .intercom import Intercom
     from .telegram import Chat
     from .timers import Timers
@@ -172,6 +173,8 @@ class Engine:
     # The Telegram chat, which asks the models beside the bindles (`Chat.busy`), and is
     # shown on the dashboard as one of them. None without [telegram].
     chat: Chat | None = None
+    # The firmware offered to the boards that can take it (`update` in `protocol`).
+    firmware: Firmware | None = None
 
     def __post_init__(self) -> None:
         # One request at a time per model (see `exclusive`); a second bindle simply

@@ -11,9 +11,12 @@ import sys
 import time
 import weakref
 from collections.abc import Awaitable, Callable
+from http import HTTPStatus
 
 from protocol import Msg, decode, encode
+from websockets.asyncio.server import ServerConnection
 from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Request, Response
 
 from . import tls
 from .config import (
@@ -26,6 +29,7 @@ from .config import (
     load_config,
 )
 from .devices import Home, connect_home, fake_home
+from .firmware import FETCHED_AT, Firmware
 from .llm import Assistant, Thinking, new_client
 from .lmstudio import Keeper
 from .memory import MEMORY_FILE, Memory
@@ -201,7 +205,17 @@ async def handle(ws, engine: Engine, door: Door | None = None,
         # had to say unasked goes to this one (`Session.close`). Its connection is left
         # open: two of one name, each closing the other's, would never stop coming back.
         await replaced.close()
-    if engine.timers:
+    # Before any turn, as nothing else is under way: a board that takes it goes, and comes
+    # back with it in a minute or so.
+    runs, machine = hello.get("firmware"), hello.get("machine")
+    update = engine.firmware.offer(name, runs, machine) if (
+        engine.firmware and isinstance(runs, str) and isinstance(machine, str)) else None
+    if update and engine.firmware:
+        try:
+            await ws.send(encode(Msg.UPDATE, path=update))
+        except ConnectionClosed:
+            engine.firmware.not_sent(update)  # it is told as it comes back
+    elif engine.timers:
         engine.timers.retry()  # one that ran out with no bindle to say so is said now
     image_next = False  # the next binary frame is the picture an `image` announced
     try:
@@ -327,6 +341,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         timers=timers,
         vision=vision,
         intercom=intercom,
+        firmware=Firmware(),
     )
     # What the dashboard shows of the last turns outlives a restart. Not a pretend
     # home's, which would be mixed in with the real one's, and not without a
@@ -349,7 +364,26 @@ def listen(engine: Engine, host: str, port: int, secure: ssl.SSLContext | None =
     # open a WebSocket to this machine. Without this, a page visited on Hobo's
     # machine could give commands, without a token on 127.0.0.1, and hear the replies.
     return websockets.serve(lambda ws: handle(ws, engine, door, rooms), host, port,
-                            max_size=2**22, origins=[None], ssl=secure)
+                            max_size=2**22, origins=[None], ssl=secure,
+                            process_request=lambda connection, request: _firmware_fetched(
+                                engine, connection, request))
+
+
+def _firmware_fetched(engine: Engine, connection: ServerConnection,
+                      request: Request) -> Response | None:
+    """The firmware a board was told to fetch (`update`), answered over plain HTTPS in place
+    of a WebSocket; None for anything else, which goes on to be one."""
+    if not request.path.startswith(FETCHED_AT):
+        return None
+    data = engine.firmware.fetch(request.path) if engine.firmware else None
+    if data is None:
+        return connection.respond(HTTPStatus.NOT_FOUND, "No firmware here.\n")
+    response = connection.respond(HTTPStatus.OK, "")
+    del response.headers["Content-Type"], response.headers["Content-Length"]
+    response.headers["Content-Type"] = "application/octet-stream"
+    response.headers["Content-Length"] = str(len(data))
+    response.body = data
+    return response
 
 
 async def supervised(what: str, job: Callable[[], Awaitable[None]]) -> None:
