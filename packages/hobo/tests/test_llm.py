@@ -264,6 +264,18 @@ async def test_what_an_alarm_is_to_do_as_it_rings_is_not_done_now_as_well(said, 
     assert (turn.calls[0].result == AS_IT_RINGS) != now
 
 
+async def test_what_is_said_after_cancelling_an_alarm_is_done():
+    # The lights stayed on, and the model was told to say that the alarm would do it.
+    client = ModelServer(
+        [_chunk(tool_calls=[_tool(0, "cancel_timer", '{"name": "alarm"}', "a"),
+                            _tool(1, "set_lights", '{"target":"kitchen","on":false}', "b")])],
+        [_chunk("Done.")])
+    assistant, actions = _assistant(client)
+    turn = await assistant.ask("Cancel my alarm, then turn off the kitchen lights.")
+    assert ("set_state", "Kitchen", {"on": False}) in actions
+    assert AS_IT_RINGS not in [c.result for c in turn.calls]
+
+
 async def test_errors_are_reported_to_the_model_not_raised():
     client = ModelServer(
         [_chunk(tool_calls=[_tool(0, "set_lights", '{"target":"garage","on":true}', "a"),

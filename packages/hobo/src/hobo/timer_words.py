@@ -63,10 +63,31 @@ NEW = re.compile(r"^(?:new|another)\b", re.IGNORECASE)
 # "when it rings". Without it, "and" joins something to do now (`done_now`).
 # And "the alarm should", as a correction comes: "No, the alarm should turn on the bedroom
 # lights", after "... every weekday and turn on the bedroom lights", was something to do now.
-TIED = re.compile(r"\b(?:then|it(?:'ll| (?:should|will|must|can|has to))|when it|as it|"
+# Not what is said of the alarm itself ("it should be at 7", "the alarm will not stop"), a
+# "then" that ends what was said ("wake me at 7 then. Turn off the lights"), nor one before
+# something to turn off: "set an alarm for 6 and then turn off the lights" is said on the way
+# to bed, and the lights stayed on until 6.
+TIED = re.compile(r"\b(?:when it|as it|(?:"
+                  r"then(?!\s*[.!?;])(?!(?:\s+(?:please|also|just|you|can|could|should))*\s+"
+                  r"(?:(?:turn|switch|shut|put)\s+(?:(?!(?:on|and)\b)[\w'-]+\s+){0,5}(?:off|out)|"
+                  r"stop|pause)\b)|"
+                  r"it(?:'ll| (?:should|will|must|can|has to))|"
                   r"(?<=\balarm )(?:should|will|must|can|has to|is to)|"
                   r"have it|so it|that (?:will|would|should|turns?|switch(?:es)?|starts?)|"
-                  r"to (?:turn|switch|start|put|play|open|dim|set))\b", re.IGNORECASE)
+                  r"to (?:turn|switch|start|put|play|open|dim|set))"
+                  r"(?!\s+(?:not|never|does|doesn't|be|is|rings?|goes? off|sounds?|repeats?)\b))\b",
+                  re.IGNORECASE)
+# What asks for an alarm to be set, or changed: before the alarm it asks for.
+_SETTING = re.compile(r"\b(?:set|start|make|create|add|put|schedule|need|want|give|have|change"
+                      r"|move)\b", re.IGNORECASE)
+_WAKE = re.compile(r"\bwake (?:me|us|him|her|them)\b", re.IGNORECASE)
+# What is said to end one, or to quiet it: nothing is then an alarm's to do. "No" only right
+# before it: "No, the alarm should turn on the lights" is a correction.
+_ENDING = re.compile(r"\b(?:cancel|delete|remove|clear|stop|skip|snooze|silence|mute|dismiss|"
+                     r"(?:turn|switch|shut)\s+(?:(?:my|the|that|this)\s+)?off|"
+                     r"no(?=\s+(?:more\s+)?$))\b|\b(?:turn|switch|shut)\s+off\b", re.IGNORECASE)
+_NOW = re.compile(r"\b(?:right )?now\b|\bright away\b|\bat once\b|\bimmediately\b",
+                  re.IGNORECASE)
 # What is said to cancel one, around what says which: "cancel the 8 o'clock alarm", "no
 # alarm tomorrow", "skip Friday's alarm".
 CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|skip|no|please)\b",
@@ -323,12 +344,23 @@ def done_as_it_rings(heard: str) -> bool:
     alarm, nor joined to it by "and" alone (`done_now`), to be done now. "Start a recurring
     alarm for 8 o'clock every day. Then you should start the bedroom lights and call it a
     wake up alarm" came with the lights put on the alarm, and turned on now as well, ten
-    times in ten. A tool that acts is then not called (`Assistant._run_tool`)."""
+    times in ten. A tool that acts is then not called (`Assistant._run_tool`).
+
+    Only of an alarm being set, or changed: "cancel my alarm, then turn off the lights" left
+    them on, with the model told to say that the alarm would do it. When in doubt it is
+    False: something done now as well can be undone, and something left undone is not seen."""
     said = CALLED.sub(" ", _NAMING.sub(" ", heard))
     alarm, tied = ALARM.search(said), TIED.search(said)
     if not alarm or not tied or tied.start() < alarm.end():
         return False
     before, between = said[:alarm.start()], said[alarm.end():tied.start()]
+    if _ENDING.search(before) or _NOW.search(said, tied.end()):
+        return False
+    # Set, by a word for it, an hour, or as what "the alarm should" do; not asked about:
+    # "What time is my alarm? Then turn on the lights".
+    if not (_SETTING.search(before) or _WAKE.match(said, alarm.start()) or "?" not in between
+            and (HOUR.search(between) or not between.strip())):
+        return False
     # "Wake me up at 7 and then turn on the lights": the "and" of "and then" ties it too.
     return not (re.search(r"\band\b|[.!?;](?=\s)", before, re.IGNORECASE)
                 or re.search(r"\band\b(?!\s*$)", between, re.IGNORECASE))

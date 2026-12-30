@@ -258,8 +258,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   you see" (`asks_to_look`), a plain "send that to my phone" (`asks_to_send`), "take a
   picture and send it to me" (`asks_for_a_picture`, `_look_and_send`), something to do said
   with an alarm by "and" alone, which is for now (`done_now`), and what is tied to its
-  ringing, which is not done now as well (`done_as_it_rings`), genres (`genre_asked`), which
-  room the music is in (`Sonos._speaker`), which room's camera to look through
+  ringing, which is not done now as well (`done_as_it_rings`, of an alarm being set alone), genres
+  (`genre_asked`), which room the music is in (`Sonos._speaker`), which room's camera to look through
   (`rooms_to_look_in`), a picture sent from the phone, pointed at (`asks_about_sent`), the
   rooms music moves from (`sonos_move_music`: the one the user named, or all), and a command
   said again, whose earlier exchange is left out of the conversation so the model does not

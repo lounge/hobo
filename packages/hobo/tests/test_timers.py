@@ -1727,6 +1727,30 @@ async def test_what_is_said_with_and_alone_is_to_be_done_now_not_as_it_rings(hea
     # Nothing tied to it, or no alarm at all: a timer's command is put off by its tool.
     ("set an alarm for 7 every day and call it wake up", False),
     ("turn the lights off in the bedroom in one minute", False),
+    ("Can you set an alarm for 7? It should turn on the bedroom lights.", True),
+    ("change my alarm to 8 and have it turn on the lights", True),
+    ("No, the alarm should turn on the bedroom lights.", True),
+    ("set an alarm for 7 that turns on the lights when it rings", True),
+    ("wake me at 7, and when it rings turn on the lights", True),
+    # No alarm is being set: it is cancelled, quieted, asked about or only mentioned.
+    ("Cancel my alarm, then turn off the kitchen lights.", False),
+    ("Cancel my alarm for 7, then turn on the kitchen lights.", False),
+    ("Stop the alarm then turn on the kitchen lights", False),
+    ("Turn my alarm off, then turn on the kitchen lights", False),
+    ("Turn off the alarm, then turn on the kitchen lights", False),
+    ("no alarm tomorrow, then play some jazz", False),
+    ("Snooze the alarm then put the radio on", False),
+    ("What time is my alarm set for? Then turn the lights on.", False),
+    ("Is my alarm set for 7? Then turn the lights on.", False),
+    ("tell the bedroom to wake up and then come down for breakfast", False),
+    ("text me that the alarm should be at 7", False),
+    ("the alarm will not stop, turn off the bedroom lights", False),
+    # Set, with something else to do now.
+    ("Set an alarm for 7 that turns on the lights, and play some jazz now", False),
+    ("set an alarm for 6 and then turn off the lights", False),
+    ("Set an alarm for 6. Then you can turn the bedroom lights off.", False),
+    ("wake me at 7 then. Turn off the lights.", False),
+    ("wake me at 7 and then turn on the lights and turn the fan off", True),
 ])
 def test_what_is_all_an_alarms_to_do_as_it_rings(heard, later):
     from hobo.timer_words import done_as_it_rings
