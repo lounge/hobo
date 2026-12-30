@@ -16,7 +16,8 @@ typedef enum {
 } lights_t;
 
 // Start the lights, `percent` bright (0: off), to show what lights_show is first told. At
-// startup, before it. Lights that cannot be lit are only logged: the bindle works without.
-void lights_start(int percent);
+// startup, before it. `order` is the order they take red, green and blue in, each once:
+// "GRB", "RGB"... Lights that cannot be lit are only logged: the bindle works without.
+void lights_start(int percent, const char *order);
 // Show `what` from now on: at once, and logged as it changes. From one task only.
 void lights_show(lights_t what);

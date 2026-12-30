@@ -197,11 +197,11 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   - `turns.py`: `KeptTurns`, the last turns, also kept in `config/turns.jsonl`; each made
     by `kept_turn`, a bindle's and the Telegram chat's alike.
   - `board.py`: `hobo-board-setup`, which writes an ESP32-S3 bindle's settings (Wi-Fi,
-    `id`, `room`, Hobo's address, token, `hobo-ca.pem` and `lights`) and its listening
-    chime (from `protocol.sounds`) into its flash over USB, with `--firmware` the firmware
-    too. Its docstring is the layout the firmware reads; keep the two in step (`MOST` and
-    `LIGHTS` are tested against `settings.h`). The token it writes is the board's own
-    (`config.bindle_token`).
+    `id`, `room`, Hobo's address, token, `hobo-ca.pem`, `lights`, and the gains, volume and
+    colour order a board is tuned by) and its listening chime (from `protocol.sounds`) into
+    its flash over USB, with `--firmware` the firmware too. Its docstring is the layout the
+    firmware reads; keep the two in step (`MOST` and the defaults are tested against
+    `settings.h`). The token it writes is the board's own (`config.bindle_token`).
 - **`firmware/`**: the bindle on an ESP32-S3 board, in C; its README says what is where.
   `bindle.c` takes the turns as `client.py` does, step for step, in one task; `link.c`
   sends what it says from a task of its own (`sender`), so that it never waits on the

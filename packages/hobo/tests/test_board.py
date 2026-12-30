@@ -98,7 +98,8 @@ def test_a_board_is_given_what_it_needs_to_reach_hobo(hobo, monkeypatch):
     assert values == {
         "layout": 1, "wifi_ssid": "Home", "id": "kitchen", "room": "Kitchen", "lights": 30,
         "hobo_url": "wss://hobos-mac.local:8765", "token": OWN,
-        "ca": (hobo / tls.CA_FILE).read_text()}
+        "ca": (hobo / tls.CA_FILE).read_text(),
+        "mic_gain": 30, "loopback_gain": 30, "volume": 60, "lights_order": "GRB"}
     # Every key is one ESP-IDF's NVS takes: 15 characters at most.
     assert all(len(key) <= 15 for key in [*values, "wifi_pass"])
 
@@ -192,6 +193,30 @@ def test_a_boards_lights_are_as_bright_as_asked_or_off(hobo, monkeypatch):
     entry = re.search(rb"\x01\x01\x01\xff.{4}lights\0{10}(.)", usb.read(0x10000, 0x6000),
                       re.DOTALL)
     assert entry.group(1) == b"\0"
+
+
+def test_a_boards_sound_and_lights_are_tuned_as_asked(hobo, monkeypatch):
+    # Tried on the board until it sounds right, each by setting it up again: no firmware.
+    tuned = {"mic_gain": 0, "loopback_gain": 37, "volume": 100, "lights_order": "rgb"}
+    assert settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                    **tuned).items() >= {**tuned, "lights_order": "RGB"}.items()
+    for wrong, said in [({"mic_gain": 38}, "0 to 37 dB"), ({"loopback_gain": -1}, "0 to 37 dB"),
+                        ({"volume": 101}, "0 to 100"), ({"lights_order": "RGBW"}, "each once"),
+                        ({"lights_order": "RRB"}, "each once")]:
+        with pytest.raises(SetupError, match=said):
+            settings(load_config(), hobo, bindle="kitchen", room="", wifi="Home", token=OWN,
+                     **wrong)
+    usb = Board(TABLE)
+    monkeypatch.setattr(board, "_esptool", usb.esptool)
+    board.main(["kitchen", "--wifi", "Home", "--open", "--mic-gain", "24", "--loopback-gain",
+                "18", "--volume", "75", "--lights-order", "RGB"])
+    written = usb.read(0x10000, 0x6000)
+    for key, value in [(b"mic_gain", 24), (b"loopback_gain", 18), (b"volume", 75)]:
+        # NVS's u8 entry: namespace, type 0x01, span 1, no chunk, a CRC, its key, its value.
+        entry = re.search(rb"\x01\x01\x01\xff.{4}" + key.ljust(16, b"\0") + b"(.)", written,
+                          re.DOTALL)
+        assert entry and entry.group(1) == bytes([value]), key
+    assert b"lights_order" in written and b"RGB\0" in written
 
 
 @pytest.mark.parametrize("password", ["", "eight ch", "x" * 63, "0123456789abcdef" * 4])
@@ -448,5 +473,10 @@ def test_the_limits_are_what_the_firmware_has_room_for():
             for name, size in re.findall(r"char (\w+)\[(\d+)\];", header)}
     assert room == board.MOST
     assert f"#define SETTINGS_LAYOUT {board.LAYOUT} " in header
-    # And how bright the lights of a board set up before they were a setting are.
+    # And what a board set up before they were settings takes, and the most a gain is.
     assert f"#define SETTINGS_LIGHTS {board.LIGHTS} " in header
+    assert f"#define SETTINGS_MIC_GAIN {board.MIC_GAIN} " in header
+    assert f"#define SETTINGS_LOOPBACK_GAIN {board.LOOPBACK_GAIN} " in header
+    assert f"#define SETTINGS_VOLUME {board.VOLUME} " in header
+    assert f'#define SETTINGS_LIGHTS_ORDER "{board.LIGHTS_ORDER}" ' in header
+    assert f"#define SETTINGS_GAIN_MOST {board.GAIN_MOST} " in header

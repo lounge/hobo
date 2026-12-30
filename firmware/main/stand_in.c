@@ -83,7 +83,8 @@ static void console(void *arg) {
 
 #endif
 
-void sound_start(void) {
+void sound_start(const settings_t *s) {
+    (void)s;  // a stand-in has no gains or volume
     s_to_say = xQueueCreateStatic(sizeof(s_to_say_storage) / sizeof(said_t), sizeof(said_t),
                                   s_to_say_storage, &s_to_say_queue);
 #if CONFIG_BINDLE_RECORDED_COMMAND

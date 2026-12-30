@@ -147,17 +147,27 @@ static void run(void *arg) {
     }
 }
 
-void lights_start(int percent) {
+void lights_start(int percent, const char *order) {
     s_bright = (float)percent / 100.0f;
     memset(s_drawn, 0xff, sizeof(s_drawn));
     if (CONFIG_BINDLE_LIGHTS_GPIO < 0) {
         ESP_LOGI(TAG, "none: what they would show is only logged");
     } else {
+        // Where each colour goes in what a light is sent: `order` is R, G and B, each once
+        // (settings.c).
+        led_color_component_format_t colours = {.format = {
+            .r_pos = (uint32_t)(strchr(order, 'R') - order),
+            .g_pos = (uint32_t)(strchr(order, 'G') - order),
+            .b_pos = (uint32_t)(strchr(order, 'B') - order),
+            .w_pos = 3,  // none
+            .bytes_per_color = 1,
+            .num_components = 3,
+        }};
         led_strip_config_t strip = {
             .strip_gpio_num = CONFIG_BINDLE_LIGHTS_GPIO,
             .max_leds = COUNT,
             .led_model = LED_MODEL_WS2812,
-            .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+            .color_component_format = colours,
         };
         led_strip_rmt_config_t rmt = {0};  // led_strip's own: 10 MHz, no DMA
         esp_err_t err = led_strip_new_rmt_device(&strip, &rmt, &s_strip);

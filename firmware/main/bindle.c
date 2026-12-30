@@ -594,7 +594,7 @@ void bindle_run(const settings_t *s) {
     cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = from_pool, .free_fn = back_to_pool});
     load_chime();
     wake_word_start();
-    audio_start();
+    audio_start(s);
     if (!link_start(s, xTaskGetCurrentTaskHandle())) {
         stop_for_good();
     }

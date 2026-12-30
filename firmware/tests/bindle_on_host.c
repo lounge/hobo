@@ -236,7 +236,8 @@ void link_stop(void) {
 
 // The sound (audio.h, sound.h): a speaker that plays in the test's time.
 
-void audio_start(void) {
+void audio_start(const settings_t *s) {
+    (void)s;
 }
 
 void audio_listen(TaskHandle_t listener) {

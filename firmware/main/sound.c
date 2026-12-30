@@ -2,7 +2,8 @@
 // ES7210 hears its two microphones, and an ES8311 drives its speaker through an NS4150B
 // amplifier. Written from Waveshare's schematic (V1.1) and its demo code (factory_01's
 // hardeware_driver/bsp_board.c) before a board was to hand: run on none yet. Where it only
-// follows the demo, it says so; the log says what a board needs tuned (heard_echo).
+// follows the demo, it says so; the log says what a board needs tuned (heard_echo), and
+// hobo-board-setup tunes it, with no new firmware (`mic_gain`, `loopback_gain`, `volume`).
 //
 // Both go over one I2S port at 16 kHz, as the demo has them: the ESP32-S3 the master, in
 // Philips mode with two 32-bit slots, inside which the ES7210 sends its four inputs as
@@ -68,11 +69,6 @@ static const char *TAG = "sound";
 #define INPUTS 4
 #define REFERENCE 0
 #define MICROPHONE 1
-// The ES7210's gain, of each input, the loopback's as well: the demo's. The loopback comes
-// through its divider at about -24 dB of the speaker's signal, so with the speaker loud
-// enough it could clip: the log says how loud it came (see heard_echo).
-#define GAIN_DB 30.0f
-#define VOLUME 60  // of 100, the ES8311's: -20 dB, as the demo starts
 
 // The DMA's buffers, both ways: 15 ms each, 90 ms in all, which the speaker is ahead of what
 // it plays by at most, and the microphone behind what it hears.
@@ -92,11 +88,19 @@ static const char *TAG = "sound";
 // A sound the speaker played, from the loopback's level: above this, -50 dBFS, it sounded.
 #define SOUNDED_RMS 100
 #define ECHO_LEAST_FRAMES 6  // and what echo cancelling did is said for 0.5 s of it or more
+#define CLIPPED 32000  // a sample this loud, or louder, is taken for one clipped
 
 static i2c_master_bus_handle_t s_i2c;
 static i2c_master_dev_handle_t s_expander;
 static i2s_chan_handle_t s_tx, s_rx;
 static esp_codec_dev_handle_t s_in, s_out;
+// As the settings say, from sound_start on: the ES7210's gains in dB, the microphones' and
+// the loopback's, and the ES8311's volume of 100. The demo's 30 dB for each input, and 60,
+// -20 dB, as it starts, are the defaults. The loopback comes through its divider at about
+// -24 dB of the speaker's signal, so with the speaker loud enough it could clip at the same
+// gain as the microphones: the log says how loud each came (heard_echo).
+static float s_mic_gain, s_loopback_gain;
+static int s_volume;
 
 // Under s_lock: whether the codecs are open, and the speaker's writes, which must not come
 // while the microphone's task opens them again.
@@ -184,9 +188,10 @@ static bool open_codecs(void) {
         return false;
     }
     for (int input = 0; input < INPUTS; input++) {
-        esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(input), GAIN_DB);
+        esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(input),
+                                          input == REFERENCE ? s_loopback_gain : s_mic_gain);
     }
-    esp_codec_dev_set_out_vol(s_out, VOLUME);
+    esp_codec_dev_set_out_vol(s_out, s_volume);
     esp_codec_dev_sample_info_t out = {.sample_rate = RATE, .channel = 2, .bits_per_sample = 32};
     err = esp_codec_dev_open(s_out, &out);
     if (err != ESP_CODEC_DEV_OK) {
@@ -257,7 +262,10 @@ static void start_aec(void) {
              (unsigned)(psram - heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
-void sound_start(void) {
+void sound_start(const settings_t *s) {
+    s_mic_gain = s->mic_gain;
+    s_loopback_gain = s->loopback_gain;
+    s_volume = s->volume;
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
     const i2c_master_bus_config_t bus = {
         .i2c_port = I2C_PORT,
@@ -331,7 +339,8 @@ void sound_start(void) {
 
 // What echo cancelling did, while the speaker sounded, said once it falls quiet: how much
 // of the speaker's sound it took out of the microphone, and how loud each came, as a board
-// is tuned by (GAIN_DB, VOLUME). Someone talking over the speaker counts as left in.
+// is tuned by (hobo-board-setup's --mic-gain, --loopback-gain and --volume). Someone
+// talking over the speaker counts as left in.
 static void heard_echo(float heard, float left, float played, int loudest_heard,
                        int loudest_played) {
     if (played / MIC_FRAME_SAMPLES > (float)SOUNDED_RMS * SOUNDED_RMS) {
@@ -347,13 +356,15 @@ static void heard_echo(float heard, float left, float played, int loudest_heard,
     if (s_echo.frames >= ECHO_LEAST_FRAMES) {
         const float most = 32767;
         ESP_LOGI(TAG, "over %.1f s of the speaker: echo cancelling took the microphone %.1f dB "
-                 "down; at their loudest, the microphone %.1f dBFS and the loopback %.1f%s",
+                 "down; at their loudest, the microphone %.1f dBFS and the loopback %.1f%s%s",
                  (double)s_echo.frames * MIC_FRAME_SAMPLES / RATE,
                  (double)(10 * log10f(s_echo.heard / (s_echo.left + 1))),
                  (double)(20 * log10f(s_echo.loudest_heard / most + 1e-9f)),
                  (double)(20 * log10f(s_echo.loudest_played / most + 1e-9f)),
-                 s_echo.loudest_played >= 32000 || s_echo.loudest_heard >= 32000
-                     ? ", clipped: less gain (GAIN_DB) or a quieter speaker (VOLUME)" : "");
+                 s_echo.loudest_heard >= CLIPPED
+                     ? "; the microphone clipped: less --mic-gain, or --volume" : "",
+                 s_echo.loudest_played >= CLIPPED
+                     ? "; the loopback clipped: less --loopback-gain, or --volume" : "");
     }
     memset(&s_echo, 0, sizeof(s_echo));
 }

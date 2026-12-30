@@ -6,20 +6,27 @@ partition of their own, not ESP-IDF's `nvs`, where Wi-Fi keeps its state: settin
 up again leaves that alone, and nothing the firmware keeps can overwrite these. Where the
 firmware's partition table puts it, and how large it is, is read from the board.
 
-    key        type    bytes   value
-    layout     u8              1: these keys, as here. A firmware that knows another refuses
-    wifi_ssid  string  1-32    the Wi-Fi network
-    wifi_pass  string  0-64    its password, empty for an open network
-    id         string  1-63    the bindle's name, as `[bindle] id`: `id` in `hello`
-    room       string  0-63    its room, as `[bindle] room`; may be empty
-    lights     u8      0-100   how bright its ring of lights is, in percent; 0 for off
-    hobo_url   string  ..255   Hobo's address, as `[bindle] hobo_url`: wss:// only
-    token      string  ..255   the bindle's own token (`[bindles]` in Hobo's secrets.toml)
-    ca         string          `hobo-ca.pem`, which Hobo's certificate is checked by
+    key            type    bytes   value
+    layout         u8              1: these keys, as here. A firmware that knows another refuses
+    wifi_ssid      string  1-32    the Wi-Fi network
+    wifi_pass      string  0-64    its password, empty for an open network
+    id             string  1-63    the bindle's name, as `[bindle] id`: `id` in `hello`
+    room           string  0-63    its room, as `[bindle] room`; may be empty
+    lights         u8      0-100   how bright its ring of lights is, in percent; 0 for off
+    hobo_url       string  ..255   Hobo's address, as `[bindle] hobo_url`: wss:// only
+    token          string  ..255   the bindle's own token (`[bindles]` in Hobo's secrets.toml)
+    ca             string          `hobo-ca.pem`, which Hobo's certificate is checked by
+    mic_gain       u8      0-37    the microphones' gain in dB, the ES7210's
+    loopback_gain  u8      0-37    its gain in dB of what the speaker plays, for echo cancelling
+    volume         u8      0-100   the speaker's volume, the ES8311's, of 100
+    lights_order   string  3       the order its lights take their colours in: GRB, RGB...
 
-`lights` came after layout 1, as a key the firmware can go without: a board set up
-before it has none, and lights at `LIGHTS` (`SETTINGS_LIGHTS` in settings.h); a firmware
-older than it passes it over. Neither needs another layout.
+`lights` came after layout 1, as a key the firmware can go without, and so did the last
+four, which a board is tuned by once it is heard (firmware/main/sound.c): a board set up
+before them has none, and takes `LIGHTS`, `MIC_GAIN`, `LOOPBACK_GAIN`, `VOLUME` and
+`LIGHTS_ORDER` (`SETTINGS_...` in settings.h); a firmware older than them passes them
+over. None needs another layout. The ES7210's gains are 0 to 30 dB in steps of 3, then
+34.5, 36 and 37.5: one between is taken as a step next to it (esp_codec_dev's `get_db`).
 
 The firmware's `settings_t` (firmware/main/settings.h) has room for each string at its
 most, and a byte for its end: `MOST` here, which test_board.py holds the two to. One longer
@@ -80,8 +87,14 @@ CHIME_RATE = 24000  # the voice's, as the Python bindle plays it (`bindle.client
 # The firmware as one file, from the board's first byte, as `idf.py merge-bin` makes it.
 FIRMWARE = Path("firmware/build/merged-binary.bin")
 LIGHTS = 30  # percent: seen across a lit room, and not glaring in a dark one
+# A board's sound as Waveshare's demo starts it, until it is heard (roadmap.md): the gains
+# in dB, of the microphones and the loopback alike, and the speaker's volume of 100.
+MIC_GAIN, LOOPBACK_GAIN, VOLUME = 30, 30, 60
+GAIN_MOST = 37  # the ES7210's 37.5 dB, in whole decibels
+LIGHTS_ORDER = "GRB"  # as the LEDs' datasheet has it; Waveshare's demo sends RGB
 # The most bytes each string may have: what the firmware's settings_t has room for.
-MOST = {"wifi_ssid": 32, "wifi_pass": 64, "id": 63, "room": 63, "hobo_url": 255, "token": 255}
+MOST = {"wifi_ssid": 32, "wifi_pass": 64, "id": 63, "room": 63, "hobo_url": 255, "token": 255,
+        "lights_order": 3}
 
 
 class SetupError(Exception):
@@ -89,7 +102,9 @@ class SetupError(Exception):
 
 
 def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str, token: str,
-             url: str = "", lights: int = LIGHTS) -> dict[str, str | int]:
+             url: str = "", lights: int = LIGHTS, mic_gain: int = MIC_GAIN,
+             loopback_gain: int = LOOPBACK_GAIN, volume: int = VOLUME,
+             lights_order: str = LIGHTS_ORDER) -> dict[str, str | int]:
     """A board's settings but the Wi-Fi password, from Hobo's own: the bindle's own
     `token`, Hobo's certificate authority, and its address on the home network, unless
     `url` says otherwise. Checked before the password is asked for.
@@ -104,6 +119,14 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
         raise SetupError(f"A Wi-Fi network's name is 1 to {MOST['wifi_ssid']} bytes.")
     if not 0 <= lights <= 100:
         raise SetupError("The lights are 0 to 100 percent bright: 0 turns them off.")
+    if not (0 <= mic_gain <= GAIN_MOST and 0 <= loopback_gain <= GAIN_MOST):
+        raise SetupError(f"A gain is 0 to {GAIN_MOST} dB.")
+    if not 0 <= volume <= 100:
+        raise SetupError("The speaker's volume is 0 to 100.")
+    lights_order = lights_order.upper()
+    if sorted(lights_order) != sorted(LIGHTS_ORDER):
+        raise SetupError("The lights' colour order is R, G and B, each once, such as GRB "
+                         "or RGB.")
     if not cfg.server.token:
         raise SetupError("Hobo has no [server] token. Set one in config/secrets.toml "
                          "first: see the README, Hobo on the network.")
@@ -119,7 +142,9 @@ def settings(cfg: Config, directory: Path, *, bindle: str, room: str, wifi: str,
     _usable(url, usual)
     _vouched(directory, urlsplit(url).hostname or "", usual)
     values = {"layout": LAYOUT, "wifi_ssid": wifi, "id": bindle.strip(), "room": room.strip(),
-              "lights": lights, "hobo_url": url, "token": token, "ca": ca.read_text()}
+              "lights": lights, "hobo_url": url, "token": token, "ca": ca.read_text(),
+              "mic_gain": mic_gain, "loopback_gain": loopback_gain, "volume": volume,
+              "lights_order": lights_order}
     for key, what in (("id", "The bindle's name"), ("room", "Its room"),
                       ("hobo_url", "Hobo's address"), ("token", "The token")):
         if len(str(values[key]).encode()) > MOST[key]:
@@ -290,8 +315,8 @@ def main(argv: list[str] | None = None) -> None:
         description="Write a bindle's settings into an ESP32-S3 board over USB, once its "
                     "firmware is on it: the Wi-Fi it joins, its name and room, what it "
                     "needs to reach Hobo (its address, token and certificate), the "
-                    "chime it listens with and how bright its lights are. The Wi-Fi "
-                    "password is asked for.")
+                    "chime it listens with, how bright its lights are, and its sound as "
+                    "it is tuned. The Wi-Fi password is asked for.")
     p.add_argument("id", help="the bindle's name; each needs its own")
     p.add_argument("--room", default="",
                    help="its room, as [bindle] room; Hobo's [rooms] can put it in another")
@@ -306,6 +331,18 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--lights", type=int, default=LIGHTS, metavar="PERCENT",
                    help="how bright its ring of lights is, 0 to 100; 0 for off "
                         f"(default: {LIGHTS})")
+    p.add_argument("--lights-order", default=LIGHTS_ORDER, metavar="ORDER",
+                   help="the order its lights take their colours in, should cyan show as "
+                        f"magenta: RGB or GRB (default: {LIGHTS_ORDER})")
+    p.add_argument("--mic-gain", type=int, default=MIC_GAIN, metavar="DB",
+                   help=f"its microphones' gain, 0 to {GAIN_MOST}: less if the log says "
+                        f"they clipped (default: {MIC_GAIN})")
+    p.add_argument("--loopback-gain", type=int, default=LOOPBACK_GAIN, metavar="DB",
+                   help="its gain of what the speaker plays, which echo cancelling takes "
+                        f"out of what it hears, 0 to {GAIN_MOST}: less if the log says it "
+                        f"clipped (default: {LOOPBACK_GAIN})")
+    p.add_argument("--volume", type=int, default=VOLUME,
+                   help=f"its speaker's volume, 0 to 100 (default: {VOLUME})")
     p.add_argument("--chime", default="", metavar="WAV",
                    help="a 16-bit WAV file to chime with as it listens, or none (default: "
                         "Hobo's two notes)")
@@ -334,7 +371,9 @@ def main(argv: list[str] | None = None) -> None:
         bindle = args.id.strip()
         kept = "" if args.new_token else bindle_tokens().get(bindle, "")
         checked = settings(cfg, config_dir(), bindle=bindle, room=args.room, wifi=args.wifi,
-                           url=args.hobo_url, lights=args.lights, token=kept or "a new one")
+                           url=args.hobo_url, lights=args.lights, token=kept or "a new one",
+                           mic_gain=args.mic_gain, loopback_gain=args.loopback_gain,
+                           volume=args.volume, lights_order=args.lights_order)
         chime = chime_image(args.chime)
         firmware = _firmware(args.firmware) if args.firmware else None
         if firmware is not None:  # its partitions, and room in them for the chime

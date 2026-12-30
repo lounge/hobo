@@ -10,9 +10,9 @@
 #include "freertos/task.h"
 #include "sound.h"
 
-// Get the speaker going, and the sound. At startup: it stops the board if there is no
-// memory for the speaker's queue, or for its task and the microphone's.
-void audio_start(void);
+// Get the speaker going, and the sound, as `s` tunes it. At startup: it stops the board if
+// there is no memory for the speaker's queue, or for its task and the microphone's.
+void audio_start(const settings_t *s);
 // Start hearing, telling `listener` of each frame with a task notification. Once Hobo is
 // there: nothing heard before could be sent, and a recording played in place of the
 // microphone must not be used up waiting for it.

@@ -87,6 +87,12 @@ firmware and:
   Hobo sends them
 - its lights' brightness, `--lights 0` (off) to `100`: 30 unless given, and for boards set
   up before there was `--lights`
+- its sound as it is tuned, from what its log says after each reply: the microphones' gain
+  (`--mic-gain`, 0 to 37 dB in steps of 3, 30 unless given), the gain of the speaker's sound
+  fed back for echo cancelling (`--loopback-gain`, the same), and the speaker's volume
+  (`--volume`, 0 to 100, 60); and the order its lights take their colours in, should cyan
+  show as magenta (`--lights-order RGB`, GRB unless given). Each is tried by setting the
+  board up again, without `--firmware`
 
 Run it without `--firmware` to write the settings and chime alone, as after a new
 `hobo-ca.pem`. A board moved to another room needs none of this: see `[rooms]` under

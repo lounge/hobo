@@ -159,7 +159,7 @@ static void hear(void *arg) {
     }
 }
 
-void audio_start(void) {
+void audio_start(const settings_t *s) {
     s_queue = heap_caps_malloc(QUEUED_BYTES, MALLOC_CAP_SPIRAM);
     if (!s_queue) {
         ESP_LOGE(TAG, "no PSRAM for the speaker's queue");
@@ -168,7 +168,7 @@ void audio_start(void) {
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
     s_frames = xQueueCreateStatic(FRAMES_KEPT, sizeof(s_frame), s_frames_storage,
                                   &s_frames_queue);
-    sound_start();
+    sound_start(s);
     // Both tasks now, the microphone's to wait for audio_listen: what they take is had at
     // startup, as the rest is.
     if (xTaskCreate(play, "speaker", TASK_STACK, NULL, TASK_PRIORITY, &s_player) != pdPASS

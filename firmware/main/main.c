@@ -40,7 +40,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(err);
     static settings_t settings;
     err = settings_load(&settings);
-    lights_start(err == ESP_OK ? settings.lights : SETTINGS_LIGHTS);
+    lights_start(settings.lights, settings.lights_order);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "%s: set it up with hobo-board-setup (see the README)",
                  err == ESP_ERR_NOT_FOUND ? "not set up" : "its settings cannot be read");
@@ -50,6 +50,10 @@ void app_main(void) {
     lights_show(LIGHTS_OFFLINE);  // until Hobo is there: the bindle's from then on
     ESP_LOGI(TAG, "%s%s%s, for Hobo at %s", settings.id, settings.room[0] ? " in " : "",
              settings.room, settings.hobo_url);
+    // What a board is tuned by (hobo-board-setup), as it took it.
+    ESP_LOGI(TAG, "the microphones at %u dB, the loopback at %u dB, the speaker at %u of 100; "
+             "the lights %u%% bright, in %s", settings.mic_gain, settings.loopback_gain,
+             settings.volume, settings.lights, settings.lights_order);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     network_start(&settings);

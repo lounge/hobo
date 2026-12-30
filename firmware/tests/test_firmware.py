@@ -226,13 +226,14 @@ def _hobo(hears=("",), voice=VOICE, replies=None, rate=24000, thinks=0.0,
     return NS(engine=engine, asked=assistant.asked, heard=heard)
 
 
-async def _with_hobo(firmware, tmp_path, authority, name, scenario, hears, **hobo_has):
-    """Run `scenario(board, hobo)` with a board called `name`, against a Hobo of its own
-    (`_hobo`)."""
+async def _with_hobo(firmware, tmp_path, authority, name, scenario, hears, written=None,
+                     **hobo_has):
+    """Run `scenario(board, hobo)` with a board called `name`, its settings as `_flash`
+    has them but for what is `written`, against a Hobo of its own (`_hobo`)."""
     hobo = _hobo(hears, **hobo_has)
     async with listen(hobo.engine, "127.0.0.1", 0, authority.tls) as server:
         url = f"wss://{HOBO_AT}:{server.sockets[0].getsockname()[1]}"
-        async with _board(_flash(firmware, name, authority.folder, url),
+        async with _board(_flash(firmware, name, authority.folder, url, **(written or {})),
                           tmp_path / name) as on_board:
             await on_board.until("bindle: idle")  # Hobo is there
             await scenario(on_board, hobo)
@@ -331,7 +332,9 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
     run = partial(_with_hobo, firmware, tmp_path, authority)
     (turn, turn_hobo), (asks, asks_hobo), (cut, cut_hobo), (held, held_hobo), \
         (early, early_hobo), (unplayable, _) = await asyncio.gather(
-            run("qemu-turn", _a_turn_and_a_timer, ["what time is it"]),
+            run("qemu-turn", _a_turn_and_a_timer, ["what time is it"],
+                written={"mic_gain": 24, "loopback_gain": 18, "volume": 75, "lights": 50,
+                         "lights_order": "RGB"}),
             run("qemu-asks", _a_question_and_its_answer, ["what time is it", "lights off"],
                 replies={"what time is it": "In which city?"}, keep_listening=True),
             run("qemu-cut", _a_stop_and_the_wake_word_over_replies,
@@ -341,7 +344,9 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
                 ["what time is it", "Not now, darling."], voice=LONG, pause_on_speech=True),
             run("qemu-thinking", _a_reply_held_before_it_comes,
                 ["what time is it", "Not now, darling."], pause_on_speech=True, thinks=6),
-            run("qemu-rate", _a_reply_it_cannot_play, ["what time is it"], rate=60000))
+            # Settings hobo-board-setup refuses, as something else could write them.
+            run("qemu-rate", _a_reply_it_cannot_play, ["what time is it"], rate=60000,
+                written={"mic_gain": 99, "volume": 150, "lights_order": "RRG"}))
 
     # Its hello carried its name, room and wake word, and Hobo let it in.
     assert "[qemu-turn] connected, in Kitchen" in caplog.text, turn.log
@@ -397,6 +402,15 @@ async def test_a_board_takes_turns_with_hobo(firmware, tmp_path, authority, capl
     # piece of it, and the turn went on to its end.
     assert unplayable.log.count("a reply at a rate that cannot be played") == 1, unplayable.log
     assert "60000 Hz" not in unplayable.log
+
+    # Its sound and lights as they were tuned, and as far as they can be where the settings
+    # ask for more, or for an order of colours that is none.
+    assert "main: the microphones at 24 dB, the loopback at 18 dB, the speaker at 75 of 100; " \
+           "the lights 50% bright, in RGB" in turn.log, turn.log
+    assert "main: the microphones at 37 dB, the loopback at 30 dB, the speaker at 100 of 100; " \
+           "the lights 30% bright, in GRB" in unplayable.log, unplayable.log
+    assert "mic_gain 99 is more than 37: taken as 37" in unplayable.log
+    assert "lights_order is not R, G and B, each once: taken as GRB" in unplayable.log
 
 
 async def test_a_board_that_should_not_be_let_in_is_not(firmware, tmp_path, authority, caplog):
