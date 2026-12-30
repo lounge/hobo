@@ -36,6 +36,7 @@ from .timer_words import (
     clock_time,
     instant,
     name_said,
+    number,
     on_days,
     one_time_said,
     read_call,
@@ -617,6 +618,15 @@ class Timers:
         if doing.get():
             raise ToolError("This is to be done now and cannot be set for later.", final=True)
         now, heard = self.now(), utterance.get()
+        cancelled = self._cancelled[1] if self._cancelled[0] == self._turn() else []
+        if len(cancelled) == 1 and not at and not any(
+                number(n) for n in (hours, minutes, seconds)) and not cancelled[0].length:
+            # Set anew with no time, the one cancelled in this turn is meant, at its time and
+            # on its days: to rename the alarm, the model cancelled it before it knew when
+            # it rang, then set it with no time, and it was gone.
+            old = cancelled[0]
+            at = old.clock() if old.days else f"{DAYS[_date(old).weekday()]} {old.clock()}"
+            repeat = repeat or ", ".join(DAYS[d] for d in old.days)
         asked = read_call(heard, hours, minutes, seconds, at, name, reminder, command, repeat)
         kind, at, length, days, weekly = (asked.kind, asked.at, asked.length, asked.days,
                                           asked.weekly)
@@ -646,7 +656,6 @@ class Timers:
         # Nor one that rings once on another day: 7 tomorrow and 7 on Saturday are two.
         # And one cancelled in this turn: to rename an alarm, or give it something to do, the
         # model cancels it and sets it anew, and its weekdays went as not said to come back.
-        cancelled = self._cancelled[1] if self._cancelled[0] == self._turn() else []
         # Nor what it is, when nothing said: "call it go to school", of the alarm just set,
         # was a timer for a time of day, set beside the alarm.
         unsaid = bool(heard) and kind == "timer" and not (TIMER.search(heard)
@@ -795,15 +804,52 @@ class Timers:
             done.insert(0, "OK: cancelled " + ", ".join(t.label() for t in gone))
         return "; ".join(done)
 
+    async def rename_timer(self, name: str | None = "", new_name: str | None = "",
+                           **_) -> str:
+        """Give one another name: asked to, the model said it could not rename an alarm,
+        and then that "go to bed" made no sense as one. A reminder's is what it reminds of."""
+        if not self.timers:
+            raise ToolError("No timers are set.")
+        heard, said = utterance.get(), tidy(name)
+        new = tidy(new_name).strip(" \"'“”.")
+        if not new:
+            raise ToolError("Ask the user what to call it.")
+        if heard and not name_said(new, heard):
+            # The name the user gave, as for one set (`read_call`), not one the model made.
+            raise ToolError(f"The user did not say '{new}' as its name. To change when it "
+                            "rings, its days or what it does, call set_timer for its time; "
+                            "to rename it, ask the user what to call it.")
+        found = which(said, self.timers) if said else list(self.timers)
+        if not found:
+            known = "; ".join(self._describe(t) for t in self.timers)
+            raise ToolError(f"None that is set is that one; tell the user. Set: {known}")
+        if len(found) > 1:
+            known = "; ".join(self._describe(t) for t in found)
+            raise ToolError(f"Ask the user which one to rename. Set: {known}")
+        [timer] = found
+        before = timer.label()
+        if timer.kind == "command":
+            raise ToolError(f"The {before} is something to do later, called by what it does: "
+                            "it has no name to change.", final=True)
+        if timer.kind == "reminder":
+            timer.reminder = new
+        else:  # "the go to bed alarm" is called "go to bed"
+            timer.name = " ".join((ALARMS if timer.kind == "alarm" else TIMERS).sub(
+                " ", new).split())
+        self._save()
+        return f"OK: the {before} is now the {timer.label()}"
+
     def tools(self) -> list[Tool]:
         number = {"type": "number"}
         return [
             Tool(
                 "set_timer",
+                # The last line for "make it recurring" and "make the alarm turn on the
+                # lights", for which the model called `rename_timer`, and set nothing.
                 "Set a timer, alarm or reminder. Also for anything to be done later and "
                 "not now ('lights off in 10 seconds', 'play music at 9'): give `command`. "
                 "Give how long, or `at` for a time of day, and `repeat` for one that comes "
-                "back.",
+                "back. Set one again at its time to change its days or what it does.",
                 {
                     "type": "object",
                     "properties": {
@@ -845,5 +891,24 @@ class Timers:
                                                            "one is set."}},
                 },
                 self.cancel_timer,
+            ),
+            Tool(
+                "rename_timer",
+                # Its name alone: with "another name" only, the model renamed the alarm to
+                # "daily alarm for 8 am" for "make it recurring", and set nothing. Told here to
+                # set it again for the rest, it set the wake up alarm twice, the second time
+                # with its lights: `set_timer` says it, and the refusal (`rename_timer`).
+                "Only give a timer, alarm or reminder another name, one the user said.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string",
+                                 "description": "Which one, as listed. Leave out if only one "
+                                                "is set."},
+                        "new_name": {"type": "string", "description": "What to call it"},
+                    },
+                    "required": ["new_name"],
+                },
+                self.rename_timer,
             ),
         ]

@@ -1360,6 +1360,73 @@ async def test_an_alarm_cancelled_and_set_anew_in_one_turn_keeps_its_days():
     asker.set("")
 
 
+async def test_one_cancelled_and_set_anew_with_no_time_is_set_at_its_own():
+    # As it came: to rename it, the model cancelled the alarm before it knew when it rang,
+    # then set it with no time, and it was gone.
+    timers, _ = _timers(now=_at(16, 18))  # Wednesday evening
+    asker.set("Bedroom")
+    for heard, at, repeat in [("wake me at 8 on weekdays, call it school", "8", "weekdays"),
+                              ("set an alarm for 6 on Sunday", "Sunday 6:00", "")]:
+        utterance.set(heard)
+        await timers.set_timer(at=at, repeat=repeat, name="school" if repeat else "")
+    turn_number.set(1)
+    utterance.set("School should be named Go to Bed.")
+    await timers.cancel_timer("school")
+    assert await timers.set_timer(name="Go to Bed") == (
+        "OK: Go to Bed alarm set for 08:00 on weekdays, first tomorrow, in place of the "
+        "school alarm on weekdays set for that time")
+    # One that rings once, on its day.
+    turn_number.set(2)
+    utterance.set("the sunday alarm should be called early")
+    await timers.cancel_timer("Sunday alarm")
+    await timers.set_timer(name="early")
+    assert [(t.name, t.days, t.due) for t in timers.timers] == [
+        ("Go to Bed", WEEKDAYS, _at(17, 8).timestamp()), ("early", [], _at(20, 6).timestamp())]
+    # Nor in a later turn: asked when, as ever.
+    turn_number.set(3)
+    with pytest.raises(ToolError, match="how long, or for what time"):
+        await timers.set_timer(name="late")
+    utterance.set("")
+    turn_number.set(0)
+    asker.set("")
+
+
+async def test_one_is_renamed_by_its_name_and_keeps_all_else():
+    # Asked to, the model said it could not rename an alarm, and then that "go to bed" made
+    # no sense as a name.
+    timers, _ = _timers(now=_at(16, 18))  # Wednesday evening
+    utterance.set("wake me at 8 on weekdays, turn on the bedroom lights then, call it school")
+    await timers.set_timer(at="8", repeat="weekdays", name="school",
+                           command="turn on the bedroom lights")
+    utterance.set("no alarm tomorrow")
+    await timers.cancel_timer("school")
+    [alarm] = timers.timers
+    utterance.set("Go to school should be named Go to Bed alarm.")
+    assert await timers.rename_timer("school", "Go to Bed alarm") == (
+        "OK: the school alarm on weekdays is now the Go to Bed alarm on weekdays")
+    assert (alarm.name, alarm.days, alarm.skip, alarm.command) == (
+        "Go to Bed", WEEKDAYS, ["2026-12-17"], "turn on the bedroom lights")
+    # A reminder's name is what it reminds of; something to do later has none.
+    utterance.set("remind me at 9 pm to call mom")
+    await timers.set_timer(at="21:00", reminder="call mom")
+    utterance.set("rename the call mom reminder to call dad")
+    assert await timers.rename_timer("call mom", "call dad") == (
+        "OK: the reminder: call mom is now the reminder: call dad")
+    utterance.set("turn off the lights in 10 minutes")
+    await timers.set_timer(minutes=10, command="turn off the lights")
+    utterance.set("rename the lights timer to bedtime")
+    with pytest.raises(ToolError, match="no name to change"):
+        await timers.rename_timer("'turn off the lights'", "bedtime")
+    # Not to a name the user did not say, nor one of two unsaid.
+    utterance.set("rename the alarm")
+    with pytest.raises(ToolError, match="did not say 'Wake up'"):
+        await timers.rename_timer("Go to Bed", "Wake up")
+    utterance.set("rename it to wake up")
+    with pytest.raises(ToolError, match="which one to rename"):
+        await timers.rename_timer("", "wake up")
+    utterance.set("")
+
+
 async def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin_for_a_skip_too():
     timers, _ = _timers(now=_at(18, 1))  # Friday, at one at night
     utterance.set("wake me at 7 on weekdays")
@@ -1937,6 +2004,13 @@ async def test_timers_kept_wrong_are_set_aside_not_rung(tmp_path, caplog, kept):
 # What was said, the model's call to `set_timer`, and what of the timer asked for that
 # decides (`read_call`): the words read into a form before anything is set.
 ASKED = [
+    # Said to come back on no day in particular, every day, whatever the model guessed; and
+    # on the days said, as the model passed them.
+    ("make it recurring", {"at": "8:00", "repeat": "weekdays"}, {"days": EVERY_DAY}),
+    ("set an alarm for 8 every day", {"at": "8:00", "repeat": "weekends"}, {"days": EVERY_DAY}),
+    ("make it recurring on weekdays", {"at": "8:00", "repeat": "weekdays"}, {"days": WEEKDAYS}),
+    ("set an alarm for 8 every monday and thursday", {"at": "8:00", "repeat": "monday, thursday"},
+     {"days": [0, 3]}),
     # Naming it is not something to do.
     ("set an alarm for 7 and call it wake up", {"at": "7", "command": "call it wake up"},
      {"kind": "alarm", "name": "wake up", "command": "", "no_command": True}),

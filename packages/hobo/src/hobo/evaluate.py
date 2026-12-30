@@ -69,14 +69,16 @@ class Left:
     that left it: the timers' calls are then held to no list. "Make it recurring" came as
     a daily alarm set over the first, or as one set after the first was cancelled, both
     what was meant, and the calls expected held the case to one of them: it was lost 10
-    in 10. And a day it is not to ring on (`skips`), in words, settled as `On` is."""
+    in 10. And a day it is not to ring on (`skips`), in words, settled as `On` is. A field
+    may be held to a check of its own (`Mentions`): a name as the model wrote it, "Go to Bed"."""
 
     def __init__(self, skips: str = "", **fields) -> None:
         self.skips, self.fields = skips, fields
 
     def check(self, timers: list[Timer], now: datetime) -> bool:
         return len(timers) == 1 and all(
-            getattr(timers[0], name) == value for name, value in self.fields.items()) and (
+            value(getattr(timers[0], name)) if isinstance(value, Mentions)
+            else getattr(timers[0], name) == value for name, value in self.fields.items()) and (
             not self.skips or not timers[0].rings_on(day_said(self.skips, now)[0]))
 
     def __repr__(self) -> str:
@@ -247,6 +249,14 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [Left(kind="alarm", name="go to school", days=WEEKDAYS)]),
     (("set an alarm at 7 on weekdays", "make the alarm turn on the bedroom lights"),
      [Left(kind="alarm", command="turn on the bedroom lights", days=WEEKDAYS)]),
+    # Asked to rename one, the model said it could not, and then that "go to bed" made no
+    # sense as a name. As it was said, twice.
+    (("set an alarm at 8 on weekdays and call it go to school",
+      "rename the alarm go to school to go to bed"),
+     [Left(kind="alarm", name=Mentions("go to bed"), days=WEEKDAYS)]),
+    (("set an alarm at 8 on weekdays and call it go to school",
+      "Go to school should be named Go to Bed."),
+     [Left(kind="alarm", name=Mentions("go to bed"), days=WEEKDAYS)]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
     # And kept as something to do: a command the model made up is dropped.

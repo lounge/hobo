@@ -503,6 +503,12 @@ def read_call(heard: str, hours=0, minutes=0, seconds=0, at: str | None = "",
         # "7 p.m. every day", in answer to "what time?", came without `repeat`, and the
         # model then said it would come back.
         days = repeats_said(heard)
+    elif days and repeats_said(heard) == EVERY_DAY and not (
+            day_names(heard, whole=True) or re.search(r"week ?(day|end)|work ?day", heard,
+                                                       re.IGNORECASE)):
+        # Said to come back on no day in particular ("make it recurring", "every day"), it
+        # is every day, whatever the model guessed: it passed weekdays.
+        days = EVERY_DAY
     if (days or weekly) and not AGAIN.search(heard):
         days, weekly, not_again = [], False, True
     if (days or weekly) and not at:

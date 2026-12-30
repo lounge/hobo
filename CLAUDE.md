@@ -266,7 +266,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   answer from it (`_forget_asked_before`), and all timers cancelled only when the user said
   so: "no alarm tomorrow" came as "all" (`ALL_SAID`), and is a day skipped (`one_time_said`);
   an alarm renamed or given something to do, which the model cancels and sets anew, is the
-  same alarm, on its days (`Timers._cancelled`, `name_said`).
+  same alarm, on its days (`Timers._cancelled`, `name_said`), and one renamed
+  (`rename_timer`) is given a name the user said.
   A time of day goes to the voice in words, by `[timers] clock` (`tts.spoken`): the model
   wrote "9:00 AM" on the 24-hour clock, and the voice reads figures one by one.
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for

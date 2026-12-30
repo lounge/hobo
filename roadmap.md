@@ -2,9 +2,8 @@
 
 Done, tried and dropped, and still to come. Each tool or prompt change costs speed and
 accuracy: run `uv run hobo-eval`. Scores move by a command from run to run; the last full run
-was 147 of 148 with Qwen3.5 35B A3B (MLX), once an alarm renamed or given something to do
-kept its days (Done, Timers). The lost case was a pasta timer it gave no name, which passes in
-other runs.
+was 150 of 150 with Qwen3.5 35B A3B (MLX), once a timer, alarm or reminder could be renamed
+(Done, Timers). The runs before lost one or two, each another.
 
 ## Done
 
@@ -82,6 +81,7 @@ other runs.
 - "A new alarm" is not named "new": "set a new alarm for seven tomorrow" rang as the "new for seven tomorrow alarm", and "cancel the new for seven alarm", heard as "new 4-7", found none
 - One day of a recurring alarm skipped ("no alarm tomorrow", "skip Friday's alarm"), and the alarm kept for its other days (`Timer.skip`); of several, the one that rings that day. "No alarm tomorrow" came as `cancel_timer` of "all", and the weekday alarm went for good: the model's "all" now counts only when the user said it (`ALL_SAID`). Two cases in `hobo-eval`
 - An alarm renamed or given something to do is the same alarm, on its days, with the days it skips: the model cancelled it and set it anew, and it was set once, as not said to come back (an alarm cancelled in the turn counts as the one set again, `Timers._cancelled`); "call it go to school", with nothing said of what it is, was a timer set beside it; a name the model made of what it does ("at 7 on with bedroom lights") is not taken (`name_said`). "No, the alarm should turn on the bedroom lights" ties them to its ringing (`TIED`): with the command it answered, they were for now. Two cases in `hobo-eval`
+- Renaming one ("rename the go to school alarm to go to bed", "go to school should be named go to bed"), by a tool of its own (`rename_timer`), to a name the user said: the model said it could not rename an alarm, and then that "go to bed" made no sense as one. Told in `set_timer` to rename by setting again instead, it did so in the eval's two-turn cases but not in a fresh conversation, where it refused or cancelled the alarm and set it with no time, which lost it: one cancelled in the turn and set with no time is set at its own time and days. The tool took "make it recurring" for a rename, so `set_timer` says it is set again for its days, and "recurring" with no day said is every day (the model passed weekdays). 150 of 150 in `hobo-eval`, the median first tool call 0.50 s to 0.56 s
 - An alarm the clocks skip is listed and cancelled by the time it was set for (`Timer.clock`, B13); "the workday alarm" and "the weekday alarm" are the one on weekdays (B18); while a timer's command asks the model, Hobo is not idle, and LM Studio does not reload the model under it (B22); `hobo-eval` notes no timer for a call that set none, and a case the model fails to answer fails alone (B23)
 
 ### Information
