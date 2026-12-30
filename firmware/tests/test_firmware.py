@@ -13,6 +13,7 @@ which takes minutes the first time and a second or two after."""
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import re
 import shutil
@@ -31,6 +32,7 @@ import pytest
 import websockets
 from hobo import board, tls
 from hobo.config import Config
+from hobo.firmware import ELF_SHA_AT, VERSION_AT, Firmware, seal
 from hobo.llm import Answer
 from hobo.pipeline import Engine
 from hobo.server import listen
@@ -199,12 +201,12 @@ async def _board(flash: bytes, folder: Path):
         await run.wait()
 
 
-def _hobo(hears=("",), voice=VOICE, replies=None, rate=24000, thinks=0.0,
+def _hobo(hears=("",), voice=VOICE, replies=None, rate=24000, thinks=0.0, offers=None,
           **conversation) -> NS:
     """Hobo's engine, hearing `hears` one text after another, and the last again for
     anything said after, and answering as `replies` says, `thinks` seconds after it is asked,
-    in `voice` at `rate`: `heard` is what it was given to hear, `asked` what it took for
-    commands."""
+    in `voice` at `rate`, and offering the boards the firmware built at `offers`: `heard` is
+    what it was given to hear, `asked` what it took for commands."""
     cfg = Config()
     cfg.server.token = TOKEN
     for key, value in conversation.items():
@@ -223,6 +225,7 @@ def _hobo(hears=("",), voice=VOICE, replies=None, rate=24000, thinks=0.0,
         new_endpointer=lambda: Endpointer(cfg.vad, lambda chunk: float(any(chunk)),
                                           len(SILENCE)),
         new_assistant=lambda: assistant,
+        firmware=Firmware(offers) if offers else None,
     )
     return NS(engine=engine, asked=assistant.asked, heard=heard)
 
@@ -645,6 +648,67 @@ async def _talking_over(session):
             await session._tell(Msg.PAUSE, session._turn_no)
             await session._tell(Msg.RESUME, session._turn_no)
             await asyncio.sleep(0.1)
+
+
+def _another_build(folder: Path) -> Path:
+    """The firmware for QEMU as another build of it would be: another version, and another
+    SHA-256 for its ELF, sealed anew as esptool seals one. A board takes it as it would that
+    build, and runs what it ran before."""
+    data = bytearray((qemu.BUILD / "hobo-bindle.bin").read_bytes())
+    data[VERSION_AT:VERSION_AT + 32] = b"another".ljust(32, b"\0")
+    data[ELF_SHA_AT:ELF_SHA_AT + 32] = hashlib.sha256(b"another").digest()
+    path = folder / "another.bin"
+    path.write_bytes(seal(bytes(data)))
+    return path
+
+
+async def _an_update_taken(on_board, hobo):
+    """Offered the other build as it came: it fetched it, started it on trial, and kept it
+    once Hobo let it in."""
+    await on_board.until("update: fetched firmware another", 40)
+    await on_board.until("from ota_1: on trial")
+    await on_board.until("update: kept: Hobo let it in")
+    await on_board.until("bindle: idle")
+
+
+async def _an_update_given_up(on_board, hobo):
+    """Offered the other build as it came: it fetched it, and the new firmware was turned
+    away, so it went back to the one before. Hobo, started again, offered it once more, and
+    the board did not take it."""
+    await on_board.until("update: fetching the firmware Hobo has for this board")
+    hobo.engine.cfg.server.token = "not the board's"
+    await on_board.until("this firmware cannot go on: going back to the one before", 40)
+    hobo.engine.cfg.server.token = TOKEN
+    hobo.engine.firmware = Firmware(hobo.engine.firmware.path)  # as when Hobo starts again
+    await on_board.until("was tried here, and given up: not again")
+    await on_board.until("bindle: idle")
+
+
+async def test_a_board_takes_new_firmware_from_hobo_and_gives_up_one_that_fails(
+        firmware, tmp_path, authority, caplog):
+    caplog.set_level(logging.INFO)
+    offers = _another_build(tmp_path)
+    run = partial(_with_hobo, firmware, tmp_path, authority)
+    (taken, _), (given_up, _) = await asyncio.gather(
+        run("qemu-update", _an_update_taken, ["what time is it"], offers=offers),
+        run("qemu-given-up", _an_update_given_up, ["what time is it"], offers=offers))
+    # Taken: started again once, with the new firmware, which Hobo took it to be running.
+    assert taken.log.count("ESP-ROM:") == 2 and "Guru Meditation" not in taken.log, taken.log
+    assert "bindle: updating" in taken.log
+    assert "[qemu-update] runs firmware another now" in caplog.text
+    # TLS ran on the bindle's own task's stack, which it did not come within half a kilobyte
+    # of overflowing.
+    [main] = re.findall(r"update: in [\d.]+ s; stacks never used: main (\d+)", taken.log)
+    assert int(main) >= 512, taken.log
+    # Given up: started with the new firmware, which went back to the old, which was offered
+    # it again and did not fetch it, starting again as it was. Hobo, which offers each once
+    # while it runs, offered it no more, and said so.
+    assert given_up.log.count("ESP-ROM:") == 4, given_up.log
+    assert "Guru Meditation" not in given_up.log
+    assert given_up.log.count("fetched firmware another") == 1
+    back = given_up.since("going back to the one before")
+    assert "from ota_0" in back and "on trial" not in back, given_up.log
+    assert "[qemu-given-up] did not take firmware another" in caplog.text
 
 
 def test_qemu_reaches_hobo_here_by_this_machines_address():

@@ -27,6 +27,14 @@ config BINDLE_RECORDED_COMMAND
         console cannot be typed on. Under QEMU (sdkconfig.qemu) it is off: type `wake` or
         `say` on its console instead.
 
+config BINDLE_MACHINE
+    string "The machine it is built for"
+    default "waveshare-esp32-s3-audio"
+    help
+        Said to Hobo in the hello, and written into the firmware (update.c), where Hobo reads
+        it from a build: Hobo offers a bindle only the firmware built for the machine it is.
+        QEMU's is "qemu" (sdkconfig.qemu). 31 characters at most.
+
 config BINDLE_LIGHTS_GPIO
     int "The GPIO of the ring of lights (WS2812), or -1 for none"
     default 38

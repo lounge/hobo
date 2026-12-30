@@ -105,6 +105,21 @@ The board keeps its settings unencrypted: with it and a cable, anyone can read t
 password and its token. The token lets in that board alone; to shut out one lost or given
 away, see [Hobo on the network](../README.md#hobo-on-the-network).
 
+## Updates over Wi-Fi
+
+After its first flash, a board takes new firmware from Hobo. Build it (`idf.py build`), and
+Hobo offers `build/hobo-bindle.bin` to each board built for the same machine
+(`BINDLE_MACHINE` in menuconfig) that runs another, as it connects: restart Hobo, or the
+board, to have it now. Every build there is offered: build one to keep from the boards
+elsewhere (`idf.py -B build-try build`).
+
+The board fetches it between turns over HTTPS from Hobo's own port, its lights waiting, and
+starts it. Hobo's log says it was offered and fetched, and then that the board runs it. The
+new firmware is on trial until Hobo lets it in: one that stops for good (a wrong token),
+restarts first or has not reached Hobo in 5 minutes is given up, and the board starts the
+one before. Hobo offers a board each build once while it runs, and logs one it did not
+take; the board's log says why. A board does not fetch again a firmware it has given up.
+
 ## Without the board: QEMU
 
 ESP-IDF's QEMU emulates the ESP32-S3, with Ethernet in place of Wi-Fi. Install it once
@@ -189,7 +204,7 @@ Three more need no QEMU, and take a second:
 
 - `partitions.csv`: `nvs` (Wi-Fi's own state), `bindle` (the settings) and `chime`, laid
   out in `packages/hobo/src/hobo/board.py`; then two 3 MB app slots, for updates over
-  Wi-Fi later.
+  Wi-Fi.
 - `sdkconfig.defaults`: what differs from ESP-IDF's defaults. `idf.py menuconfig` changes
   the generated `sdkconfig` (not in git): carry what is to stay into `sdkconfig.defaults`.
 - `main/settings.c`: reads the settings `board.py` writes.
@@ -202,6 +217,10 @@ Three more need no QEMU, and take a second:
   again. Nothing said on a link that was lost goes out on the next.
 - `main/bindle.c`: the turns, in that one task, from what Hobo sends and the microphone hears;
   and how far the speaker has come, told to Hobo (`played`, `report_played`).
+- `main/update.c`: updates over Wi-Fi: what the hello says the board runs, the fetch into the
+  other app slot, and the trial, which the bootloader's rollback ends
+  (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, brought by the first flash). Hobo's side is
+  `packages/hobo/src/hobo/firmware.py`.
 - `main/audio.c`: the microphone's frames and the speaker's queue in PSRAM, each in a task
   of its own; how much of the queue is still to play (`audio_left_us`).
 - `main/lights.c`: the ring (WS2812 on GPIO 38, `BINDLE_LIGHTS_GPIO` under "Hobo's bindle"

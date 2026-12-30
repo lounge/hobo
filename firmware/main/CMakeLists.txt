@@ -10,13 +10,16 @@ else()
 endif()
 idf_component_register(
     SRCS "main.c" "settings.c" "network.c" "link.c" "bindle.c" "audio.c" ${sound}
-         "lights.c" "wake_word.cc" "features.c"
+         "lights.c" "wake_word.cc" "features.c" "update.c"
     INCLUDE_DIRS "."
     REQUIRES nvs_flash esp_wifi esp_netif esp_eth esp_event esp_partition esp_app_format json
              esp_timer esp_driver_uart esp_driver_i2c esp_driver_i2s esp_driver_gpio esp_ringbuf
              esp_websocket_client esp-tflite-micro esp-micro-speech-features led_strip
-             esp_codec_dev esp-sr
+             esp_codec_dev esp-sr esp_https_ota esp_http_client app_update
     EMBED_FILES ${recorded})
+# What the firmware is built for, where Hobo reads it in a build (update.c): kept, though
+# nothing refers to it.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u bindle_desc")
 
 # The wake word is the Mac bindle's microWakeWord model, run as its manifest says, so that
 # the board and the Mac wake to the same: a model trained afresh comes with both.

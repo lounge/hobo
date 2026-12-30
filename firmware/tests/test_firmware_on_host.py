@@ -229,3 +229,28 @@ def test_a_message_is_taken_only_for_this_turn_or_none(board, turn, taken):
     _listening(board)
     board.say(f'message {{"type": "listening_end", "turn": {turn}}}')
     assert board.state() == ("waiting" if taken else "listening"), board.log
+
+
+def test_it_updates_when_hobo_says_so_between_turns(board):
+    board.hobo(Msg.UPDATE, path="/firmware/one-fetch")
+    assert board.lines[-3:] == ["lights: waiting", "link: stopped",
+                                "update: fetching /firmware/one-fetch"], board.log
+
+
+@pytest.mark.parametrize("path", [
+    "firmware/one-fetch",  # not one on Hobo's address
+    "/" + "x" * 200,  # longer than any Hobo gives
+    None,
+])
+def test_an_update_that_is_not_one_is_let_pass(board, path):
+    board.hobo(Msg.UPDATE, path=path)
+    assert "not a path to fetch" in board.log and "update: fetching" not in board.log, board.log
+    assert board.state() == "idle"
+
+
+def test_an_update_in_a_turn_is_let_pass(board):
+    # Hobo sends it before any turn: what came in one would cut it off.
+    _listening(board)
+    board.hobo(Msg.UPDATE, path="/firmware/one-fetch")
+    assert "not updating in the middle of a turn" in board.log, board.log
+    assert "update: fetching" not in board.log and board.state() == "listening"

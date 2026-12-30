@@ -31,6 +31,7 @@
 #include "esp_timer.h"
 #include "lights.h"
 #include "link.h"
+#include "update.h"
 #include "wake_word.h"
 
 #define FRAME_US (MIC_FRAME_SAMPLES * 1000000LL / MIC_RATE)
@@ -232,6 +233,20 @@ bool link_send_audio(const int16_t *pcm, size_t samples) {
 
 void link_stop(void) {
     printf("link: stopped\n");
+}
+
+// Updates (update.h): what the bindle asks of them.
+
+void update_kept(void) {
+}
+
+void update_failed(void) {
+    printf("update: given up\n");
+}
+
+void update_run(const settings_t *s, const char *path) {
+    (void)s;
+    printf("update: fetching %s\n", path);
 }
 
 // The sound (audio.h, sound.h): a speaker that plays in the test's time.

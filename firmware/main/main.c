@@ -11,16 +11,19 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "settings.h"
+#include "update.h"
 
-// This task's stack, which the bindle's turns run on (bindle_run), sized by hand: more than
-// twice the most it was seen to use, 2.2 KB. That was the wake word, a turn's messages (cJSON
-// nests no deeper than bindle.c allows) and their log, under QEMU; and starting the board's
-// ring of lights and its Wi-Fi, as only a board does, built for QEMU without its Ethernet to
-// see, up to esp_wifi_start, which QEMU cannot run (ESP-IDF's examples run it in a main task
-// of 3.5 KB, its default). The board's microphone and speaker start here too (sound_start,
-// in sound.c), which no board has run yet: see again then. tests/test_firmware.py fails on
-// a stack that came within half a kilobyte of overflowing, which restarts the board.
-#define MAIN_STACK 5120
+// This task's stack, which the bindle's turns run on (bindle_run), sized by hand. An update
+// runs here too (update_run), over TLS, which takes 8 KB as the link's tasks have it: 4.1 KB
+// was seen used under QEMU. Short of that, the most it was seen to use was 2.2 KB: the wake
+// word, a turn's messages (cJSON nests no deeper than bindle.c allows) and their log, under
+// QEMU; and starting the board's ring of lights and its Wi-Fi, as only a board does, built for
+// QEMU without its Ethernet to see, up to esp_wifi_start, which QEMU cannot run (ESP-IDF's
+// examples run it in a main task of 3.5 KB, its default). The board's microphone and speaker
+// start here too (sound_start, in sound.c), which no board has run yet: see again then.
+// tests/test_firmware.py fails on a stack that came within half a kilobyte of overflowing,
+// which restarts the board.
+#define MAIN_STACK 8192
 #if CONFIG_ESP_MAIN_TASK_STACK_SIZE < MAIN_STACK
 #error "The main task's stack is smaller than the bindle needs: firmware/sdkconfig sets it \
 below what sdkconfig.defaults says, and ESP-IDF keeps what it says. Delete it and build again."
@@ -38,12 +41,14 @@ void app_main(void) {
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    update_start();
     static settings_t settings;
     err = settings_load(&settings);
     lights_start(settings.lights, settings.lights_order);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "%s: set it up with hobo-board-setup (see the README)",
                  err == ESP_ERR_NOT_FOUND ? "not set up" : "its settings cannot be read");
+        update_failed();  // a firmware on trial goes back to the one before, which read them
         lights_show(LIGHTS_BROKEN);  // kept lit by their own task
         return;
     }

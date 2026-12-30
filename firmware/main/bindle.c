@@ -29,6 +29,7 @@
 #include "freertos/task.h"
 #include "lights.h"
 #include "link.h"
+#include "update.h"
 #include "wake_word.h"
 
 static const char *TAG = "bindle";
@@ -93,6 +94,10 @@ static size_t s_chime_bytes;
 static int s_chime_rate;
 static link_item_t s_item;
 static int16_t s_frame[MIC_FRAME_SAMPLES];
+static const settings_t *s_settings;
+// The path of the firmware Hobo has for the board, once it has said to fetch it: the board
+// does so before it does anything else.
+static char s_update[128];
 // What cJSON takes for a message, from one piece of memory had at startup, not from the heap
 // message by message: emptied before each. A message from Hobo is a handful of fields in at
 // most LINK_MOST bytes, and takes about that; one that needs more than this is not one of
@@ -414,6 +419,7 @@ static bool on_message(const char *text) {
     } else if (!strcmp(kind, "ready")) {
         s_ready = true;
         s_broken = false;  // it trusts Hobo, and Hobo it
+        update_kept();  // a firmware that got this far is good
         if (!s_hearing) {
             s_hearing = true;
             audio_listen(xTaskGetCurrentTaskHandle());
@@ -513,6 +519,17 @@ static bool on_message(const char *text) {
     } else if (!strcmp(kind, "resume")) {
         ESP_LOGI(TAG, "playing on");
         play_on();
+    } else if (!strcmp(kind, "update")) {
+        // Hobo sends it once it has let the bindle in, which takes no turn then; one that
+        // came in a turn would cut it off, and is let pass.
+        const char *path = field(m, "path");
+        if (s_state != OFFLINE && s_state != IDLE) {
+            ESP_LOGW(TAG, "not updating in the middle of a turn");
+        } else if (path[0] != '/' || strlen(path) >= sizeof(s_update)) {
+            ESP_LOGW(TAG, "not a path to fetch the firmware from: %.80s", path);
+        } else {
+            snprintf(s_update, sizeof(s_update), "%s", path);
+        }
     } else if (!strcmp(kind, "error")) {
         snprintf(s_error, sizeof(s_error), "%s", field(m, "message"));
         ESP_LOGE(TAG, "Hobo: %s", s_error);
@@ -547,6 +564,7 @@ static void on_lost(bool refused) {
 // returns, and the microphone's task, once Hobo has been there, goes on telling it of each
 // frame.
 static void stop_for_good(void) {
+    update_failed();  // a firmware on trial goes back to the one before, which got this far
     s_broken = true;
     light_up();
     vTaskSuspend(NULL);
@@ -585,7 +603,20 @@ static void look_at_the_time(void) {
     }
 }
 
+// Fetch the firmware Hobo has for the board, and start it: what it was doing is done with.
+// Only the board's lights say so, as Hobo sees the bindle go.
+static void update(void) {
+    static char path[sizeof(s_update)];
+    memcpy(path, s_update, sizeof(path));
+    s_update[0] = '\0';
+    ESP_LOGI(TAG, "updating");
+    lights_show(LIGHTS_WAITING);
+    link_stop();
+    update_run(s_settings, path);
+}
+
 void bindle_run(const settings_t *s) {
+    s_settings = s;
     s_pool = heap_caps_malloc(JSON_POOL, MALLOC_CAP_SPIRAM);
     if (!s_pool) {
         ESP_LOGE(TAG, "no PSRAM for reading Hobo's messages");
@@ -618,5 +649,8 @@ void bindle_run(const settings_t *s) {
         }
         look_at_the_time();
         light_up();
+        if (s_update[0]) {
+            update();
+        }
     }
 }

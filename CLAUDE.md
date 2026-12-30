@@ -203,12 +203,18 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     its flash over USB, with `--firmware` the firmware too. Its docstring is the layout the
     firmware reads; keep the two in step (`MOST` and the defaults are tested against
     `settings.h`). The token it writes is the board's own (`config.bindle_token`).
+  - `firmware.py`: the firmware offered to the boards after that, over Wi-Fi: the build in
+    `firmware/build/`, read for the machine it is for, offered once a build to each board
+    that says it runs another (`update`, after `ready`), and fetched over HTTPS from the
+    bindles' port at a path good for one fetch (`server._firmware_fetched`).
 - **`firmware/`**: the bindle on an ESP32-S3 board, in C; its README says what is where.
   `bindle.c` takes the turns as `client.py` does, step for step, in one task; `link.c`
   sends what it says from a task of its own (`sender`), so that it never waits on the
   network. `settings.c` reads what `board.py` writes. `lights.c` draws the ring that
   `bindle.c` decides (`light_up`, from Hobo's `asked` and `failed` in `speak_end`; the
-  Python bindle has no lights). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`,
+  Python bindle has no lights). `update.c` takes the firmware Hobo offers between turns, on
+  trial until Hobo lets it in (`ready`), and goes back to the one before when it does not
+  get that far (the bootloader's rollback). `wake_word.cc` runs the Mac bindle's `hey_hobo.tflite`,
   built in from `packages/bindle`, with the Mac's features (`features.c`). `sound.c` is the
   board's microphone and speaker (`sound.h`), drafted from Waveshare's schematic and demo
   and run on no board yet: one I2S port at 16 kHz both ways, what is played resampled to it

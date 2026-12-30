@@ -10,6 +10,7 @@
 #include "freertos/ringbuf.h"
 #include "sdkconfig.h"
 #include "sound.h"
+#include "update.h"
 #include "wake_word.h"
 
 #if !CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK
@@ -57,9 +58,10 @@ and ESP-IDF keeps what it says. Delete it and build again."
 // the bindle for that long, and twice that for an answer. Now as long as the sender may hold
 // the lock in a send.
 #define NETWORK_WAIT_MS (2 * WAIT_MS)
-// The hello, with its id, token and room escaped: at most six bytes for each of theirs.
+// The hello, with its id, token and room escaped: at most six bytes for each of theirs. The
+// rest, with its firmware's SHA-256 in hex and the machine, takes under 256.
 #define HELLO_MOST (6 * (sizeof(((settings_t *)0)->id) + sizeof(((settings_t *)0)->token) \
-                         + sizeof(((settings_t *)0)->room) + 64) + 128)
+                         + sizeof(((settings_t *)0)->room) + 64) + 256)
 // How often the board pings Hobo, and how long Hobo may leave a ping unanswered before the
 // link is taken for lost: as the Python bindle does (websockets' 20 s and 20 s), and as often
 // as Hobo pings the board. Each ping, and each answer to Hobo's, is a moment the client's task
@@ -246,6 +248,9 @@ static void write_hello(void) {
     }
     cJSON_AddStringToObject(m, "wake_word", wake_word_name());  // for Hobo's dashboard
     cJSON_AddTrueToObject(m, "played");  // it says how its speaker gets on (bindle.c)
+    // What it runs, for Hobo to offer it the firmware it has for that machine (update.c).
+    cJSON_AddStringToObject(m, "firmware", update_firmware());
+    cJSON_AddStringToObject(m, "machine", update_machine());
     bool written = s_hello && cJSON_PrintPreallocated(m, s_hello, HELLO_MOST, false);
     cJSON_Delete(m);
     if (!written) {

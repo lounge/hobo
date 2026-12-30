@@ -273,7 +273,9 @@ bindle has its own, change that, and copies left on old machines open nothing.
 **A bindle on an ESP32-S3 board** has its microphone and speaker written, but not yet run
 on a board. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over
 USB, and refuses an address of Hobo's that its certificate cannot be for: see
-[Build, and put it on a board](firmware/README.md#build-and-put-it-on-a-board).
+[Build, and put it on a board](firmware/README.md#build-and-put-it-on-a-board). After that it
+takes new firmware from Hobo over Wi-Fi: see
+[Updates over Wi-Fi](firmware/README.md#updates-over-wi-fi).
 
 **The dashboard on your phone**
 
