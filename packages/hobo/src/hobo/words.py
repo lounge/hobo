@@ -26,6 +26,18 @@ NUMBERS = {word: n for n, word in enumerate(
 # word each, as a name is compared word by word.
 NUMBER_WORDS = {word: str(n) for word, n in NUMBERS.items() if word.isalpha()}
 
+_ONES = ("zero", *list(NUMBERS)[:19])  # to nineteen
+_TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+
+def in_words(n: int) -> str:
+    """A number from 0 to 99 as it is said: "seven", "twenty-one", "forty-five", for the
+    voice, which reads "21:05" as "twenty one zero five"."""
+    if n < 20:
+        return _ONES[n]
+    tens, ones = divmod(n, 10)
+    return _TENS[tens] + (f"-{_ONES[ones]}" if ones else "")
+
 
 def squash(s: str) -> str:
     """`s` as letters and digits alone, for comparing what was said with a name however

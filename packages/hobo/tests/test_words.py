@@ -1,7 +1,7 @@
 """The words the rules about what was said are made of (`words.py`), alike for each."""
 
 from hobo.heard import rooms_to_look_in
-from hobo.words import NUMBER_WORDS, NUMBERS, WEEKDAY, squash
+from hobo.words import NUMBER_WORDS, NUMBERS, WEEKDAY, in_words, squash
 
 
 def test_a_name_is_compared_by_all_its_letters():
@@ -22,3 +22,10 @@ def test_a_weekday_is_written_once():
     import re
 
     assert re.fullmatch(rf"{WEEKDAY}s?", "wednesdays") and not re.fullmatch(WEEKDAY, "weekday")
+
+
+def test_a_number_is_said_as_the_table_has_it():
+    # The table's words, which Whisper writes, and the voice's, are one.
+    assert all(in_words(n) == word for word, n in NUMBERS.items() if " " not in word)
+    assert [in_words(n) for n in (0, 30, 45, 59)] == ["zero", "thirty", "forty-five",
+                                                      "fifty-nine"]

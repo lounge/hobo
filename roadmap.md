@@ -33,6 +33,7 @@ was 145 of 146 with Qwen3.5 35B A3B (MLX), once one day of a recurring alarm cou
 - Long-term memory: "remember that ..." / "forget ..."
 - Greeting by time of day
 - A British voice, `bf_emma`, which says its words the British way (as do the other `b` voices)
+- Times of day said in words, as `[timers] clock` has them ("nine o'clock", "eighteen thirty", "twenty-one oh five"; "six thirty PM" on the 12-hour clock), for the voice alone (`tts.spoken`): it read the figures one by one ("nine zero zero"), and the model, told to say a time as written, still wrote "9:00 AM"
 - A bindle's `room`: lights, scenes and music with no room named are for there. Hobo's `[rooms]` sets it by id, read at each connection: a board moved needs no flashing nor restart
 - A bindle goes by its machine's name; a wrong token stops it with a message
 - Encrypted beyond its machine: `wss://` and HTTPS, under Hobo's own authority, which vouches for home names only
@@ -268,7 +269,6 @@ Most prompt rewordings that fixed one case broke another.
 - Emails: what is new, and from whom, said in brief first
 - Messages: read them, and say one that comes in the room ("Anna says ..."); Messages' database needs Full Disk Access
 - Reminders in Apple's lists ("add milk to the shopping list"): not over CalDAV since iOS 13, so through EventKit on the Mac
-- When the model is told to say a time as written, it still sometimes says "9:00 AM"
 
 ### Devices
 

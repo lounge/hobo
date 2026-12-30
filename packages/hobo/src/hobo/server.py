@@ -315,7 +315,8 @@ async def build_engine(cfg: Config, dry_run: bool = False):
             raise SystemExit("No devices available. Pair Hue or use --dry-run.")
         log.info("loading speech models...")
         stt, tts = await asyncio.gather(
-            asyncio.to_thread(WhisperSTT, cfg.stt), asyncio.to_thread(KokoroTTS, cfg.tts)
+            asyncio.to_thread(WhisperSTT, cfg.stt),
+            asyncio.to_thread(KokoroTTS, cfg.tts, cfg.timers.clock),
         )
         # One client and one memory for all bindles. A pretend home remembers nothing.
         llm = new_client(cfg.llm)

@@ -267,6 +267,33 @@ def test_the_voice_is_spared_a_written_sigh_and_the_asterisks():
     assert spoken("-") == "-"  # left for the voice to refuse
 
 
+@pytest.mark.parametrize("written, said_24, said_12", [
+    # The model, told to say a time as written, still wrote "9:00 AM"; and the voice reads
+    # the figures one by one: "nine zero zero", "twenty one zero five".
+    ("The alarm rings at 9:00 AM.", "The alarm rings at nine o'clock.",
+     "The alarm rings at nine AM."),
+    ("It is 09:00.", "It is nine o'clock.", "It is nine o'clock."),
+    ("At 21:05 tonight.", "At twenty-one oh five tonight.", "At nine oh five PM tonight."),
+    ("At 6:30 pm, then bed.", "At eighteen thirty, then bed.", "At six thirty PM, then bed."),
+    ("Wake up at 7am.", "Wake up at seven o'clock.", "Wake up at seven AM."),
+    ("At 7 p.m., then bed.", "At nineteen o'clock, then bed.", "At seven PM, then bed."),
+    ("Lunch from 12:00–13:00.", "Lunch from twelve o'clock to thirteen o'clock.",
+     "Lunch from twelve PM to one PM."),
+    ("It is 00:30.", "It is zero thirty.", "It is twelve thirty AM."),
+    ("At 00:00, or 12 am.", "At midnight, or midnight.", "At midnight, or midnight."),
+    ("At 9:00 o'clock.", "At nine o'clock.", "At nine o'clock."),
+    # And what is no time of day is left as it is.
+    ("It ran 1:30:00.", "It ran 1:30:00.", "It ran 1:30:00."),
+    ("It is 21.5 degrees, 2:1 at half time.", "It is 21.5 degrees, 2:1 at half time.",
+     "It is 21.5 degrees, 2:1 at half time."),
+    ("At 25:00, or 13 pm.", "At 25:00, or 13 pm.", "At 25:00, or 13 pm."),
+    ("The 8 o'clock alarm.", "The 8 o'clock alarm.", "The 8 o'clock alarm."),
+])
+def test_a_time_of_day_is_said_in_words_as_the_clock_has_it(written, said_24, said_12):
+    assert spoken(written) == said_24
+    assert spoken(written, clock=12) == said_12
+
+
 def test_a_british_voice_is_given_british_sounds():
     assert accent("bf_emma") == "en-gb" and accent("bm_george") == "en-gb"
     assert accent("af_heart") == "en-us" and accent("am_michael") == "en-us"

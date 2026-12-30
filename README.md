@@ -110,8 +110,9 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
   `alarm_minutes`, or `ring_times` rings for a timer), reminders with a chime, then words.
 - Recurring only if you say so: "every day", "weekdays", "weekends" or named days.
 - A 24-hour clock: "at seven" is 07:00, "at nineteen" 19:00; "7 pm" and "seven in the
-  evening" work too. With `[timers] clock = 12`, "at seven" is the next seven o'clock, and
-  a recurring alarm is in the morning unless you say "pm".
+  evening" work too, and Hobo says times so ("nine o'clock", "eighteen thirty", "twenty-one
+  oh five"). With `[timers] clock = 12`, "at seven" is the next seven o'clock, a recurring
+  alarm is in the morning unless you say "pm", and Hobo says "seven PM".
 - An alarm at the same time on the same days replaces the old one; one set once for when a
   recurring alarm already rings that day is not set.
 - "12 tonight" and "12 midnight" are 00:00. One that rings once on another day is listed

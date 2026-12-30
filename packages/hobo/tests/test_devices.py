@@ -56,7 +56,7 @@ async def test_what_the_home_has_now_reaches_each_conversation_hobo_holds(tmp_pa
                                                                          monkeypatch):
     network = _no_hue_nor_plejd(tmp_path, monkeypatch)
     monkeypatch.setattr("hobo.stt.WhisperSTT", lambda cfg: NS())
-    monkeypatch.setattr("hobo.tts.KokoroTTS", lambda cfg: NS())
+    monkeypatch.setattr("hobo.tts.KokoroTTS", lambda *_: NS())
     log: list = []
     network.answering = [FakeSpeaker("Kitchen", log)]
     engine, home = await server.build_engine(Config())
@@ -93,7 +93,7 @@ async def test_a_bindle_s_prompt_is_read_anew_once_the_home_has_changed(tmp_path
     # Read again at its next command, which waited for it.
     network = _no_hue_nor_plejd(tmp_path, monkeypatch)
     monkeypatch.setattr("hobo.stt.WhisperSTT", lambda cfg: NS())
-    monkeypatch.setattr("hobo.tts.KokoroTTS", lambda cfg: NS())
+    monkeypatch.setattr("hobo.tts.KokoroTTS", lambda *_: NS())
     network.answering = [FakeSpeaker("Kitchen", [])]
     engine, home = await server.build_engine(Config())
     try:

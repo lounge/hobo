@@ -265,6 +265,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   said again, whose earlier exchange is left out of the conversation so the model does not
   answer from it (`_forget_asked_before`), and all timers cancelled only when the user said
   so: "no alarm tomorrow" came as "all" (`ALL_SAID`), and is a day skipped (`one_time_said`).
+  A time of day goes to the voice in words, by `[timers] clock` (`tts.spoken`): the model
+  wrote "9:00 AM" on the 24-hour clock, and the voice reads figures one by one.
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase; an answer comes with the command whose
   question it answers, but not after an offer of more, `awaits_answer`), `asker` (which
