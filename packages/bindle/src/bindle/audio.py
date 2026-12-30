@@ -8,7 +8,7 @@ import queue
 import threading
 import time
 import wave
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Protocol
 
 from protocol import MIC_FRAME_SAMPLES, MIC_RATE
@@ -29,6 +29,11 @@ RETRY_SECONDS = 1.0
 # A frame comes every 80 ms: none for this long is a microphone that has stopped, unplugged
 # or its device gone, which its stream does not say. Left at that, the bindle was deaf.
 MIC_QUIET_SECONDS = 2.0
+# Of exact silence, which a microphone that works never gives, as its own noise is never
+# nothing: one muted, or one macOS does not let this app use (its permission taken back),
+# whose stream goes on sending zeros. Opened again, as the firmware opens its own
+# (`sound.c`), and the log says what to do.
+MIC_SILENT_SECONDS = 2.0
 MIC_RETRY_SECONDS = 1.0  # between tries to open a microphone that has gone
 # sounddevice's own names for starting PortAudio anew (`_list_devices`): private, so
 # pyproject.toml keeps it below the next minor version, which may take them away.
@@ -118,20 +123,23 @@ class SoundDeviceAudio:
         self._player = threading.Thread(target=self._play_loop, daemon=True)
         self._player.start()
 
-    async def frames(self) -> AsyncIterator[bytes]:
+    async def frames(self) -> AsyncGenerator[bytes, None]:
         """For as long as it is read: a microphone that stops, or is not there, is opened
         again until it is back, and the log says so once."""
         import sounddevice as sd
 
         loop = asyncio.get_running_loop()
-        frames: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+        # Each frame, and whether the microphone heard anything at all in it.
+        frames: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue(maxsize=50)
 
-        def put(data: bytes) -> None:
+        def put(heard: tuple[bytes, bool]) -> None:
             if not frames.full():  # if the consumer stalls, drop audio; never block capture
-                frames.put_nowait(data)
+                frames.put_nowait(heard)
 
         def callback(indata, n, _time, status) -> None:
             data = bytes(indata)
+            # Of the microphone's own, before echo cancelling, which may well quiet it.
+            heard = data.count(0) < len(data)
             if echo := self._echo:
                 # Here, on the microphone's own thread: the canceller needs each side
                 # at the time it happens, not when the rest of the program gets to it.
@@ -139,7 +147,7 @@ class SoundDeviceAudio:
                     data = echo.clean(data)
                 except Exception as e:  # noqa: BLE001 - the audio as it is, then
                     self._drop_echo(e)
-            loop.call_soon_threadsafe(put, data)
+            loop.call_soon_threadsafe(put, (data, heard))
 
         gone = False  # the microphone has failed, and the log has said so
         bug = ""  # the last failure that was a bug, said once
@@ -160,22 +168,30 @@ class SoundDeviceAudio:
                 gone = True
                 await asyncio.sleep(MIC_RETRY_SECONDS)
                 continue
+            silent = 0.0  # seconds of exact silence in a row
             try:
                 while True:
                     try:
                         async with asyncio.timeout(MIC_QUIET_SECONDS):
-                            frame = await frames.get()
+                            frame, heard = await frames.get()
                     except TimeoutError:
+                        why = (f"the microphone has stopped: nothing has come from it for "
+                               f"{MIC_QUIET_SECONDS:g} s")
                         break
-                    if gone:
+                    silent = 0.0 if heard else silent + len(frame) / 2 / MIC_RATE
+                    if silent >= MIC_SILENT_SECONDS:
+                        why = (f"the microphone hears nothing at all, {MIC_SILENT_SECONDS:g} s "
+                               "of exact silence: it is muted, or macOS does not let this app "
+                               "use it (System Settings > Privacy & Security > Microphone)")
+                        break
+                    if gone and heard:  # one that sends silence is not back
                         log.info("the microphone is back")
                         gone = False
                     yield frame
             finally:
                 _close_microphone(stream)
             if not gone:
-                log.warning("the microphone has stopped: nothing has come from it for %g s; "
-                            "opening it again until it is back", MIC_QUIET_SECONDS)
+                log.warning("%s; opening it again until it is back", why)
             gone = True
 
     def _list_devices(self, sd) -> None:
@@ -441,7 +457,7 @@ class WavAudio:
         self._spoken = bytearray()
         self._rate = 24000
 
-    async def frames(self) -> AsyncIterator[bytes]:
+    async def frames(self) -> AsyncGenerator[bytes, None]:
         silence = b"\x00" * FRAME_BYTES
         position = 0
         while True:

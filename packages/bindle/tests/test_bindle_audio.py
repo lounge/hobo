@@ -220,6 +220,57 @@ async def test_a_microphone_that_stops_is_opened_again_until_it_is_back(
     assert "the microphone is back" in caplog.text
 
 
+async def test_a_microphone_that_hears_nothing_at_all_says_what_to_do_and_is_opened_again(
+        sd, speaker, mic_fails_fast, monkeypatch, caplog):
+    # As macOS has one it does not let the bindle use: a stream that goes on, all zeros. The
+    # bindle was deaf, and nothing said so.
+    monkeypatch.setattr("bindle.audio.MIC_SILENT_SECONDS", 0.16)  # two frames
+    zeros, heard = bytes(2560), b"\x01\x00" * 1280
+    sd.openings = [[zeros] * 2, [zeros] * 2, [zeros, heard]]
+    frames = speaker.frames()
+    async with asyncio.timeout(2):
+        while await anext(frames) != heard:
+            pass
+    await frames.aclose()
+    assert len(sd.inputs) == 3
+    [said] = _warnings(caplog)  # once, not at every try
+    assert said == (
+        "the microphone hears nothing at all, 0.16 s of exact silence: it is muted, or macOS "
+        "does not let this app use it (System Settings > Privacy & Security > Microphone); "
+        "opening it again until it is back")
+    assert caplog.text.count("the microphone is back") == 1  # not as silence came again
+
+
+async def test_silence_echo_cancelling_makes_is_not_taken_for_a_microphone_that_hears_none(
+        sd, mic_fails_fast, monkeypatch, caplog):
+    # The canceller quiets the microphone while the speaker is loud: what it heard is the
+    # microphone's, before that.
+    monkeypatch.setattr("bindle.audio.MIC_SILENT_SECONDS", 0.16)
+    quieted = SoundDeviceAudio(echo=QuietsAll())
+    sd.openings = [[b"\x01\x00" * 1280] * 4]
+    frames = quieted.frames()
+    try:
+        assert [await anext(frames) for _ in range(4)] == [bytes(2560)] * 4
+    finally:
+        await frames.aclose()
+        quieted.close()
+    assert not _warnings(caplog) and len(sd.inputs) == 1
+
+
+class QuietsAll:
+    """An echo canceller that takes all of what is heard out, as one may while the speaker
+    is loud."""
+
+    def clean(self, frame):
+        return bytes(len(frame))
+
+    def played(self, pcm, rate):
+        pass
+
+    def delay(self, seconds):
+        pass
+
+
 async def test_a_microphone_not_there_at_the_start_is_waited_for(sd, speaker, mic_fails_fast,
                                                                 caplog):
     sd.openings = [GONE, GONE, [b"\x01\x00" * 1280]]

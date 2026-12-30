@@ -65,9 +65,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     driven by microphone frames and Hobo's messages. It reconnects when the link is lost,
     except after an `error` before `ready` (a wrong token): `run` raises `TurnedAway`.
     `turn_done` counts its own turns, not what Hobo says unasked.
-  - `audio.py` (microphone and speaker, real or files: a microphone that stops is opened
-    again, and `_list_devices` starts PortAudio anew to find it, never while the speaker
-    is open), `camera.py`, `echo.py` (WebRTC echo cancelling, done without once it fails),
+  - `audio.py` (microphone and speaker, real or files: a microphone that stops, or hears
+    exact silence, is opened again, and `_list_devices` starts PortAudio anew to find it,
+    never while the speaker is open), `camera.py`, `echo.py` (WebRTC echo cancelling, done without once it fails),
     `wakeword.py` (`hey_hobo.onnx` or the microWakeWord `hey_hobo.tflite`).
 - **`hobo`**: the server.
   - `server.py`: one WebSocket per bindle, by its `id`; a newer one of the same name takes

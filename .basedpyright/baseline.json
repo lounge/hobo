@@ -254,24 +254,6 @@
                 }
             }
         ],
-        "./packages/bindle/tests/test_bindle_audio.py": [
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 21,
-                    "endColumn": 27,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 21,
-                    "endColumn": 27,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./packages/bindle/tests/test_bindle_camera.py": [
             {
                 "code": "reportAttributeAccessIssue",

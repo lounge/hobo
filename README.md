@@ -353,8 +353,10 @@ Not for commercial use: part of the training data is CC BY-NC-SA.
   the command it failed.
 - **The model server** down: Hobo says "Something went wrong." in its own voice (a board's
   lights amber).
-- **A bindle's microphone** that stops (unplugged, the device gone): the bindle says so
-  once, and opens it again until it is back.
+- **A bindle's microphone** that stops (unplugged, the device gone), or hears nothing at
+  all for 2 s (muted, or macOS no longer lets the terminal use it: System Settings >
+  Privacy & Security > Microphone): the bindle says so once, and opens it again until it
+  is back.
 - **Echo cancelling** that fails is said once and done without: then only the wake word
   cuts a reply off.
 
