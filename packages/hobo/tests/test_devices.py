@@ -8,6 +8,8 @@ from hobo import server
 from hobo.config import Config
 from hobo.devices import connect_home
 from hobo.fakes import FakeDiscovery, FakeSpeaker
+from hobo.pipeline import Session
+from hobo_rig import ModelServer, until
 
 
 def _no_hue_nor_plejd(tmp_path, monkeypatch) -> FakeDiscovery:
@@ -70,6 +72,38 @@ async def test_what_the_home_has_now_reaches_each_conversation_hobo_holds(tmp_pa
         prompt = kitchen.system
         await home.music.look_again()
         assert kitchen.system == prompt  # nothing changed: the same prompt, to the letter
+    finally:
+        await home.close()
+
+
+class Warmed(ModelServer):
+    """Keeps each warm-up it is sent, the request that does not stream."""
+
+    def __init__(self):
+        super().__init__()
+        self.warmed = []
+
+    async def _create(self, **request):
+        if not request.get("stream"):
+            self.warmed.append(request)
+        return await super()._create(**request)
+
+
+async def test_a_bindle_s_prompt_is_read_anew_once_the_home_has_changed(tmp_path, monkeypatch):
+    # Read again at its next command, which waited for it.
+    network = _no_hue_nor_plejd(tmp_path, monkeypatch)
+    monkeypatch.setattr("hobo.stt.WhisperSTT", lambda cfg: NS())
+    monkeypatch.setattr("hobo.tts.KokoroTTS", lambda cfg: NS())
+    network.answering = [FakeSpeaker("Kitchen", [])]
+    engine, home = await server.build_engine(Config())
+    try:
+        engine.sessions["kitchen"] = Session(engine, lambda message: asyncio.sleep(0), "kitchen")
+        model = engine.assistant_for("kitchen").client = Warmed()
+        network.answering.append(FakeSpeaker("Attic", []))
+        assert home.music and await home.music.look_again()
+        await until(lambda: model.warmed)
+        [warmed] = model.warmed
+        assert "Sonos rooms: Attic, Kitchen" in warmed["messages"][0]["content"].splitlines()
     finally:
         await home.close()
 

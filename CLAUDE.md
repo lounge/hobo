@@ -299,7 +299,9 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   sets to what LM Studio has loaded and changes when that does).
 - **Prompt order.** `Assistant.system` puts what rarely changes first, for the model
   server's prompt cache; the time is a tool, not a prompt line. The home's description
-  changes only when a system comes or goes, or its rooms do (`Home.follow`).
+  changes only when a system comes or goes, or its rooms do (`Home.follow`), and then each
+  connected bindle's prompt is read into the cache anew while none is spoken to
+  (`Engine.warm_anew`).
 - **Rude mode** words the reply and nothing else: the command runs as normal, a groan
   (`GROANS`) is said at once, and `_reword` rewords the reply in a request of its own. The
   conversation keeps the reply as first given (`Answer.kept`), which is said when the

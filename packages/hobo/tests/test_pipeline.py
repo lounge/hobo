@@ -9,6 +9,7 @@ import math
 import threading
 import time
 from types import SimpleNamespace as NS
+from typing import cast
 
 import pytest
 from hobo.config import Config
@@ -17,6 +18,7 @@ from hobo.llm import Answer, ToolCall
 from hobo.pipeline import SPEAK_CHUNK_MS, Engine, Phase, Session, Speaker, exclusive
 from hobo.tts import Sentences, accent, spoken
 from hobo_rig import FakeAssistant, until
+from hobo_rig import engine as an_engine
 
 
 def _session(heard, reply, results, played=False):
@@ -1704,3 +1706,72 @@ async def test_what_the_wake_word_cut_as_the_bindle_said_it_played_is_said_after
     session.on_played(0.0, done=True)
     assert await asyncio.wait_for(saying, 2)
     assert [m for m in sent if isinstance(m, bytes)][-1] == b"ding Time is up."
+
+
+class Warms(FakeAssistant):
+    """Warms up as it is let (`go`), saying when it begins (`began`)."""
+
+    def __init__(self):
+        super().__init__()
+        self.began, self.go = asyncio.Event(), asyncio.Event()
+
+    async def warm_up(self):
+        self.began.set()
+        await self.go.wait()
+        self.warmed += 1
+
+
+def _bindles(*names) -> tuple[Engine, dict[str, Warms]]:
+    """An engine with `names` connected, each with a conversation of its own."""
+    made: dict[str, Warms] = {}
+    engine = an_engine(new_endpointer=lambda: NS(feed=None), new_assistant=Warms)
+    for name in names:
+        engine.sessions[name] = Session(engine, lambda message: asyncio.sleep(0), name)
+        made[name] = cast(Warms, engine.assistant_for(name))
+    return engine, made
+
+
+async def test_after_the_home_changes_each_bindle_s_prompt_is_read_anew_in_turn():
+    engine, warms = _bindles("kitchen", "hall")
+    warming = engine.warm_anew()
+    await until(warms["kitchen"].began.is_set)
+    assert not warms["hall"].began.is_set()  # one at a time, as the model server reads them
+    warms["kitchen"].go.set()
+    await until(warms["hall"].began.is_set)
+    warms["hall"].go.set()
+    await warming
+    assert [w.warmed for w in warms.values()] == [1, 1]
+
+
+async def test_a_change_while_the_prompts_are_read_starts_them_again():
+    engine, warms = _bindles("kitchen")
+    first = engine.warm_anew()
+    await until(warms["kitchen"].began.is_set)
+    second = engine.warm_anew()  # for the home as it is now
+    warms["kitchen"].go.set()
+    await second
+    assert first.cancelled() and warms["kitchen"].warmed == 1
+
+
+async def test_no_prompt_is_read_anew_while_a_bindle_is_spoken_to():
+    engine, warms = _bindles("kitchen", "hall")
+    for w in warms.values():
+        w.go.set()
+    await engine.sessions["hall"].on_wake()  # warms its own
+    await until(lambda: warms["hall"].warmed == 1)
+    await engine.warm_anew()
+    assert [w.warmed for w in warms.values()] == [0, 1]
+
+
+async def test_a_prompt_that_cannot_be_read_anew_is_let_be(caplog):
+    engine, warms = _bindles("kitchen", "hall")
+
+    async def down():
+        raise ConnectionError("the model server is not there")
+
+    warms["kitchen"].warm_up = down
+    warms["hall"].go.set()
+    with caplog.at_level(logging.DEBUG, "hobo.pipeline"):
+        await engine.warm_anew()
+    assert "[kitchen] the warm-up for what the home has now failed" in caplog.text
+    assert warms["hall"].warmed == 0  # nor the others', from a model server that is down

@@ -357,6 +357,7 @@ async def build_engine(cfg: Config, dry_run: bool = False):
         log.info("the home's tools or its description have changed: the model is told")
         for assistant in list(talking):
             assistant.offer(home.tools, home.description)
+        engine.warm_anew()  # made before any change can come: nothing is awaited till then
 
     home.changed = offer_anew
     engine = Engine(

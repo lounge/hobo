@@ -185,6 +185,7 @@ class Engine:
         # by its id, until it is let in (`Door`): for the dashboard.
         self.turned_away: dict[str, TurnedAway] = {}
         self._assistants: dict[str, Assistant] = {}  # the conversation with each, by its id
+        self._warming: asyncio.Task | None = None  # `warm_anew`
         # The timers, the camera and the intercom reach the bindles through this Engine,
         # and are tools of the assistants it makes: made first, they are given the bindles
         # here, and the timers what makes an assistant to do a command with. Each still
@@ -217,6 +218,29 @@ class Engine:
         pieces = [await exclusive(self.tts_lock, self.tts.synthesize, sentence)
                   for sentence in [*sentences.feed(text), *sentences.flush()]]
         return b"".join(pieces), self.tts.sample_rate
+
+    def warm_anew(self) -> asyncio.Task:
+        """The home's tools or its description have changed (`Home.follow`), and with them
+        every conversation's prompt, which the model server keeps no more: each bindle's
+        next command read it all again, more than its warm-up at the wake word does while
+        the command is said. Read now, while nobody waits for the model, each connected
+        bindle's in turn (`_warm_anew`), for the home as it is now. Returns what does it."""
+        if self._warming and not self._warming.done():
+            self._warming.cancel()  # for what the home was before
+        self._warming = asyncio.create_task(self._warm_anew())
+        return self._warming
+
+    async def _warm_anew(self) -> None:
+        for name, session in list(self.sessions.items()):
+            # Until a bindle is spoken to: its own warm-up reads its prompt then, and one of
+            # another's would only hold its command up.
+            if not self.idle():
+                return
+            try:
+                await session.assistant.warm_up()
+            except Exception as e:  # noqa: BLE001 - only to save the next command time
+                log.debug("[%s] the warm-up for what the home has now failed: %s", name, e)
+                return
 
     def idle(self) -> bool:
         """No bindle is being listened to, answered or spoken to, nor anything else
