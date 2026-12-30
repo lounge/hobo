@@ -422,7 +422,7 @@ async def _dashboard(engine: Engine, home, dry_run: bool, secure: ssl.SSLContext
 def _encryption(cfg: Config) -> ssl.SSLContext | None:
     """What Hobo serves other machines by, or None if it serves this machine alone."""
     s = cfg.server
-    hosts = [s.host] + ([s.dashboard_host] if s.dashboard_port else [])
+    hosts = tls.listened_on(s)
     if not any(beyond_this_machine(h) for h in hosts):
         return None
     if not s.token:

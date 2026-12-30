@@ -35,7 +35,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from .config import ConfigError, write_private
+from .config import ConfigError, ServerConfig, write_private
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +66,12 @@ IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 def beyond_this_machine(host: str) -> bool:
     """Whether listening on `host` lets other machines in."""
     return host not in LOCAL
+
+
+def listened_on(server: ServerConfig) -> list[str]:
+    """The hosts Hobo listens on: the bindles', and the dashboard's if it has one. Its
+    certificate is for them and this machine's own names (`machine_names`)."""
+    return [server.host] + ([server.dashboard_host] if server.dashboard_port else [])
 
 
 def home_name(name: str) -> bool:
