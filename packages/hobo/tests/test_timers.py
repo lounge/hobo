@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from hobo.fakes import fake_timers
@@ -368,6 +368,57 @@ async def test_an_alarm_cancelled_from_another_bindle_as_it_rings_falls_quiet(mo
     finally:
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("rings", [True, False], ids=["as it rings", "before it rings"])
+async def test_an_alarm_skipped_as_it_is_due_falls_quiet_and_keeps_its_next_day(rings):
+    # "No alarm today", said in the kitchen as the bedroom's rang: it rang on, and as it was
+    # over the next day, which it had just been set for, was passed over.
+    timers, clock = _timers(datetime(2026, 12, 16, 21, 0))  # a Wednesday
+    timers.morning_summary = True
+    utterance.set("set an alarm for 7 every weekday")
+    await timers.set_timer(at="07:00", repeat="weekdays")
+    [alarm] = timers.timers
+    clock.now = datetime(2026, 12, 17, 7, 0, 1)
+    kept, wanting = [], []
+
+    async def announce(text, wanted, **_):
+        if rings:
+            wanting.append(wanted())
+        utterance.set("no alarm today")
+        kept.append(await timers.cancel_timer(name="alarm"))
+        wanting.append(wanted())
+        return True
+
+    sessions: Any = {"": NS(announce=announce, room="")}
+    assistant: Any = NS(tools={})
+    timers.reach(sessions, lambda: assistant)
+    await timers._ring(alarm)
+    utterance.set("")
+    assert wanting == ([True, False] if rings else [False])
+    assert "rings next on Friday 18 December" in kept[0]
+    assert datetime.fromtimestamp(alarm.due) == datetime(2026, 12, 18, 7, 0)
+    # The morning is summed up after an alarm that rang, on the day it did.
+    assert timers._summed == ({"": datetime(2026, 12, 17).date()} if rings else {})
+
+
+async def test_an_alarm_skipped_while_it_does_its_command_does_it_on_the_next_day():
+    timers, clock = _timers(datetime(2026, 12, 16, 21, 0))
+    utterance.set("set an alarm for 7 every weekday")
+    await timers.set_timer(at="07:00", repeat="weekdays")
+    utterance.set("")
+    [alarm] = timers.timers
+    alarm.command = "turn on the lights"
+    clock.now = datetime(2026, 12, 17, 7, 0, 1)
+    due = alarm.due
+
+    async def do(timer):
+        timers._skip(timer, clock.now.date(), clock.now)
+        return ""
+
+    timers._do = do
+    await timers._do_once(alarm)
+    assert alarm.done_for == due != alarm.due
 
 
 async def test_a_ring_that_fails_does_not_stop_the_other_timers(caplog):

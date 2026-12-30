@@ -369,10 +369,11 @@ class Timers:
         self._unrung.clear()
         self._changed.set()
 
-    def did(self, timer: Timer, failed: str) -> None:
-        """Note that what `timer` was set to do has been done for this time it is due, and
-        what of it could not be (`failed`), to be said when it rings."""
-        timer.done_for, timer.failed = timer.due, failed
+    def did(self, timer: Timer, failed: str, due: float | None = None) -> None:
+        """Note that what `timer` was set to do has been done for the time it is `due` (now,
+        if not given: it may be set for another day while it is done), and what of it could
+        not be (`failed`), to be said when it rings."""
+        timer.done_for, timer.failed = timer.due if due is None else due, failed
         if self.has(timer):
             self._save()
 
@@ -405,20 +406,30 @@ class Timers:
         # rings, and says after its words what could not be done. Not before a bindle is
         # there to ring on: the lights would come on with nobody woken. Once only: one that
         # could not be said is rung again, and does not do it again.
+        due = timer.due
+        rang: bool | None = None  # whether it was still wanted when it was first asked
+
+        def wanted() -> bool:
+            # Not one set for another day since: "no alarm today", said as it rang, moved it
+            # to the next, and it rang on.
+            nonlocal rang
+            still = self.has(timer) and timer.due == due
+            rang = still if rang is None else rang
+            return still
+
         failed = await self._do_once(timer) if timer.command else ""
         heard = await session.announce(" ".join(filter(None, (timer.announcement(), failed))),
-                                       lambda: self.has(timer),
-                                       sound=timer.sound, failed=bool(failed))
-        if heard:
-            self._good_morning(timer, name)
+                                       wanted, sound=timer.sound, failed=bool(failed))
+        if heard and rang is not False:  # not after one no longer wanted before it rang at all
+            self._good_morning(timer, name, due)
         return heard
 
-    def _good_morning(self, timer: Timer, bindle: str) -> None:
-        """After the first alarm of a morning heard on `bindle`, say there what the day
+    def _good_morning(self, timer: Timer, bindle: str, due: float) -> None:
+        """After the first alarm of a morning, `due` then, heard on `bindle`, say there what the day
         holds (`_sum_up`), in a task of its own: the alarm is over, and is set for its next
         day meanwhile. Once a morning, whichever alarm it follows: one set ten minutes after
         another is for the person who slept on."""
-        when = datetime.fromtimestamp(timer.due)
+        when = datetime.fromtimestamp(due)
         if not self.morning_summary or timer.kind != "alarm" or when.hour >= MORNING_ENDS:
             return
         if self._summed.get(bindle) == when.date():
@@ -449,8 +460,8 @@ class Timers:
     async def _do_once(self, timer: Timer) -> str:
         """Carry out the command a timer was set with, if it has not been for this time it
         is due. Returns what to tell the user of what could not be done, then or before."""
-        if timer.done_for != timer.due:
-            self.did(timer, await self._do(timer))
+        if timer.done_for != (due := timer.due):
+            self.did(timer, await self._do(timer), due)
         return timer.failed
 
     def _assistant(self) -> Assistant:
@@ -550,7 +561,7 @@ class Timers:
         # ran out.
         if not self.has(timer):
             return
-        connected = self._connected
+        connected, due = self._connected, timer.due
         if not await self._rang(timer):
             # Not if a bindle connected as it was rung, as one does that comes back in
             # place of the connection it was rung on (`Session.close`): tried again on that
@@ -559,7 +570,9 @@ class Timers:
                 self._unrung[timer] = time.monotonic()
             return
         self._unrung.pop(timer, None)
-        if self.has(timer):
+        # Not one set for another day as it rang: taken on from there, the day it was moved
+        # to was passed over, and "no alarm today" cost the next day's alarm as well.
+        if self.has(timer) and timer.due == due:
             if timer.days:
                 self._again(timer)
             else:
