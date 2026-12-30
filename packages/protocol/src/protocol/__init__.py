@@ -105,6 +105,16 @@ over when the bindle had played everything out. Nothing is sent after `stop`, no
 the wake word cuts a reply off: Hobo knows the speaker is quiet then. Hobo goes on
 guessing for a bindle that does not say `played`.
 
+A bindle that can take new firmware over the network says what it runs in `hello`:
+`firmware`, the SHA-256 of its firmware's ELF in hex, and `machine`, what that was built
+for. When Hobo has other firmware for that machine, it sends `update` with `path` after
+`ready`, before any turn: the bindle closes the connection, fetches the firmware over HTTPS
+at that path on Hobo's address (its name and port, as it connects), checking Hobo's
+certificate as it does here, and starts it. The path is good for one fetch, for a few
+minutes. The new firmware keeps itself once Hobo has let it in (`ready`); one that does not
+get that far goes back to the one before it. Hobo offers a bindle each firmware once while it
+runs, and a bindle that does not say `firmware` none.
+
 `event` is kept for what a bindle notices by itself, such as someone at the door. No
 bindle sends one yet, and Hobo only logs it.
 """
@@ -121,7 +131,8 @@ MIC_FRAME_SAMPLES = 1280  # 80 ms, the step the wake word model works in
 class Msg(StrEnum):
     # bindle -> Hobo
     # id, token, room, camera, played (it sends `played`); wake_word, the file name of the
-    # model it wakes with, which Hobo only shows
+    # model it wakes with, which Hobo only shows; firmware and machine, what it runs (it can
+    # be updated)
     HELLO = "hello"
     # turn, follow_up, interrupted; wake word heard, or a question to answer: audio follows
     WAKE = "wake"
@@ -144,6 +155,7 @@ class Msg(StrEnum):
     PAUSE = "pause"  # hold the reply: someone is talking over it
     RESUME = "resume"  # play on: it was not for Hobo
     IDLE = "idle"  # turn over with nothing (more) to play
+    UPDATE = "update"  # path: fetch new firmware there over HTTPS, and start it
     ERROR = "error"  # message
 
 
