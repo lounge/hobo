@@ -342,6 +342,7 @@ class Bindle:
                 return websockets.connect(self.cfg.hobo_url, max_size=2**22, **secure)
 
         while True:
+            broke = None  # a bug in acting on what Hobo sent, which ended the link
             try:
                 async with connect() as ws:
                     has: dict = {"room": self.cfg.room} if self.cfg.room else {}
@@ -362,6 +363,8 @@ class Bindle:
                             # puts the bindle back in a state it knows.
                             log.exception("could not act on Hobo's %s; connecting again",
                                           _what(message))
+                            broke = (f"the bindle could not act on Hobo's {_what(message)}, "
+                                     "by a bug: its traceback is in the log")
                             break
             except asyncio.CancelledError:
                 raise
@@ -387,7 +390,7 @@ class Bindle:
                     log.warning("connection to Hobo lost (%s); retrying",
                                 str(e) or type(e).__name__)
             self._ws = None
-            await self._lost()
+            await self._lost(broke)
             await asyncio.sleep(RECONNECT_SECONDS)
 
     async def _receive(self, ws) -> str | bytes:
@@ -408,8 +411,10 @@ class Bindle:
                 await self._end_reply(
                     listen=False, trouble="Hobo stopped half-way through its reply")
 
-    async def _lost(self) -> None:
-        """The connection has gone, perhaps in the middle of a turn."""
+    async def _lost(self, broke: str | None = None) -> None:
+        """The connection has gone, perhaps in the middle of a turn: lost, or ended by the
+        bindle as it `broke`. A recording's turn broken by a bug said the connection to Hobo
+        was lost."""
         mid_turn = self.state in (State.LISTENING, State.WAITING, State.SPEAKING)
         self._stop_waiting()
         self._set(State.OFFLINE)
@@ -421,7 +426,7 @@ class Bindle:
         except Exception:  # reconnecting matters more than the speaker
             log.exception("could not wait for the speaker")
         if mid_turn:
-            self._turn_over("the connection to Hobo was lost")
+            self._turn_over(broke or "the connection to Hobo was lost")
 
     async def _on_message(self, message: str | bytes) -> None:
         if isinstance(message, bytes):

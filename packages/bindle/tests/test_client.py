@@ -348,6 +348,10 @@ async def test_a_bug_in_acting_on_a_message_is_logged_as_one_and_the_link_made_a
                                 "connecting again")
     assert bug.exc_info and "a bug" in caplog.text
     assert "connection to Hobo lost" not in caplog.text
+    # And a recording's turn says so: it said the connection to Hobo was lost.
+    assert rig.bindle.trouble == ("the bindle could not act on Hobo's message "
+                                  "'{\"type\": \"pause\"}', by a bug: its traceback is in "
+                                  "the log")
     # Back before the wake word is said again: one heard while connecting is not a turn.
     await until(lambda: len(rig.links) == 2 and rig.bindle.state is State.IDLE)
     rig.audio.say(WAKE, SPEECH)
