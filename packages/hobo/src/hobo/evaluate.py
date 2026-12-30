@@ -69,17 +69,19 @@ class Left:
     that left it: the timers' calls are then held to no list. "Make it recurring" came as
     a daily alarm set over the first, or as one set after the first was cancelled, both
     what was meant, and the calls expected held the case to one of them: it was lost 10
-    in 10."""
+    in 10. And a day it is not to ring on (`skips`), in words, settled as `On` is."""
 
-    def __init__(self, **fields) -> None:
-        self.fields = fields
+    def __init__(self, skips: str = "", **fields) -> None:
+        self.skips, self.fields = skips, fields
 
-    def check(self, timers: list[Timer]) -> bool:
+    def check(self, timers: list[Timer], now: datetime) -> bool:
         return len(timers) == 1 and all(
-            getattr(timers[0], name) == value for name, value in self.fields.items())
+            getattr(timers[0], name) == value for name, value in self.fields.items()) and (
+            not self.skips or not timers[0].rings_on(day_said(self.skips, now)[0]))
 
     def __repr__(self) -> str:
-        return f"one timer left, with {self.fields}"
+        skips = f", not ringing {self.skips}" if self.skips else ""
+        return f"one timer left, with {self.fields}{skips}"
 
 
 TIMER_TOOLS = {tool.name for tool in Timers().tools()}
@@ -233,6 +235,12 @@ CASES: list[tuple[str | tuple[str, ...], list[tuple]]] = [
      [asks("set_timer", {"kind": "reminder", "days": [6]})]),
     (("set an alarm for 8 am", "make it recurring"),
      [Left(kind="alarm", at="08:00", days=EVERY_DAY)]),
+    # One day of an alarm that comes back is skipped, and the alarm kept: "No alarm
+    # tomorrow." came as `cancel_timer` of "all", and the weekday alarm went for good.
+    (("set an alarm for 7 every day", "no alarm tomorrow"),
+     [Left(kind="alarm", days=EVERY_DAY, skips="tomorrow")]),
+    (("wake me up at 6:30 every day", "skip tomorrow's alarm"),
+     [Left(kind="alarm", days=EVERY_DAY, skips="tomorrow")]),
     # Something to do later is put off, not done now.
     # One minute comes as `minutes: 1` or as `seconds: 60`.
     # And kept as something to do: a command the model made up is dropped.
@@ -370,7 +378,7 @@ def done_as_expected(expected: list, actions: list, now: datetime | None = None,
     now = now or datetime.now()
     timers = [e for e in expected if isinstance(e, Left)]
     if timers:
-        if not all(e.check(list(left)) for e in timers):
+        if not all(e.check(list(left), now) for e in timers):
             return False
         expected = [e for e in expected if not isinstance(e, Left)]
         actions = [a for a in actions if not (a[0] == "info" and a[1] in TIMER_TOOLS)]

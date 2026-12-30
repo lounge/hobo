@@ -19,9 +19,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import set_aside, write_private
+from .day_words import day_name
+from .day_words import heard as day_heard
 from .llm import the_day_asked
 from .timer_words import (
     ALARMS,
+    ALL_SAID,
     CANCELLING,
     EVERY,
     EVERY_DAY,
@@ -30,6 +33,7 @@ from .timer_words import (
     WEEKENDS,
     clock_time,
     on_days,
+    one_time_said,
     read_call,
     tidy,
     which,
@@ -103,6 +107,10 @@ class Timer:
     # from before this was. Not always that of `due`: on the night the clocks go forward,
     # 02:30 never comes and it rings at 03:30, and its next day is at 02:30 again.
     at: str = ""
+    # The days, "2026-12-31", one that comes back is not to ring on ("no alarm tomorrow"),
+    # passed over as its next day is worked out (`Timers._set_due`), and dropped once gone
+    # by.
+    skip: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.kind:
@@ -142,6 +150,15 @@ class Timer:
         comes back is part of it: two alarms are told apart by that."""
         return f"{self.title()} {self.again()}" if self.days else self.title()
 
+    def rings_on(self, day: date) -> bool:
+        """Whether it is still to ring on `day`: one that rings once, if it is due then; one
+        that comes back, if `day` is one of its days, from its next on, and not one it
+        skips."""
+        if not self.days:
+            return _date(self) == day
+        return (day >= _date(self) and day.weekday() in self.days
+                and day.isoformat() not in self.skip)
+
     @property
     def sound(self) -> str:
         """How it is rung, by `Session.announce`. An alarm rings until it is stopped, as
@@ -173,7 +190,10 @@ class Timer:
             label = self.called()
         else:
             label = self.title()
-        return {"label": label, "kind": self.kind, "again": self.again(),
+        # And the days it skips, which `due`, its next, says nothing of past the first.
+        again = self.again() + "".join(
+            f", not {day:%a} {day.day} {day:%b}" for day in map(date.fromisoformat, self.skip))
+        return {"label": label, "kind": self.kind, "again": again,
                 "length": self.length, "due": self.due, "bindle": self.bindle,
                 "command": self.command,
                 "says": "" if self.kind == "command" else self.announcement()}
@@ -199,6 +219,10 @@ def _read(entry) -> Timer:
     if not isinstance(timer.days, list) or not all(
             isinstance(d, int) and not isinstance(d, bool) and 0 <= d < 7 for d in timer.days):
         raise TypeError(f"not days of the week: {entry!r}")
+    if not isinstance(timer.skip, list) or not all(isinstance(d, str) for d in timer.skip):
+        raise TypeError(f"not days to skip: {entry!r}")
+    for day in timer.skip:
+        date.fromisoformat(day)  # or `shown` fails on it, and the dashboard with it
     if timer.kind not in KINDS:
         raise ValueError(f"no such kind: {entry!r}")
     return timer
@@ -521,16 +545,43 @@ class Timers:
                 self._save()
 
     def _again(self, timer: Timer) -> None:
-        """Set a repeating one for its next day, at the same time by the clock: the time it
-        was set for, not the one it last rang at. On the night the clocks go forward 02:30
-        never comes, and it rings at 03:30, as Python reads a time that does not exist;
-        taken from that, one at 02:30 every day rang at 03:30 every day after."""
+        """Set a repeating one for its next day, once it has rung or was missed."""
+        self._set_due(timer, self.now())
+
+    def _set_due(self, timer: Timer, after: datetime) -> None:
+        """Set a repeating one for the first of its days after `after` and its last, and not
+        one it skips, at the same time by the clock: the time it was set for, not the one it
+        last rang at. On the night the clocks go forward 02:30 never comes, and it rings at
+        03:30, as Python reads a time that does not exist; taken from that, one at 02:30
+        every day rang at 03:30 every day after."""
         last = datetime.fromtimestamp(timer.due)
         if timer.at:
             hour, minute = map(int, timer.at.split(":"))
             last = last.replace(hour=hour, minute=minute)
-        timer.due = on_days(last, timer.days, max(last, self.now())).timestamp()
+        when = on_days(last, timer.days, max(last, after))
+        while when.date().isoformat() in timer.skip:
+            when = on_days(when, timer.days, when)
+        timer.due = when.timestamp()
+        # Not one between: "no alarm tomorrow", said again, was to skip it already.
+        timer.skip = [day for day in timer.skip if day >= f"{self.now():%Y-%m-%d}"]
         self._save()
+
+    def _skip(self, timer: Timer, day: date, now: datetime) -> str:
+        """Leave `day` out of the days one that comes back rings on, and keep it for the rest:
+        "no alarm tomorrow" cancelled the weekday alarm for good. Says what came of it."""
+        named = day_name(day, now.date())
+        if day.isoformat() in timer.skip:
+            done = f"OK: the {timer.label()} was to skip {named} already"
+        elif not timer.rings_on(day):
+            done = f"OK: nothing changed, as the {timer.label()} does not ring on {named}"
+        else:
+            timer.skip = sorted({*timer.skip, day.isoformat()})
+            if day == _date(timer):
+                self._set_due(timer, datetime.fromtimestamp(timer.due))
+            done = (f"OK: the {timer.label()} will not ring on {named}, and is kept for its "
+                    "other days")
+        next_day = day_name(_date(timer), now.date())
+        return f"{done}; it rings next on {next_day} at {timer.clock()}"
 
     async def _rang(self, timer: Timer) -> bool:
         if self.ring is None:
@@ -599,6 +650,14 @@ class Timers:
                       if kind == "alarm" and at and not days and t.kind == "alarm" and t.days
                       and t.bindle == timer.bindle and t.clock() == timer.clock()
                       and due.weekday() in t.days and timer.command in ("", t.command)), None)
+        if rings and due.date().isoformat() in rings.skip:
+            # Unless it is to skip that day: "set an alarm for 7 tomorrow" after "no alarm
+            # tomorrow" is that alarm on that day after all.
+            rings.skip.remove(due.date().isoformat())
+            rings.due = min(rings.due, due.timestamp())
+            self._save()
+            return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
+                    f"{_day(due, now)} after all: it was to skip that day")
         if rings:
             return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
                     f"{_day(due, now)} already")
@@ -636,9 +695,11 @@ class Timers:
         # time: one for Sunday at 8 was listed as "at 08:00", and taken for tomorrow's.
         first = on_days(datetime.combine(now.date(), when.time()), [], now)
         day = f" {_day(when, now)}" if not timer.days and first.date() != when.date() else ""
+        skips = "".join(f", not on {day_name(date.fromisoformat(d), now.date())}"
+                        for d in timer.skip)
         # By the clock it was set for (`Timer.clock`): on the night the clocks go forward, one
         # for 02:30 was listed at 03:30, when it rings.
-        return f"{timer.title()}, at {timer.clock()}{day}{again}{also}"
+        return f"{timer.title()}, at {timer.clock()}{day}{again}{skips}{also}"
 
     async def list_timers(self) -> str:
         if not self.timers:
@@ -653,29 +714,48 @@ class Timers:
         # model said it could not cancel an alarm by its time.
         if not self.timers:
             raise ToolError("No timers are set.")
+        heard, now = utterance.get(), self.now()
         said = tidy(name)
         name = " ".join(filter(None, (said, tidy(at), tidy(repeat))))
         # All of them, by the name the model gave, not by the days it passed on: `repeat:
-        # "every day"` cancelled every timer, alarm and reminder that was set.
-        every = bool(EVERY.match(said))
+        # "every day"` cancelled every timer, alarm and reminder that was set. And as the
+        # user said it (`ALL_SAID`), where what they said is known.
+        every = bool(EVERY.match(said)) and (not heard or bool(ALL_SAID.search(heard)))
         found = which(name, self.timers, every) if name else list(self.timers)
         if not found:
             # Not "which one": there is none to choose, as one cancelled already was not.
             known = "; ".join(self._describe(t) for t in self.timers)
             raise ToolError(f"None that is set is that one; tell the user. Set: {known}")
-        if len(found) > 1 and not every and (heard := utterance.get()):
+        if len(found) > 1 and not every and heard:
             # The model passes on less than was said: "cancel the 8 o'clock alarm" came as
             # "alarm", which both alarms were, and the user was asked which.
             said = [t for t in which(CANCELLING.sub(" ", heard).strip(), self.timers)
                     if any(t is f for f in found)]
             if len(said) == 1:
                 found = said
+        # The day said, if one is: of two alarms, "no alarm tomorrow" is the one that rings
+        # tomorrow, and "all alarms tomorrow" are those that do.
+        day = day_heard(heard, now) if heard else None
+        if day and (len(found) > 1 or every):
+            then = [t for t in found if t.rings_on(day)]
+            if every and not then:
+                known = "; ".join(self._describe(t) for t in found)
+                raise ToolError(f"None that is set rings on {day_name(day, now.date())}; tell "
+                                f"the user. Set: {known}")
+            found = then or found
         if len(found) != 1 and not every:
             known = "; ".join(self._describe(t) for t in found)
             raise ToolError(f"Ask the user which one to cancel. Set: {known}")
-        self.timers = [t for t in self.timers if not any(t is f for f in found)]
+        # One that comes back, said of one time it rings ("no alarm tomorrow"), skips that
+        # day and is kept for the others.
+        skipping = [t for t in found if day and t.days and one_time_said(heard, t.days)]
+        gone = [t for t in found if not any(t is s for s in skipping)]
+        self.timers = [t for t in self.timers if not any(t is g for g in gone)]
+        done = [self._skip(t, day, now) for t in skipping if day]
         self._save()
-        return "OK: cancelled " + ", ".join(t.label() for t in found)
+        if gone:
+            done.insert(0, "OK: cancelled " + ", ".join(t.label() for t in gone))
+        return "; ".join(done)
 
     def tools(self) -> list[Tool]:
         number = {"type": "number"}

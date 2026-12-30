@@ -59,6 +59,22 @@ async def test_a_timer_left_is_judged_by_what_is_set_not_by_the_calls_that_set_i
     utterance.set("")
 
 
+async def test_a_timer_left_skips_the_day_said_as_it_is_when_the_case_is_checked():
+    now = datetime(2026, 12, 22, 12)
+    timers = Timers(now=lambda: now)
+    utterance.set("set an alarm for 7 every day")
+    await timers.set_timer(at="7", repeat="daily")
+    expected = [Left(kind="alarm", days=EVERY_DAY, skips="tomorrow")]
+    assert not done_as_expected(expected, [], now=now, left=timers.timers)
+    utterance.set("no alarm tomorrow")
+    await timers.cancel_timer("all")
+    assert done_as_expected(expected, [], now=now, left=timers.timers)
+    # A day later, "tomorrow" is a day it rings on.
+    assert not done_as_expected(expected, [], now=datetime(2026, 12, 23, 12),
+                                left=timers.timers)
+    utterance.set("")
+
+
 def test_a_day_is_the_one_it_is_when_the_case_is_checked():
     # Worked out as the cases were made, a run that went on past a day's end held the
     # calendar to the day before's "tomorrow".

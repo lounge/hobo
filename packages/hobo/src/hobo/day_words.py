@@ -148,6 +148,14 @@ def in_days(text: str, now: datetime) -> tuple[date, int | None] | None:
     return _next_numbered(days[0], today), None
 
 
+def without_days(text: str) -> str:
+    """`text` with the days it names taken out, with an "'s" after one: what is left of
+    "tomorrow's alarm" is " alarm", for what names a timer. Not every "'s": "mom's" is part
+    of a reminder's name."""
+    return _DATE_SAID.sub(" ", re.sub(rf"(?:{DAY_WORDS.pattern})(?:'s)?", " ", text,
+                                      flags=re.IGNORECASE))
+
+
 def heard(said: str, now: datetime) -> date | None:
     """The one day the user named, if they named one: "on Friday", "tomorrow", "the 3rd".
     None if they named none, or more than one ("Friday and Saturday")."""

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from .day_words import day_names, tomorrow
+from .day_words import day_names, tomorrow, without_days
 from .tools.base import ToolError, match_name
 from .words import NUMBERS, WEEKDAY, squash
 
@@ -63,13 +63,22 @@ NEW = re.compile(r"^(?:new|another)\b", re.IGNORECASE)
 TIED = re.compile(r"\b(?:then|it(?:'ll| (?:should|will|must|can|has to))|when it|as it|"
                   r"have it|so it|that (?:will|would|should|turns?|switch(?:es)?|starts?)|"
                   r"to (?:turn|switch|start|put|play|open|dim|set))\b", re.IGNORECASE)
-# What is said to cancel one, around what says which: "cancel the 8 o'clock alarm".
-CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|please)\b", re.IGNORECASE)
+# What is said to cancel one, around what says which: "cancel the 8 o'clock alarm", "no
+# alarm tomorrow", "skip Friday's alarm".
+CANCELLING = re.compile(r"\b(cancel|delete|remove|clear|stop|skip|no|please)\b",
+                        re.IGNORECASE)
 # The name of all of them, or of all of one kind: "all", "both", "every alarm", "everything".
 # Not the days of one: "every day" is when it comes back.
 EVERY = re.compile(r"^(?:all|both|everything|every\s*one|"
                    r"every(?=\s*$|\s+(?:of|the|timers?|alarms?|reminders?)\b))\b",
                    re.IGNORECASE)
+# The same, anywhere in what the user said: the model's "all" alone is not enough, as it
+# gave that for "no alarm tomorrow", and the weekday alarm went for good.
+ALL_SAID = re.compile(r"\b(?:all|both|everything|every\s*one|"
+                      r"every(?=\s+(?:of|the|single|timers?|alarms?|reminders?)\b))\b",
+                      re.IGNORECASE)
+# What makes a weekday one time of an alarm that rings on that day alone: "this Friday".
+_ONE_TIME = re.compile(r"\b(this|next|coming)\b", re.IGNORECASE)
 # The name the user gives it: "call it the wake up alarm", "a timer named pasta". Not
 # "remind me to call mom".
 CALLED = re.compile(r"\b(?:call(?:ed)? it|name(?:d)? it|called|named)\s+(?:a |an |the |my )?"
@@ -188,6 +197,15 @@ def clock_said(said: str, length: float, at_only: bool) -> str:
                 found[4] or 0) == minute:
             return f"{said_hour}:{minute:02d}"
     return ""
+
+
+def one_time_said(heard: str, days: list[int]) -> bool:
+    """Whether the day `heard` names (`day_words.heard`) is one time a timer that comes back
+    on `days` rings, to be skipped ("no alarm tomorrow", "skip Friday's alarm", "cancel this
+    Friday's alarm"), and not what it is known by: "cancel the Friday alarm", of one that
+    rings on Fridays alone, is that alarm, for good."""
+    named = day_names(heard, whole=True)
+    return not named or not set(days) <= set(named) or bool(_ONE_TIME.search(heard))
 
 
 def on_days(when: datetime, days: list[int], now: datetime) -> datetime:
@@ -569,13 +587,14 @@ def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer
         # as one that rings once has no days, and its day was taken for its name.
         found = [t for t in found
                  if set(on) & set(t.days or [datetime.fromtimestamp(t.due).weekday()])]
-    # What is left of it is a name: "the wake up alarm", "pasta".
+    # What is left of it is a name: "the wake up alarm", "pasta". Not the day said of it:
+    # "tomorrow's alarm" is the one that rings tomorrow, and was none that was set.
     rest = HOUR.sub(" ", re.sub(
         r"\b(all|both|every(thing)?|the|a|an|my|at|for|on|set|alarms?|timers?|reminders?|"
-        r"one|called|named|call(ed)? it|name(d)? it|"
+        r"one|called|named|call(ed)? it|name(d)? it|this|coming|"
         r"o'?clock|[ap]\.?m\.?|every|each|daily|recurring|week ?days?|week ?ends?|"
         rf"work ?days?|day|{WEEKDAY}s?)\b",
-        " ", words))
+        " ", without_days(words)))
     if rest := squash(rest):
         named = [t for t in found if rest in squash(t.label())]
         fuzzy = match_name(said, found, lambda t: t.label())

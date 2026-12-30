@@ -145,8 +145,10 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
     (`_good_morning`, worded by `llm.the_day_asked`, as a plain "what's my day like?" is:
     `asks_about_the_day`), as `bindles.py`'s `Bindle`, which the camera and the
     intercom are given too. A timer keeps the clock time it was set for (`Timer.at`,
-    `Timer.clock`): a repeating one goes by it, not by when it last rang. `Timers.shown` is
-    what the dashboard shows of them, as `Chat.shown` is of the Telegram chat.
+    `Timer.clock`): a repeating one goes by it, not by when it last rang, and passes over
+    the days it skips (`Timer.skip`, "no alarm tomorrow", from `cancel_timer`).
+    `Timers.shown` is what the dashboard shows of them, as `Chat.shown` is of the Telegram
+    chat.
   - `vision.py`: the `look` tool: a picture from the bindle (`Session.look`, through the
     bindles `reach` gives it), or from the room's named in what was said
     (`heard.rooms_to_look_in`, `Vision._camera`), or at the picture last sent from the
@@ -261,7 +263,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
   (`rooms_to_look_in`), a picture sent from the phone, pointed at (`asks_about_sent`), the
   rooms music moves from (`sonos_move_music`: the one the user named, or all), and a command
   said again, whose earlier exchange is left out of the conversation so the model does not
-  answer from it (`_forget_asked_before`).
+  answer from it (`_forget_asked_before`), and all timers cancelled only when the user said
+  so: "no alarm tomorrow" came as "all" (`ALL_SAID`), and is a day skipped (`one_time_said`).
 - **Context variables** in `tools/base.py`: `utterance` (what the user actually said, for
   tools that must not trust the model's paraphrase; an answer comes with the command whose
   question it answers, but not after an offer of more, `awaits_answer`), `asker` (which

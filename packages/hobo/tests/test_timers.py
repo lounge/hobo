@@ -1237,6 +1237,132 @@ async def test_every_day_is_when_one_comes_back_not_all_of_them():
         "OK: cancelled alarm every day, alarm every day")
 
 
+async def test_no_alarm_tomorrow_skips_that_day_and_keeps_the_alarm(tmp_path):
+    # As it came: "No alarm tomorrow." was `cancel_timer` of "all", and the weekday alarm
+    # went for good.
+    timers, clock = _timers(path=tmp_path / "timers.json")  # Thursday 17 December, at noon
+    utterance.set("set an alarm at 7 on weekdays and call it go to school")
+    await timers.set_timer(at="7", repeat="weekdays", name="go to school")
+    alarm = timers.timers[0]
+    utterance.set("No alarm tomorrow.")
+    assert await timers.cancel_timer(name="all") == (
+        "OK: the go to school alarm on weekdays will not ring on Friday 18 December "
+        "(tomorrow), and is kept for its other days; it rings next on Monday 21 December "
+        "at 07:00")
+    assert timers.timers == [alarm] and alarm.due == _at(21, 7).timestamp()
+    assert await timers.list_timers() == (
+        "go to school alarm, at 07:00 on weekdays, not on Friday 18 December (tomorrow)")
+    assert alarm.shown()["again"] == "on weekdays, not Fri 18 Dec"
+    assert _timers(path=tmp_path / "timers.json")[0].timers[0].skip == ["2026-12-18"]
+    # Said again, it was to skip it already.
+    assert "was to skip Friday 18 December (tomorrow) already" in (
+        await timers.cancel_timer(name="alarm tomorrow"))
+    # Set for that day after all, it is the same alarm, ringing then.
+    utterance.set("set an alarm for 7 tomorrow")
+    assert (await timers.set_timer(at="7")).endswith("tomorrow after all: it was to skip that day")
+    assert timers.timers == [alarm] and alarm.due == _at(18, 7).timestamp() and not alarm.skip
+    # Another of its days is skipped as well, and gone by, is no more to skip.
+    utterance.set("skip Tuesday's alarm")
+    await timers.cancel_timer(name="Tuesday's alarm")
+    assert alarm.skip == ["2026-12-22"] and alarm.due == _at(18, 7).timestamp()
+    clock.now = _at(18, 7)
+    timers._again(alarm)
+    assert alarm.due == _at(21, 7).timestamp()
+    clock.now = _at(21, 7)
+    timers._again(alarm)
+    assert alarm.due == _at(23, 7).timestamp() and alarm.skip == ["2026-12-22"]
+    clock.now = _at(23, 7)
+    timers._again(alarm)
+    assert alarm.due == _at(24, 7).timestamp() and alarm.skip == []
+    # Said with no day, it is cancelled, as ever.
+    utterance.set("cancel the alarm")
+    assert await timers.cancel_timer(name="alarm") == (
+        "OK: cancelled go to school alarm on weekdays")
+    utterance.set("")
+
+
+async def test_tomorrow_in_the_small_hours_is_the_day_about_to_begin_for_a_skip_too():
+    timers, _ = _timers(now=_at(18, 1))  # Friday, at one at night
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("no alarm tomorrow")
+    assert "will not ring on Friday 18 December (today)" in await timers.cancel_timer()
+    assert timers.timers[0].due == _at(21, 7).timestamp()
+    utterance.set("")
+
+
+async def test_a_day_an_alarm_does_not_ring_on_leaves_it_as_it_is():
+    timers, _ = _timers()  # Thursday
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("no alarm on Saturday")
+    assert await timers.cancel_timer(name="alarm") == (
+        "OK: nothing changed, as the alarm on weekdays does not ring on Saturday 19 December; "
+        "it rings next on Friday 18 December (tomorrow) at 07:00")
+    assert len(timers.timers) == 1 and not timers.timers[0].skip
+    utterance.set("")
+
+
+async def test_an_alarm_known_by_its_one_day_is_cancelled_and_one_of_its_days_skipped():
+    timers, _ = _timers()  # Thursday
+    utterance.set("set an alarm for 8 every Friday")
+    await timers.set_timer(at="8", repeat="friday")
+    # "This Friday" is one of them.
+    utterance.set("cancel this Friday's alarm")
+    assert "will not ring on Friday 18 December" in await timers.cancel_timer("Friday alarm")
+    assert timers.timers[0].due == _at(25, 8).timestamp()
+    # "The Friday alarm" is the alarm.
+    utterance.set("cancel the Friday alarm")
+    assert await timers.cancel_timer("Friday alarm") == "OK: cancelled alarm on Fridays"
+    utterance.set("")
+
+
+async def test_the_day_said_tells_which_alarm_and_all_of_them_are_only_as_said():
+    timers, _ = _timers()  # Thursday
+    for heard, at, repeat in [("wake me at 7 on weekdays", "7", "weekdays"),
+                              ("wake me at 9 on weekends", "9", "weekends"),
+                              ("set an alarm for 6 on Sunday", "Sunday 6:00", "")]:
+        utterance.set(heard)
+        await timers.set_timer(at=at, repeat=repeat)
+    weekdays, weekends, sunday = timers.timers
+    # Of the three, the one that rings tomorrow, though the model said "all".
+    utterance.set("no alarm tomorrow")
+    assert (await timers.cancel_timer("all")).startswith(
+        "OK: the alarm on weekdays will not ring on Friday 18 December")
+    assert timers.timers == [weekdays, weekends, sunday]
+    # All of them on a day are those that ring then: the one on Sunday, cancelled, and the
+    # weekend's, skipped.
+    utterance.set("cancel all the alarms on Sunday")
+    assert await timers.cancel_timer("all alarms") == (
+        "OK: cancelled alarm; OK: the alarm on weekends will not ring on Sunday 20 December, "
+        "and is kept for its other days; it rings next on Saturday 19 December at 09:00")
+    assert timers.timers == [weekdays, weekends]
+    # Nor do any on a day they all skip.
+    with pytest.raises(ToolError, match="None that is set rings on Friday 18 December"):
+        utterance.set("cancel all the alarms on the 18th")
+        await timers.cancel_timer("all")
+    # And "all" from the model, of what was said to be one, asks which.
+    utterance.set("cancel the alarm")
+    with pytest.raises(ToolError, match="which one"):
+        await timers.cancel_timer("all")
+    utterance.set("cancel both")
+    assert await timers.cancel_timer("all") == (
+        "OK: cancelled alarm on weekdays, alarm on weekends")
+    utterance.set("")
+
+
+async def test_an_alarm_is_named_by_the_day_it_rings_on():
+    timers, _ = _timers()  # Thursday
+    utterance.set("wake me at 7 on weekdays")
+    await timers.set_timer(at="7", repeat="weekdays")
+    utterance.set("")
+    await timers.set_timer(minutes=10, name="pasta")
+    # "Tomorrow's alarm" was named "tomorrow's", which none was.
+    assert [t.label() for t in which("tomorrow's alarm", timers.timers)] == ["alarm on weekdays"]
+    assert [t.label() for t in which("the alarm on the 21st", timers.timers)] == [
+        "alarm on weekdays"]
+
+
 async def test_an_alarm_with_something_to_do_does_it_then_rings():
     engine, asked, announced, session = _doing()
     timer = Timer(0, "kitchen", name="wake up", command="turn on the bedroom lights",
@@ -1707,6 +1833,8 @@ async def test_one_that_rings_once_on_another_day_is_listed_and_cancelled_by_its
     [{"due": 1000.0, "kind": "egg"}],
     [{"due": 1000.0, "colour": "red"}],
     [{"due": 1000.0, "at": "half past two"}],
+    [{"due": 1000.0, "skip": "2026-12-31"}],
+    [{"due": 1000.0, "skip": ["tomorrow"]}],
     {"due": 1000.0},
     ["egg"],
 ])
