@@ -349,7 +349,8 @@ Not for commercial use: part of the training data is CC BY-NC-SA.
   every 30 s (found by mDNS where its address changed, with `[hue] bridge_id`), its lights
   said to be out of reach meanwhile.
 - **Sonos** speakers are looked for every 5 minutes, and at once for a room asked for that
-  has none.
+  has none, or a speaker that does not answer: one given a new address is found there by
+  the command it failed.
 - **The model server** down: Hobo says "Something went wrong." in its own voice (a board's
   lights amber).
 - **A bindle's microphone** that stops (unplugged, the device gone): the bindle says so
