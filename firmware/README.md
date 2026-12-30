@@ -26,8 +26,10 @@ bindle" in `idf.py menuconfig` ("The microphone and speaker"), to try the rest w
 board's sound. On a board it says a recorded "Hey Hobo, what time is it?" once Hobo is
 ready; under QEMU, whatever is typed on its console.
 
-Its ring of seven lights, in the dashboard's colours (the dashboard shows the same ring
-for each bindle):
+## Its ring of lights
+
+Seven lights, in the dashboard's colours (the dashboard shows the same ring for each
+bindle):
 
 | Doing | Lights |
 |---|---|
@@ -159,7 +161,7 @@ its queue, and at each idle the free memory and each task's unused stack.
   its console can be typed on
 - lights only logged (`lights: listening`), as QEMU's RMT never finishes a frame
 
-## The test
+## Tests
 
 `tests/test_firmware.py` runs boards side by side under QEMU, each against a Hobo of its
 own with stand-ins for the speech models and the LLM, each with its lights:

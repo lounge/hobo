@@ -50,11 +50,11 @@ The other docs:
 | "Move the music to the living room" | Plays on there and stops in every room it played in; "from the bedroom to ..." moves only the bedroom's. |
 | "Set a pasta timer for ten minutes" | A named timer. With something to do as well, it rings and does it. |
 | "Remind me at seven to call mom" | A reminder. With something to do as well ("... and turn off the lights then"), it chimes, says it and does it; another request after it ("... and set an alarm for 8") is its own. |
-| "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. "Call it go to school", "make the alarm turn on the bedroom lights": the same alarm, on its days, with the days it skips. |
+| "Wake me at 6:30 every weekday" | A recurring alarm, ringing until "stop". "Make it recurring": the alarm just set, every day. "Make the alarm turn on the bedroom lights": the same alarm, on its days, with the days it skips. |
 | "Alarm at 7, turn on the bedroom lights and call it wake up" | A named alarm that also turns on the lights. |
 | "Set an alarm for 7 and turn on the bedroom lights" | The alarm, and the lights now: "and" alone is for now. "... It should turn on the bedroom lights" ("then", "to turn on", "have it") is the alarm's to do as it rings, and not done now as well. |
 | "Cancel the 8 o'clock alarm", "cancel all alarms" | By name, time or days; asks which if two fit. "All timers" leaves the alarms and reminders; "every day" is the alarm that rings each day, not all of them. All of them only when you say "all", "both" or "every". |
-| "Rename the go to school alarm to go to bed" | Any timer, alarm or reminder, by its name, time or days; the rest stays as it was. |
+| "Rename the go to school alarm to go to bed", "call it go to school" | Any timer, alarm or reminder, by its name, time or days, or the one just set; the rest stays as it was, the days it skips too. |
 | "No alarm tomorrow", "skip Friday's alarm" | A recurring alarm skips that one day and rings on the others; "set an alarm for 7 tomorrow" brings the day back. "Cancel the Friday alarm", of one that rings on Fridays alone, cancels it. |
 | "Turn off the lights in ten minutes" | Done then, without a word. |
 | "What do you see?" | Answered from a picture taken now, through this bindle's camera. |
@@ -257,7 +257,7 @@ First, on Hobo's machine, a long `token` under `[server]` in `config/secrets.tom
 python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
-**A bindle on another machine**
+#### A bindle on another machine
 
 1. On Hobo's machine: `host = "0.0.0.0"` under `[server]`, and `uv run hobo-bindle-token
    <its id>`, which prints the bindle's own token and keeps it under `[bindles]` in
@@ -278,14 +278,16 @@ name. To shut one out, delete its line under `[bindles]`, or give its replacemen
 bindle without a token of its own still gets in with Hobo's `[server] token`: once every
 bindle has its own, change that, and copies left on old machines open nothing.
 
-**A bindle on an ESP32-S3 board** has its microphone and speaker written, but not yet run
-on a board. With `host = "0.0.0.0"` as above, `hobo-board-setup` puts it on a board over
-USB, and refuses an address of Hobo's that its certificate cannot be for: see
+#### A bindle on an ESP32-S3 board
+
+Its microphone and speaker are written, but not yet run on a board. With `host = "0.0.0.0"`
+as above, `hobo-board-setup` puts it on a board over USB, and refuses an address of Hobo's
+that its certificate cannot be for: see
 [Build, and put it on a board](firmware/README.md#build-and-put-it-on-a-board). After that it
 takes new firmware from Hobo over Wi-Fi: see
 [Updates over Wi-Fi](firmware/README.md#updates-over-wi-fi).
 
-**The dashboard on your phone**
+#### The dashboard on your phone
 
 1. On Hobo's machine: `dashboard_host = "0.0.0.0"` under `[server]`.
 2. Install Hobo's certificate on the phone first, or it refuses the connection and the page
@@ -310,6 +312,8 @@ takes new firmware from Hobo over Wi-Fi: see
      `--forget 2` or `--forget-all` shuts them out, while Hobo runs too.
    - Wrong tokens are answered slowly, one try at a time from each address, and logged with
      it.
+
+#### Checking Hobo's certificate, and starting over
 
 The fingerprint among the certificate's details should be the one `uv run
 hobo-certificate` prints on Hobo's machine (its log says it too), not one shown on a page,
