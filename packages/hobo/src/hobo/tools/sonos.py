@@ -223,7 +223,7 @@ class Sonos(Finding, Queueing):
         """The speaker in the room the user is in: that of the bindle they spoke to, if it
         has said which room that is and there is a speaker in it."""
         room = here.get()
-        return match_name(room, self.speakers, _name_of) if room else None
+        return match_name(room, self.speakers, _name_of, rooms=True) if room else None
 
     def _named(self, room: str | None) -> str | None:
         """The room the model gave, if the user named it for the music that is on. The
@@ -235,7 +235,7 @@ class Sonos(Finding, Queueing):
             return None
         home, said = self._home(), squash(utterance.get())
         if (room and home and said
-                and match_name(room, self.speakers, _name_of) is home
+                and match_name(room, self.speakers, _name_of, rooms=True) is home
                 and squash(home.player_name) not in said):
             return None
         return room
@@ -271,7 +271,7 @@ class Sonos(Finding, Queueing):
                 if home:  # no music anywhere: theirs is the room to say so of
                     return home
             raise ToolError(f"Which room? Sonos rooms: {self._names()}, or 'all'")
-        found = match_name(room, self.speakers, _name_of)
+        found = match_name(room, self.speakers, _name_of, rooms=True)
         if not found:
             raise NoSuchRoom(f"No Sonos room called '{room}'. Sonos rooms: {self._names()}")
         return found

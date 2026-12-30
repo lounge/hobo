@@ -879,6 +879,17 @@ async def test_a_speaker_given_a_new_address_is_found_there_by_the_command_that_
     assert "a Sonos speaker did not answer" in caplog.text
 
 
+async def test_a_numbered_room_is_not_the_room_without_the_number():
+    log: list = []
+    s = Sonos([FakeSpeaker("Bedroom 2", log), FakeSpeaker("Kitchen", log)], favorites=[])
+    room("Bedroom", "Play some music.")
+    assert s._home() is None
+    with pytest.raises(ToolError, match="No Sonos room called 'bedroom'"):
+        await s.sonos_volume(room="bedroom", level=10)
+    assert match_name("summer", ["Summer 2026", "Kitchen"], str) == "Summer 2026"
+    assert match_name("bedroom two", ["Bedroom 2"], str, rooms=True) == "Bedroom 2"
+
+
 async def test_a_speaker_unplugged_is_looked_for_at_most_every_half_minute():
     s, network = _found_later()
     kitchen = next(x for x in s.speakers if x.player_name == "Kitchen")

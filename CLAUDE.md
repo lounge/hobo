@@ -296,7 +296,8 @@ Test files have no `__init__.py`, so their basenames must be unique across packa
 - **Tools.** A handler is async and returns a string for the LLM. It raises `ToolError` for
   a failure the LLM should explain (`final=True` stops further calls). A tool with
   `speaks=True` (`look`) speaks its own reply; one with `acts=True` changes something now
-  (the lights, the music, a message). `match_name` resolves spoken names.
+  (the lights, the music, a message). `match_name` resolves spoken names, with
+  `rooms=True` for rooms, which a number tells apart.
 - **Timers** set by length are due at a timestamp, and `run` looks at the clock every
   `LOOK_EVERY_S`: asyncio's waits stand still while a Mac sleeps. Nothing can be set for
   later while a timer's command runs (`doing`), or it could set itself again for ever.

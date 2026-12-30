@@ -124,12 +124,17 @@ def _numbers(s: str) -> list[str]:
 
 
 def match_name[T](
-    query: str, items: Iterable[T], name: Callable[[T], str], fuzzy: bool = True
+    query: str, items: Iterable[T], name: Callable[[T], str], fuzzy: bool = True,
+    rooms: bool = False,
 ) -> T | None:
     """Find the item whose name best matches what was said.
 
     Speech recognition and the LLM both vary wording ("the living room lights",
     "livingroom"), so compare on a normalized form and, if `fuzzy`, allow a close match.
+
+    `rooms`: the names are of rooms, which a number tells apart. With no speaker in the
+    bedroom, its music started in "Bedroom 2". Not of all names: "my summer playlist" is
+    "Summer 2026".
     """
     items = list(items)
     # The name as written, spaces and punctuation aside: "tvroom", "bed room".
@@ -147,7 +152,8 @@ def match_name[T](
         return squashed[q.replace(" ", "")]
     # Same words in another order, or only some of them ("swiss jazz"), if unambiguous.
     words = set(q.split())
-    subset = [v for k, v in by_norm.items() if words and words <= set(k.split())]
+    subset = [v for k, v in by_norm.items() if words and words <= set(k.split())
+              and (not rooms or _numbers(k) == _numbers(q))]
     if len(subset) == 1:
         return subset[0]
     if not fuzzy:

@@ -287,7 +287,7 @@ class Lights:
     async def activate_scene(self, scene: str, room: str | None = None) -> str:
         scenes = self.client.scenes()
         if room:
-            in_room = match_name(room, scenes, lambda s: s.group)
+            in_room = match_name(room, scenes, lambda s: s.group, rooms=True)
             if not in_room:
                 known = ", ".join(sorted({s.group for s in scenes}))
                 raise ToolError(f"'{room}' has no scenes. Rooms with scenes: {known}")
@@ -300,7 +300,8 @@ class Lights:
         groups = sorted({s.group for s in same})
         # Hue gives every room its own Relax, Read, Nightlight and so on. With no room
         # named, the one meant is that of the room the user is in.
-        mine = match_name(here.get(), same, lambda s: s.group) if here.get() else None
+        mine = (match_name(here.get(), same, lambda s: s.group, rooms=True)
+                if here.get() else None)
         if mine and not room:
             found = mine
         elif len(groups) > 1:

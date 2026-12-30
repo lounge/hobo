@@ -91,7 +91,8 @@ class Intercom:
                 raise ToolError("There is no bindle in another room to say it on.",
                                 final=True)
         else:
-            found = match_name(str(room), set(where.values()), lambda r: r)
+            found = match_name(str(room), set(where.values()), lambda r: r,
+                               rooms=True)
             if found is None:
                 rooms = ", ".join(sorted(set(where.values())))
                 raise ToolError(f"There is no bindle in {room or 'that room'}. "
