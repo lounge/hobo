@@ -72,7 +72,7 @@ was 145 of 146 with Qwen3.5 35B A3B (MLX), once one day of a recurring alarm cou
 - "Cancel all timers" leaves alarms and reminders, and cancels nothing with no timer set; "every day" in what was said is an alarm that rings each day, not every one
 - "12 tonight" and "12 midnight" are 00:00, also when the model passes "00:00" (both were noon). A one-off on another day is listed with its day and cancelled by it; one set where a recurring alarm already rings is not set twice; none is named after its own time ("For 12 midnight")
 - A request said after a reminder is its own: the lights, an alarm and a pasta timer were taken for more reminders (`reminded_of`). A reminder with something to do chimes, says it and does it: its command was dropped, or the reminder never said
-- A repeating alarm the clocks skip (02:30 as they go forward) rings at 03:30 that night and at 02:30 after (`Timer.at`): it stayed at 03:30, and could replace one set for 03:30
+- A repeating alarm the clocks skip (02:30 as they go forward) rings at 03:00 that night, as they skip it, and at 02:30 after (`Timer.at`, `instant`): it stayed at 03:30, and could replace one set for 03:30; and it rang at 03:30 that night, as Python reads a time that is not there by the hour before
 - An alarm cancelled from another room, or replaced, as it rings falls quiet within half a second (`wanted`, asked as it is said; `stop`): it rang on for up to `alarm_minutes`
 - "In ten seconds, turn on the lights" is put off, with Qwen3.5 35B: an earlier model did it at once. A case in `hobo-eval`
 - "Set an alarm for 7 and turn on the bedroom lights" is the lights now, and an alarm that does nothing more: the model turned them on now and put them on the alarm too (`done_now`; "it should", "then", "to turn on" leave them the alarm's). Nor is the alarm named after what it does and when ("for 7 and turn on the lights alarm"), as it came again for "Set an alarm for 7 o'clock. It should turn on the bedroom lights"
@@ -302,7 +302,6 @@ All its items are done (above). What they left open:
 
 - Firmware: the WebSocket client (1.9) can still close the connection while the sender writes to it (a read error, a ping unanswered, Hobo closing), which needs a write under way at that moment. The fix is in the component: its lock round `esp_transport_close`, and pings and closes written without its other lock (an issue for espressif/esp-protocols). While it waits for that lock, 4 s at most now, its task reads nothing, and a ping or pong it failed to write goes unnoticed
 - The Mac bindle's microphone found again by starting PortAudio anew, untried with a real one unplugged; nor is one whose permission macOS takes back, which sends only silence (Done)
-- An alarm the clocks skip rings at 03:30 that night, as Python reads a time that is not there; 03:00 would be as right
 
 ### From the code review of 22 December 2026
 

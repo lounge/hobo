@@ -118,7 +118,7 @@ For a PC with a 16 GB graphics card: the `feature/hobo-pc-qwen-8b` branch (`qwen
   with its day, and can be cancelled by it ("cancel the Sunday reminder").
 - They survive a restart and a sleeping Mac: a missed one-off rings late, a recurring one
   missed by over an hour waits for its next day. They keep their time by the clock: one at
-  02:30 every day rings at 03:30 on the night the clocks skip 02:30, and at 02:30 after.
+  02:30 every day rings at 03:00 on the night the clocks skip 02:30, and at 02:30 after.
 - Cancelled from another room as it rings, an alarm falls quiet within half a second.
 - After the first alarm of a morning (one set for before noon), once it is stopped or said,
   the bindle chimes and tells the day's events and the weather, as far as Hobo has the

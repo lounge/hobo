@@ -32,6 +32,7 @@ from .timer_words import (
     WEEKDAYS,
     WEEKENDS,
     clock_time,
+    instant,
     on_days,
     one_time_said,
     read_call,
@@ -105,7 +106,7 @@ class Timer:
     failed: str = ""
     # The time of day by the clock it was set for, "02:30"; "" if by how long, or if kept
     # from before this was. Not always that of `due`: on the night the clocks go forward,
-    # 02:30 never comes and it rings at 03:30, and its next day is at 02:30 again.
+    # 02:30 never comes and it rings at 03:00 (`instant`), and its next day is at 02:30.
     at: str = ""
     # The days, "2026-12-31", one that comes back is not to ring on ("no alarm tomorrow"),
     # passed over as its next day is worked out (`Timers._set_due`), and dropped once gone
@@ -137,8 +138,8 @@ class Timer:
 
     def clock(self) -> str:
         """The time of day it is set for: "07:00". As it was set, where that is kept: one for
-        02:30 rings at 03:30 on the night the clocks go forward, and is not the one for
-        03:30."""
+        02:30 rings at 03:00 on the night the clocks go forward, and is not the one for
+        03:00."""
         return self.at or f"{datetime.fromtimestamp(self.due):%H:%M}"
 
     def again(self) -> str:
@@ -552,8 +553,8 @@ class Timers:
         """Set a repeating one for the first of its days after `after` and its last, and not
         one it skips, at the same time by the clock: the time it was set for, not the one it
         last rang at. On the night the clocks go forward 02:30 never comes, and it rings at
-        03:30, as Python reads a time that does not exist; taken from that, one at 02:30
-        every day rang at 03:30 every day after."""
+        03:00 (`instant`); taken from that, one at 02:30 every day rang at 03:30 every day
+        after."""
         last = datetime.fromtimestamp(timer.due)
         if timer.at:
             hour, minute = map(int, timer.at.split(":"))
@@ -561,7 +562,7 @@ class Timers:
         when = on_days(last, timer.days, max(last, after))
         while when.date().isoformat() in timer.skip:
             when = on_days(when, timer.days, when)
-        timer.due = when.timestamp()
+        timer.due = instant(when)
         # Not one between: "no alarm tomorrow", said again, was to skip it already.
         timer.skip = [day for day in timer.skip if day >= f"{self.now():%Y-%m-%d}"]
         self._save()
@@ -617,7 +618,7 @@ class Timers:
         else:
             raise ToolError("Ask the user how long, or for what time." if length <= 0
                             else "A timer can be at most a week long.")
-        timer = Timer(due.timestamp(), asker.get(), asked.name, asked.reminder,
+        timer = Timer(instant(due), asker.get(), asked.name, asked.reminder,
                       0 if at else max(1, round(length)), asked.command, days, kind,
                       at=f"{due:%H:%M}" if at else "")
         # One set for the time of day one of its kind is set for already takes its place:
@@ -643,7 +644,7 @@ class Timers:
                 # "make the 8 o'clock alarm turn on the kitchen lights" says nothing of them.
                 days, not_again = old.days, ""
                 due = on_days(due, days, now)
-                timer.days, timer.due = days, due.timestamp()
+                timer.days, timer.due = days, instant(due)
         # An alarm to ring once, at the time one that comes back rings that day, is not set:
         # both rang, the one after the other had been stopped. Unless it does more than that.
         rings = next((t for t in self.timers
@@ -654,7 +655,7 @@ class Timers:
             # Unless it is to skip that day: "set an alarm for 7 tomorrow" after "no alarm
             # tomorrow" is that alarm on that day after all.
             rings.skip.remove(due.date().isoformat())
-            rings.due = min(rings.due, due.timestamp())
+            rings.due = min(rings.due, instant(due))
             self._save()
             return (f"OK: no other alarm set, as the {rings.label()} rings at {due:%H:%M} "
                     f"{_day(due, now)} after all: it was to skip that day")
@@ -698,7 +699,7 @@ class Timers:
         skips = "".join(f", not on {day_name(date.fromisoformat(d), now.date())}"
                         for d in timer.skip)
         # By the clock it was set for (`Timer.clock`): on the night the clocks go forward, one
-        # for 02:30 was listed at 03:30, when it rings.
+        # for 02:30 was listed at 03:30, when it rang then.
         return f"{timer.title()}, at {timer.clock()}{day}{again}{skips}{also}"
 
     async def list_timers(self) -> str:

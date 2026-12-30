@@ -9,6 +9,7 @@ cases are in test_timers.py, those of `read_call` in a table there (`ASKED`).
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -206,6 +207,26 @@ def one_time_said(heard: str, days: list[int]) -> bool:
     rings on Fridays alone, is that alarm, for good."""
     named = day_names(heard, whole=True)
     return not named or not set(days) <= set(named) or bool(_ONE_TIME.search(heard))
+
+
+def instant(when: datetime) -> float:
+    """The moment, in seconds since the epoch, this machine's clock shows `when`. One the
+    clocks skip has none (02:30 on the night they go from 02:00 to 03:00): it is the moment
+    they skip it, 03:00. Python reads it by the hour before, and an alarm for 02:30 rang at
+    03:30, an hour after the time it was set for had gone by."""
+    seconds = when.timestamp()
+    if datetime.fromtimestamp(seconds) == when:
+        return seconds
+    # Between the two ways of reading it, by the hour before and the hour after, the clock
+    # jumps from before `when` to after it: the first second that shows it or later.
+    early, late = math.floor(when.replace(fold=1).timestamp()), math.ceil(seconds)
+    while early < late:
+        middle = (early + late) // 2
+        if datetime.fromtimestamp(middle) >= when:
+            late = middle
+        else:
+            early = middle + 1
+    return float(early)
 
 
 def on_days(when: datetime, days: list[int], now: datetime) -> datetime:
@@ -570,7 +591,7 @@ def which(said: str, timers: Sequence[Timer], every: bool = False) -> list[Timer
         # "21:00", and "09:00" as the list gives it, are of the 24 hours: one of them.
         whole = hour > 12 or clock[2].startswith("0")
         # By the clock it was set for (`Timer.clock`), not when it is due: "the 2:30 alarm"
-        # was none on the night it rings at 03:30.
+        # was none on the night it rang at 03:30.
         found = [t for t in found if not t.length and (
             (set_for := tuple(map(int, t.clock().split(":"))))[0] % 12 == hour % 12
             and set_for[1] == int(clock[4] or 0)

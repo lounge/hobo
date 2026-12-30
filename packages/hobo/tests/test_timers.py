@@ -17,6 +17,7 @@ from hobo.timer_words import (
     WEEKDAYS,
     WEEKENDS,
     clock_time,
+    instant,
     read_call,
     repeat_days,
     which,
@@ -908,12 +909,12 @@ async def test_one_that_comes_back_keeps_its_time_after_the_clocks_skip_it(stock
     await timers.set_timer(at="2:30", repeat="daily")
     utterance.set("set an alarm for 3:30 every day")
     await timers.set_timer(at="3:30", repeat="daily")
-    # Two alarms, though both ring at 03:30 that night: the first where 02:30 would have
-    # been had the clocks not gone forward, as Python reads a time that does not exist.
+    # Two alarms: the first rings as the clocks skip 02:30, at 03:00. Python reads a time
+    # that does not exist by the hour before, and both rang at 03:30.
     early, late = timers.timers
-    assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 28, 3, 30) == (
-        datetime.fromtimestamp(late.due))
-    clock.now = datetime(2027, 3, 28, 3, 30)
+    assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 28, 3)
+    assert datetime.fromtimestamp(late.due) == datetime(2027, 3, 28, 3, 30)
+    clock.now = datetime(2027, 3, 28, 3)
     await timers._ring(early)
     # And on the days after at 02:30 again, not 03:30 for good.
     assert datetime.fromtimestamp(early.due) == datetime(2027, 3, 29, 2, 30)
@@ -923,13 +924,39 @@ async def test_one_that_comes_back_keeps_its_time_after_the_clocks_skip_it(stock
     utterance.set("")
 
 
+@pytest.mark.parametrize("clock, rings", [
+    # On 28 March 2027 the clocks go from 02:00 to 03:00.
+    (datetime(2027, 3, 28, 2, 30), datetime(2027, 3, 28, 3)),
+    (datetime(2027, 3, 28, 2), datetime(2027, 3, 28, 3)),
+    (datetime(2027, 3, 28, 2, 59, 59), datetime(2027, 3, 28, 3)),
+    (datetime(2027, 3, 28, 1, 59), datetime(2027, 3, 28, 1, 59)),
+    (datetime(2027, 3, 28, 3), datetime(2027, 3, 28, 3)),
+    # On 25 October 2026 they go back from 03:00 to 02:00: 02:30 comes twice, and is read
+    # as Python reads it, the first.
+    (datetime(2026, 10, 25, 2, 30), datetime(2026, 10, 25, 2, 30)),
+])
+def test_a_time_the_clocks_skip_comes_as_they_skip_it(stockholm, clock, rings):
+    seconds = instant(clock)
+    assert datetime.fromtimestamp(seconds) == rings
+    if clock == rings:
+        assert seconds == clock.timestamp()
+
+
+async def test_one_set_once_for_a_time_the_clocks_skip_rings_as_they_skip_it(stockholm):
+    timers, _ = _timers(now=datetime(2027, 3, 27, 22))
+    utterance.set("wake me at 2:30")
+    assert await timers.set_timer(at="2:30") == "OK: alarm set for 02:30 tomorrow"
+    assert datetime.fromtimestamp(timers.timers[0].due) == datetime(2027, 3, 28, 3)
+    utterance.set("")
+
+
 async def test_one_the_clocks_skip_is_listed_and_cancelled_by_its_own_time(stockholm):
     # Read from when it rings, the 02:30 alarm was listed at 03:30 that night, and
     # "cancel the 2:30 alarm" found none.
     timers, _ = _timers(now=datetime(2027, 3, 27, 12))
     utterance.set("set an alarm for 2:30 every day")
     await timers.set_timer(at="2:30", repeat="daily")
-    assert datetime.fromtimestamp(timers.timers[0].due) == datetime(2027, 3, 28, 3, 30)
+    assert datetime.fromtimestamp(timers.timers[0].due) == datetime(2027, 3, 28, 3)
     assert "at 02:30" in await timers.list_timers()
     utterance.set("cancel the 2:30 alarm")
     assert (await timers.cancel_timer(name="2:30 alarm")).startswith("OK")
