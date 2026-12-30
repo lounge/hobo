@@ -1,4 +1,5 @@
-// What bindle.c takes of ESP-IDF's, for bindle_on_host.c: see there.
+// What bindle.c and sound.c take of ESP-IDF's, for bindle_on_host.c and sound_on_host.c: see
+// there.
 #pragma once
 
 #include <stdio.h>
@@ -10,7 +11,11 @@ typedef int esp_err_t;
 #define ESP_FAIL -1
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_INVALID_ARG 0x102
+#define ESP_ERR_INVALID_STATE 0x103
 #define ESP_ERR_NOT_FOUND 0x105
+#define ESP_ERR_TIMEOUT 0x107
+
+const char *esp_err_to_name(esp_err_t err);
 
 #define ESP_ERROR_CHECK(x)                                                    \
     do {                                                                      \

@@ -69,6 +69,9 @@ static const char *TAG = "sound";
 #define INPUTS 4
 #define REFERENCE 0
 #define MICROPHONE 1
+// Which of the ES7210's inputs (MIC1 is 0) comes in each place: the loopback is its MIC3, and
+// each has a gain of its own, which is set by the input and not by its place.
+static const uint8_t s_input_at[INPUTS] = {2, 0, 3, 1};
 
 // The DMA's buffers, both ways: 15 ms each, 90 ms in all, which the speaker is ahead of what
 // it plays by at most, and the microphone behind what it hears.
@@ -93,6 +96,10 @@ static const char *TAG = "sound";
 static i2c_master_bus_handle_t s_i2c;
 static i2c_master_dev_handle_t s_expander;
 static i2s_chan_handle_t s_tx, s_rx;
+// How the codecs are spoken to, and the codecs: NULL until each has answered (find_codecs).
+static const audio_codec_ctrl_if_t *s_in_ctrl, *s_out_ctrl;
+static const audio_codec_data_if_t *s_in_data, *s_out_data;
+static const audio_codec_gpio_if_t *s_gpio;
 static esp_codec_dev_handle_t s_in, s_out;
 // As the settings say, from sound_start on: the ES7210's gains in dB, the microphones' and
 // the loopback's, and the ES8311's volume of 100. The demo's 30 dB for each input, and 60,
@@ -178,17 +185,64 @@ static void close_codecs(void) {
     }
 }
 
+// Whether the chip at `address`, as esp_codec_dev has it (the 7 bits and a 0), answers.
+static bool answers(const char *chip, uint8_t address) {
+    esp_err_t err = i2c_master_probe(s_i2c, address >> 1, I2C_WAIT_MS);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "the %s does not answer at 0x%02x on the I2C bus, SDA %d and SCL %d (%s): "
+                 "trying again", chip, address >> 1, PIN_SDA, PIN_SCL, esp_err_to_name(err));
+    }
+    return err == ESP_OK;
+}
+
+// Under s_lock. esp_codec_dev writes to a codec as it makes its driver, and gives none for
+// one that does not answer: so made here, as they are opened, until both have. Taken for
+// want of memory at startup, a chip without power started the board over and over.
+static bool find_codecs(void) {
+    if (!s_in && answers("microphones' ES7210", ES7210_CODEC_DEFAULT_ADDR)) {
+        es7210_codec_cfg_t adc = {
+            .ctrl_if = s_in_ctrl,
+            .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3
+                            | ES7210_SEL_MIC4,
+        };
+        esp_codec_dev_cfg_t in = {.dev_type = ESP_CODEC_DEV_TYPE_IN,
+                                  .codec_if = es7210_codec_new(&adc),
+                                  .data_if = s_in_data};
+        s_in = in.codec_if ? esp_codec_dev_new(&in) : NULL;
+    }
+    if (!s_out && answers("speaker's ES8311", ES8311_CODEC_DEFAULT_ADDR)) {
+        es8311_codec_cfg_t dac = {
+            .ctrl_if = s_out_ctrl,
+            .gpio_if = s_gpio,
+            .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+            .pa_pin = -1,  // the amplifier is the expander's (amplifier)
+            .use_mclk = false,  // clocked by BCLK, as in the demo
+        };
+        esp_codec_dev_cfg_t out = {.dev_type = ESP_CODEC_DEV_TYPE_OUT,
+                                   .codec_if = es8311_codec_new(&dac),
+                                   .data_if = s_out_data};
+        s_out = out.codec_if ? esp_codec_dev_new(&out) : NULL;
+    }
+    return s_in && s_out;
+}
+
 // Under s_lock. As the demo does it: the microphones first, each at 16 kHz in two 32-bit
 // channels, which the ES7210's driver makes its 16-bit TDM of, with all four inputs chosen.
 static bool open_codecs(void) {
+    if (!find_codecs()) {
+        return false;
+    }
     esp_codec_dev_sample_info_t in = {.sample_rate = RATE, .channel = 2, .bits_per_sample = 32};
     int err = esp_codec_dev_open(s_in, &in);
     if (err != ESP_CODEC_DEV_OK) {
         ESP_LOGE(TAG, "the microphones' ES7210 did not start (%d): trying again", err);
+        // Closed, though it did not open: esp_codec_dev takes one that failed as open, and
+        // the next try would say it had worked and set nothing up.
+        esp_codec_dev_close(s_in);
         return false;
     }
     for (int input = 0; input < INPUTS; input++) {
-        esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(input),
+        esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(s_input_at[input]),
                                           input == REFERENCE ? s_loopback_gain : s_mic_gain);
     }
     esp_codec_dev_set_out_vol(s_out, s_volume);
@@ -196,6 +250,7 @@ static bool open_codecs(void) {
     err = esp_codec_dev_open(s_out, &out);
     if (err != ESP_CODEC_DEV_OK) {
         ESP_LOGE(TAG, "the speaker's ES8311 did not start (%d): trying again", err);
+        esp_codec_dev_close(s_out);  // as above
         esp_codec_dev_close(s_in);
         return false;
     }
@@ -226,6 +281,18 @@ static void quiet_frame(int16_t frame[MIC_FRAME_SAMPLES]) {
     vTaskDelay(pdMS_TO_TICKS(1000 * MIC_FRAME_SAMPLES / RATE));
 }
 
+// Start gathering frames afresh. A frame is given out of what is cleaned a chunk at a time:
+// when chunks do not fill one exactly, a chunk of quiet first, so that there is always a
+// frame's worth. After a frame cut short as well: what had come of it stayed, and the next
+// whole one went past the end of s_ready.
+static void gather_afresh(void) {
+    if (s_aec) {
+        s_gathered = 0;
+        s_ready_count = MIC_FRAME_SAMPLES % s_chunk ? s_chunk : 0;
+        memset(s_ready, 0, (size_t)s_ready_count * sizeof(int16_t));
+    }
+}
+
 static void start_aec(void) {
     size_t inside = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     size_t psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -254,9 +321,7 @@ static void start_aec(void) {
         s_aec = NULL;
         return;
     }
-    // A frame is given out of what is cleaned a chunk at a time: when chunks do not fill one
-    // exactly, a chunk of quiet first, so that there is always a frame's worth.
-    s_ready_count = MIC_FRAME_SAMPLES % s_chunk ? s_chunk : 0;
+    gather_afresh();
     ESP_LOGI(TAG, "echo cancelling, %d samples at a time, in %u bytes inside and %u in PSRAM",
              s_chunk, (unsigned)(inside - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              (unsigned)(psram - heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
@@ -308,26 +373,12 @@ void sound_start(const settings_t *s) {
                                      .bus_handle = s_i2c};
     audio_codec_i2c_cfg_t out_ctrl = {.port = I2C_PORT, .addr = ES8311_CODEC_DEFAULT_ADDR,
                                       .bus_handle = s_i2c};
-    es7210_codec_cfg_t adc = {
-        .ctrl_if = audio_codec_new_i2c_ctrl(&in_ctrl),
-        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4,
-    };
-    es8311_codec_cfg_t dac = {
-        .ctrl_if = audio_codec_new_i2c_ctrl(&out_ctrl),
-        .gpio_if = audio_codec_new_gpio(),
-        .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
-        .pa_pin = -1,  // the amplifier is the expander's (amplifier)
-        .use_mclk = false,  // clocked by BCLK, as in the demo
-    };
-    esp_codec_dev_cfg_t in = {.dev_type = ESP_CODEC_DEV_TYPE_IN,
-                              .codec_if = es7210_codec_new(&adc),
-                              .data_if = audio_codec_new_i2s_data(&in_data)};
-    esp_codec_dev_cfg_t out = {.dev_type = ESP_CODEC_DEV_TYPE_OUT,
-                               .codec_if = es8311_codec_new(&dac),
-                               .data_if = audio_codec_new_i2s_data(&out_data)};
-    s_in = in.codec_if && in.data_if ? esp_codec_dev_new(&in) : NULL;
-    s_out = out.codec_if && out.data_if ? esp_codec_dev_new(&out) : NULL;
-    if (!s_in || !s_out) {
+    s_in_ctrl = audio_codec_new_i2c_ctrl(&in_ctrl);
+    s_out_ctrl = audio_codec_new_i2c_ctrl(&out_ctrl);
+    s_in_data = audio_codec_new_i2s_data(&in_data);
+    s_out_data = audio_codec_new_i2s_data(&out_data);
+    s_gpio = audio_codec_new_gpio();
+    if (!s_in_ctrl || !s_out_ctrl || !s_in_data || !s_out_data || !s_gpio) {
         ESP_LOGE(TAG, "no memory for the codecs' drivers");
         ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
     }
@@ -380,9 +431,11 @@ void sound_listen(int16_t frame[MIC_FRAME_SAMPLES]) {
     int16_t *out = frame;
     for (int piece = 0; piece < MIC_FRAME_SAMPLES / READ_FRAMES; piece++) {
         size_t got = 0;
-        esp_err_t err = i2s_channel_read(s_rx, s_read, sizeof(s_read), &got,
-                                         pdMS_TO_TICKS(READ_WAIT_MS));
+        // In milliseconds, not ticks: a wait of 20 ms, for buffers that come every 15, ran
+        // out again and again.
+        esp_err_t err = i2s_channel_read(s_rx, s_read, sizeof(s_read), &got, READ_WAIT_MS);
         if (err != ESP_OK || got != sizeof(s_read)) {
+            gather_afresh();
             open_again("the microphones stopped sending");
             quiet_frame(frame);
             return;
@@ -442,7 +495,7 @@ static void write_out(const int16_t *pcm, size_t samples) {
         if (s_open) {
             // Waits while the DMA is full: the speaker's pace, 90 ms ahead of it at most.
             err = i2s_channel_write(s_tx, s_slots, n * 2 * sizeof(int32_t), &written,
-                                    pdMS_TO_TICKS(READ_WAIT_MS));
+                                    READ_WAIT_MS);
         }
         xSemaphoreGive(s_lock);
         int64_t now = now_us();
@@ -467,16 +520,9 @@ static void write_out(const int16_t *pcm, size_t samples) {
     }
 }
 
-void sound_play(const int16_t *pcm, size_t samples, int rate) {
-    if (rate != s_from) {
-        if (!resample_start(&s_resample, rate, RATE)) {
-            ESP_LOGW(TAG, "cannot play audio at %d Hz", rate);  // audio_can_play's are taken
-            return;
-        }
-        s_from = rate;
-    }
-    // In pieces whose output has room in s_resampled.
-    size_t most = (sizeof(s_resampled) / sizeof(s_resampled[0]) - 2) * (size_t)rate / RATE;
+// Resample and write, in pieces whose output has room in s_resampled.
+static void resample_out(const int16_t *pcm, size_t samples) {
+    size_t most = (sizeof(s_resampled) / sizeof(s_resampled[0]) - 2) * (size_t)s_from / RATE;
     most = most ? most : 1;
     while (samples) {
         size_t n = samples < most ? samples : most;
@@ -486,13 +532,23 @@ void sound_play(const int16_t *pcm, size_t samples, int rate) {
     }
 }
 
+void sound_play(const int16_t *pcm, size_t samples, int rate) {
+    if (rate != s_from) {
+        if (!resample_start(&s_resample, rate, RATE)) {
+            ESP_LOGW(TAG, "cannot play audio at %d Hz", rate);  // audio_can_play's are taken
+            return;
+        }
+        s_from = rate;
+    }
+    resample_out(pcm, samples);
+}
+
 void sound_played_out(void) {
     if (s_from) {
         // The last of it, still in the resampler's filter: played out with quiet after it,
         // and the next sound starts it afresh.
         static const int16_t quiet[RESAMPLE_MOST_HALF];
-        write_out(s_resampled, resample_run(&s_resample, quiet, (size_t)s_resample.half,
-                                            s_resampled));
+        resample_out(quiet, (size_t)s_resample.half);
         s_from = 0;
     }
     // What is still in the DMA, and one buffer more for where in it the speaker is.

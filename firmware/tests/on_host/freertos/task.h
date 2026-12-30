@@ -11,3 +11,4 @@ TaskHandle_t xTaskGetCurrentTaskHandle(void);
 UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
 void vTaskSuspend(TaskHandle_t task);
+void vTaskDelay(TickType_t ticks);

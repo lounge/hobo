@@ -189,7 +189,7 @@ It builds the firmware first: minutes the first time, a second or two after. A c
 the protocol, or to what Hobo asks of a bindle, that the firmware does not follow fails
 here, not on a board. CI on GitHub runs it in Espressif's image (`espressif/idf:v5.5.7`).
 
-Three more need no QEMU, and take a second:
+Four more need no QEMU, and take a second or two:
 
 - `tests/test_firmware_on_host.py` builds `main/bindle.c` alone for this machine, with
   stand-ins for the rest (`tests/bindle_on_host.c`, and ESP-IDF's headers in
@@ -201,6 +201,11 @@ Three more need no QEMU, and take a second:
 - `tests/test_firmware_resample.py` builds `main/resample.c` for this machine and measures
   it: Hobo's 24 kHz made into the board's 16 kHz keeps its level to 6 kHz, and what 16 kHz
   cannot hold does not come back below it.
+
+- `tests/test_firmware_sound.py` builds `main/sound.c` for this machine, with stand-ins for
+  its chips and drivers (`tests/sound_on_host.c`), and the address sanitizer: a read that
+  fails part-way through a frame, a codec that does not answer or does not open, and which
+  input each gain goes to.
 
 ## What is where
 

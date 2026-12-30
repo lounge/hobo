@@ -34,7 +34,9 @@ uv run firmware/qemu.py qemu-bindle                  # Hobo at host = "0.0.0.0";
 `uv run pytest` also runs `firmware/tests/test_firmware.py` where ESP-IDF and its QEMU
 are installed (it builds the firmware first), and skips it elsewhere;
 `test_firmware_on_host.py` builds `bindle.c` for this machine with `cc` and puts it through
-`protocol.cases` in under a second. A test that runs past 60 s fails (`pytest-timeout`).
+`protocol.cases` in under a second, and `test_firmware_sound.py` puts `sound.c` through
+reads that fail and codecs that do not answer. A test that runs past 60 s fails
+(`pytest-timeout`).
 CI on GitHub (`.github/workflows/ci.yml`) runs all of it on Linux, basedpyright, the
 dashboard's lint, tests and build, and the firmware in Espressif's image. Each job that
 runs tests sums them up on the run's page: Vitest by itself, pytest by `conftest.py`.
