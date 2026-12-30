@@ -167,6 +167,7 @@ was 150 of 150 with Qwen3.5 35B A3B (MLX), once a timer, alarm or reminder could
 - Updates over Wi-Fi: a board says in its hello what it runs (`firmware`, its ELF's SHA-256, and `machine`), and Hobo offers it the build in `firmware/build/` for that machine (`update`), once a build while Hobo runs, at a path on its own port good for one fetch within 10 minutes. The board fetches it between turns, over HTTPS checked as the link is, into the other app slot, and starts it on trial: kept once Hobo lets it in, given up for the one before when it stops for good, restarts first or has not reached Hobo in 5 minutes (the bootloader's rollback, in the first flash). One given up is not fetched again. Under QEMU, one taken and one given up in 18 s; TLS in the main task, now 8 KB, took 4.1 KB of it. A restart straight after writing otadata stopped the board under QEMU six times in eight, core 1 panicking in the ROM: it waits 0.1 s first
 - Tuned without new firmware: the microphones' gain, the loopback's, the speaker's volume and the lights' colour order are settings (`hobo-board-setup --mic-gain`, `--loopback-gain`, `--volume`, `--lights-order`), each with a default for a board set up before them, as `--lights` has. The log says what the board took at start, and which gain to lower when the microphone or the loopback clipped
 - From the code review of 22 December 2026: a `stop` that listens on after a question shows violet for the answer, as the dashboard does (B12); Wi-Fi's settings zeroed whole (B20); a message read as strictly as the Python bindle reads it, which now reads `listen` and the rate as a board does (S8). Its turns built for this machine and put through `protocol.cases` in under a second (`test_firmware_on_host.py`, which found `log_memory` reading what was left on the stack), and the constants it shares with the Python side read from its C (`test_firmware_constants.py`) (A7)
+- From the code review of 30 December 2026, before a board came: the sound's waits given in milliseconds, not ticks (20 ms where 200 were meant, for buffers that come every 15); a read that fails part-way through a frame no longer leaves what it had, which ran past the end of a buffer; each gain goes to its own input (`--mic-gain` and `--loopback-gain` were each other's); a codec that fails to open is opened again, and one that does not answer is named and looked for again, where the board said "no memory" and started again for ever. `test_firmware_sound.py` holds all of it. An update is no longer cut off after 10 s (`server.Connection`, `FETCHING_S`)
 
 ### Security and keeping going
 
@@ -213,6 +214,7 @@ was 150 of 150 with Qwen3.5 35B A3B (MLX), once a timer, alarm or reminder could
 - `Engine` holds what all bindles share and hands the timers, camera and intercom the bindles (`reach`); what they do with them moved to `timers.py`, `vision.py` and `intercom.py`. Every tool call goes into the conversation with its result through one helper (`Assistant._keep_calls`), a round once its tools are done: a warm-up sent as the wake word cut a turn's tools off no longer carries their calls without results. The tests' model server refuses any request that leaves a call unpaired, as a real one does
 - From the code review of 22 December 2026: basedpyright in CI, in standard mode, with what was there in a baseline (`.basedpyright/baseline.json`); ruff's `BLE`, `B905`, `RUF043` and `ASYNC`; a test that hangs fails after 60 s; `checkout` and `setup-node` pinned by commit; the firmware's host test and the dashboard's tests in CI. Shared test helpers in `hobo_rig.py` (one model server, which refuses a call without its result, `engine`, `until`, `FakeAssistant`), and one reader of settings for both sides (`protocol.settings`)
 - And its architecture: what the tools are told of a turn is set by `Assistant.ask` alone, and put back after (A4); the dashboard asks each part what it shows (`shown()`, A6); what the timers, the camera and the intercom need of a bindle is one protocol (`bindles.py`, A9); `info.py` in `web`, `weather`, `news` and `sums`, finding music in `sonos_music`, `which` in `timer_words`, and the Sonos tests in `test_sonos.py` (A8); the words the rules are made of in `words.py` (A1); every system kept by one of `Home.jobs`, the calendar too (A5)
+- `uv run pytest -m "not qemu"` leaves out the firmware under QEMU, 145 s of the 195; the dashboard's stream apart from its hook (`follow` in `state.ts`), tested with a stand-in for the browser's
 
 ## Tried and dropped
 
@@ -316,3 +318,24 @@ left open:
   it with `hobo-eval`
 - `Session` and `Assistant` (A2, A3), under System above; with them, the tests that read
   `session._turn`
+
+### From the code review of 30 December 2026
+
+Done: an alarm skipped as it rings falls quiet and keeps its next day; "cancel my alarm, then
+turn off the lights" does both (`done_as_it_rings` is of an alarm being set); a phone's curly
+quotes; "bedroom" is not "Bedroom 2"; every room is every room when a speaker has moved, and
+two rooms asked for at once are both found; the board's (above). Left, the most worth first:
+
+- "Cancel all my alarms" cancels timers and reminders too, when the model passes a bare "all" (`Timers.cancel_timer` takes the kind from the model's name alone)
+- "No alarm this week" cancels a recurring alarm for good, and "no alarm on Fridays" skips one Friday
+- An alarm changed from Telegram or another room is not found, and a second is set beside it (`Timers.set_timer`, by the bindle)
+- A bindle whose place a newer one of its name took is refused until it reconnects, also once the newer has gone (`bindle --wav-in` beside the Mac's)
+- The Mac bindle's microphone is not found again after a chime that no reply followed: the speaker stays open (`audio.py`, `_play_loop`)
+- A reply that stalls for over 30 s mid-way loses the rest, on both bindles (`STUCK_SECONDS`)
+- Spotify is tried once, through the first speaker found, and then not until Hobo starts again
+- `/assets/%00` puts a traceback in the log without a login (`Dashboard._asset`)
+- A connection that has not said hello may have Hobo hold some 75 MB (`listen`'s `max_queue`)
+- "Warm white" leaves Plejd's lamps off while saying they are on; a calendar named wrongly in `[icloud]` is an empty one
+- Telegram messages that waited over a minute for the ones before are answered "I was away"
+- A secret of the wrong type is printed in the error; a damaged `hobo-ca.pem` is a traceback; `config/` elsewhere than the root is not ignored by git
+- `hobo-board-setup` takes an address with no port; the Home panel's rows may share a key; the bindle warns every 2 s while Hobo is away
